@@ -483,7 +483,15 @@ def _test_extension_sync() -> str:
     return f"Manifest V3 hợp lệ ({manifest.get('name')} v{manifest.get('version')}), đủ {len(required_files)} tệp sạch"
 
 
-from .toolkit import build_batch_zip, compress_image, decode_data_url_or_b64, generate_qr_code, remove_ai_labels
+from .toolkit import (
+    build_batch_zip,
+    compress_image,
+    decode_data_url_or_b64,
+    decode_qr_from_image,
+    generate_batch_qr_zip,
+    generate_qr_code,
+    remove_ai_labels,
+)
 
 
 def _test_image_qr_toolkit_sync() -> str:
@@ -502,7 +510,6 @@ def _test_image_qr_toolkit_sync() -> str:
     buf = io.BytesIO()
     img.save(buf, format="PNG", pnginfo=meta)
     png_raw = buf.getvalue()
-    # Inject synthetic C2PA `caBX` chunk right before IEND
     cabx_data = b"c2pa.jumbf.trainedAlgorithmicMedia"
     cabx_chunk = struct.pack(">I", len(cabx_data)) + b"caBX" + cabx_data + struct.pack(">I", zlib.crc32(b"caBX" + cabx_data) & 0xFFFFFFFF)
     iend_pos = png_raw.rfind(b"IEND") - 4
@@ -511,27 +518,51 @@ def _test_image_qr_toolkit_sync() -> str:
     clean_res = remove_ai_labels(ai_png, filename="ai_art.png", compress_also=False)
     assert clean_res["ai_removed"] >= 2, f"Expected >=2 AI tags detected, got {clean_res['findings']}"
     assert clean_res["remaining_meta"] == 0, f"Metadata remained: {clean_res['remaining_meta']}"
+    assert len(clean_res["raw_entries"]) >= 1
     clean_bytes = decode_data_url_or_b64(clean_res["data_url"])
     assert b"caBX" not in clean_bytes and b"ComfyUI" not in clean_bytes
 
-    # Also verify optional OpenCV corner logo inpainting
-    inpaint_res = remove_ai_labels(ai_png, filename="gemini_art.png", erase_corner_logo=True, corner_pos="bottom-right")
+    # Freehand brush mask OpenCV inpainting
+    mask_im = Image.new("RGBA", (600, 400), (0, 0, 0, 0))
+    ImageDraw.Draw(mask_im).ellipse([520, 320, 585, 385], fill=(239, 68, 68, 220))
+    mbuf = io.BytesIO()
+    mask_im.save(mbuf, format="PNG")
+    inpaint_res = remove_ai_labels(ai_png, filename="gemini_art.png", custom_mask_bytes=mbuf.getvalue())
     assert inpaint_res["output_size"] > 1000 and inpaint_res["remaining_meta"] == 0
 
-    # 2. Universal QR Code Studio (URL, Wi-Fi, vCard, VietQR EMVCo + center logo -> PNG + SVG)
+    # 2. QR Studio Pro (Gradient + Eye style + Frame + Logo + Round-trip OpenCV Decode + Batch ZIP)
     logo_buf = io.BytesIO()
     Image.new("RGBA", (64, 64), (14, 165, 233, 255)).save(logo_buf, format="PNG")
-    qr_url = generate_qr_code("url", {"url": "https://github.com/longcode2007/HyperDM"}, dot_style="rounded", size=512, logo_bytes=logo_buf.getvalue())
-    qr_wifi = generate_qr_code("wifi", {"ssid": "HyperDM_5G", "password": "secret", "encryption": "WPA"}, dot_style="circle", size=512)
+    qr_url = generate_qr_code(
+        "url",
+        {"url": "https://github.com/longcode2007/HyperDM"},
+        fg_color="#0284c7",
+        fg_color_2="#1d4ed8",
+        gradient_dir="linear-diag",
+        dot_style="rounded",
+        eye_style="circle",
+        frame_style="card-modern",
+        frame_text="QUÉT MÃ HYPERDM",
+        frame_subtext="Tải siêu tốc",
+        size=512,
+        logo_bytes=logo_buf.getvalue(),
+    )
+    qr_plain = generate_qr_code("wifi", {"ssid": "HyperDM_5G", "password": "secret", "encryption": "WPA"}, size=512)
     qr_viet = generate_qr_code("vietqr", {"bank_bin": "970436", "account_no": "1012345678", "amount": "50000", "memo": "HyperDM"}, size=512)
-    assert qr_url["ecc_used"] == "H" and "<svg" in qr_url["svg_text"] and qr_url["png_size"] > 1000
-    assert "WIFI:T:WPA;S:HyperDM_5G" in qr_wifi["payload"]
+    assert qr_url["ecc_used"] == "H" and "<svg" in qr_url["svg_text"] and qr_url["height"] > qr_url["width"]
     assert "970436" in qr_viet["payload"] and "A000000727" in qr_viet["payload"]
 
-    # 3. Smart Image Compressor (Target max_kb=25 + Batch ZIP)
-    cmp_res = compress_image(ai_png, filename="big_photo.png", output_format="webp", quality=85, max_edge=500, max_kb=25)
+    dec = decode_qr_from_image(decode_data_url_or_b64(qr_plain["png_data_url"]))
+    assert dec["kind"] == "wifi" and dec["parsed"]["ssid"] == "HyperDM_5G"
+
+    bzip = generate_batch_qr_zip(["Ban1 | https://example.com/1", "Ban2 | https://example.com/2"], {"dot_style": "rounded", "size": 512}, "png")
+    with zipfile.ZipFile(io.BytesIO(bzip), "r") as zf:
+        assert len(zf.namelist()) == 2
+
+    # 3. Smart Image Compressor Pro (1:1 Square Pad + Target max_kb=25 + Batch ZIP)
+    cmp_res = compress_image(ai_png, filename="big_photo.png", output_format="webp", quality=85, max_edge=500, max_kb=25, square_mode="pad", name_prefix="sp_")
     assert cmp_res["output_size"] <= 25 * 1024, f"Exceeded max_kb: {cmp_res['output_size']}"
-    assert cmp_res["width"] <= 500
+    assert cmp_res["width"] == 500 and cmp_res["height"] == 500 and cmp_res["filename"].startswith("sp_")
     zip_bytes = build_batch_zip([
         {"filename": clean_res["filename"], "data_url": clean_res["data_url"]},
         {"filename": cmp_res["filename"], "data_url": cmp_res["data_url"]},
@@ -540,8 +571,8 @@ def _test_image_qr_toolkit_sync() -> str:
         assert len(zf.namelist()) == 2
 
     return (
-        f"Xóa {clean_res['ai_removed']} nhãn AI (C2PA+Prompt) lossless -> 0 còn lại | "
-        f"QR URL/WiFi/VietQR (PNG+SVG+Logo) | Nén WebP ≤25KB ({cmp_res['output_size']:,} B) + ZIP"
+        f"Xóa {clean_res['ai_removed']} nhãn AI + Cọ Inpaint | "
+        f"QR Gradient/Khung/Giải mã khứ hồi/Batch ZIP | Nén 1:1 ≤25KB ({cmp_res['output_size']:,} B)"
     )
 
 

@@ -42,7 +42,10 @@ from .toolkit import (
     build_batch_zip,
     compress_image,
     decode_data_url_or_b64,
+    decode_qr_from_image,
+    generate_batch_qr_zip,
     generate_qr_code,
+    list_recent_local_images,
     remove_ai_labels,
     save_output_to_dir,
 )
@@ -470,19 +473,39 @@ async def browse_local_file():
     return {"filepath": selected}
 
 
-# --- Image & QR Toolkit API (Remove AI Labels, Universal QR Studio, Smart Compressor) ---
+# --- Image & QR Toolkit Studio Pro API ---
 @app.get("/api/toolkit/info")
 async def toolkit_info():
+    dl_dir = manager.get_settings().download_dir
     return {
         "has_opencv": HAS_OPENCV,
         "vietqr_banks": VIETQR_BANKS,
-        "download_dir": manager.get_settings().download_dir,
+        "download_dir": dl_dir,
+        "recent_images": list_recent_local_images(dl_dir, limit=16),
+    }
+
+
+@app.post("/api/toolkit/load-local")
+async def toolkit_load_local(payload: dict = Body(...)):
+    """Load an image file from HyperDM download directory into Toolkit as base64 data URL."""
+    import base64 as _b64
+
+    fp = Path(str(payload.get("filepath") or ""))
+    if not fp.is_file():
+        raise HTTPException(status_code=404, detail="Không tìm thấy tệp ảnh trên máy.")
+    mime, _ = mimetypes.guess_type(str(fp))
+    mime = mime or "image/png"
+    raw = fp.read_bytes()
+    return {
+        "filename": fp.name,
+        "size": len(raw),
+        "data_url": f"data:{mime};base64,{_b64.b64encode(raw).decode('ascii')}",
     }
 
 
 @app.post("/api/toolkit/remove-ai")
 async def toolkit_remove_ai(payload: dict = Body(...)):
-    """Batch or single AI metadata/C2PA/EXIF/XMP/PNG-prompt stripper (+ optional compress & corner inpaint)."""
+    """Batch or single AI metadata/C2PA/EXIF/XMP/PNG-prompt stripper (+ compress, corner or freehand brush inpaint)."""
     items = payload.get("items") or []
     if not items:
         raise HTTPException(status_code=400, detail="Chưa có ảnh nào được gửi lên.")
@@ -494,6 +517,7 @@ async def toolkit_remove_ai(payload: dict = Body(...)):
             raw = decode_data_url_or_b64(it.get("data_url") or "")
             if not raw:
                 continue
+            mask_bytes = decode_data_url_or_b64(it.get("mask_data_url") or "") or None
             res = remove_ai_labels(
                 data=raw,
                 filename=it.get("filename") or "image.png",
@@ -504,6 +528,7 @@ async def toolkit_remove_ai(payload: dict = Body(...)):
                 erase_corner_logo=bool(payload.get("erase_corner_logo", False)),
                 corner_pos=str(payload.get("corner_pos") or "bottom-right"),
                 corner_size_pct=int(payload.get("corner_size_pct") or 8),
+                custom_mask_bytes=mask_bytes,
             )
             results.append(res)
         return results
@@ -525,17 +550,59 @@ async def toolkit_qr_generate(payload: dict = Body(...)):
             qr_type=str(payload.get("qr_type") or "url"),
             fields=payload.get("fields") or {},
             fg_color=str(payload.get("fg_color") or "#0f172a"),
+            fg_color_2=payload.get("fg_color_2"),
+            gradient_dir=str(payload.get("gradient_dir") or "none"),
             bg_color=str(payload.get("bg_color") or "#ffffff"),
             transparent_bg=bool(payload.get("transparent_bg", False)),
-            dot_style=str(payload.get("dot_style") or "square"),
+            dot_style=str(payload.get("dot_style") or "rounded"),
+            eye_style=payload.get("eye_style"),
             ecc=str(payload.get("ecc") or "M"),
             margin=int(payload.get("margin") if payload.get("margin") is not None else 2),
             size=int(payload.get("size") or 1024),
             logo_bytes=logo_bytes,
+            frame_style=str(payload.get("frame_style") or "none"),
+            frame_text=str(payload.get("frame_text") or ""),
+            frame_subtext=str(payload.get("frame_subtext") or ""),
+            frame_color=str(payload.get("frame_color") or "#0ea5e9"),
         )
 
     try:
         return await loop.run_in_executor(None, _run)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/toolkit/qr/decode")
+async def toolkit_qr_decode(payload: dict = Body(...)):
+    raw = decode_data_url_or_b64(payload.get("data_url") or "")
+    if not raw:
+        raise HTTPException(status_code=400, detail="Chưa có ảnh chứa mã QR.")
+    loop = asyncio.get_running_loop()
+    try:
+        return await loop.run_in_executor(None, decode_qr_from_image, raw)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/toolkit/qr/batch-zip")
+async def toolkit_qr_batch_zip(payload: dict = Body(...)):
+    lines = payload.get("lines") or []
+    if not lines:
+        raise HTTPException(status_code=400, detail="Vui lòng nhập ít nhất 1 dòng nội dung.")
+    loop = asyncio.get_running_loop()
+    try:
+        data = await loop.run_in_executor(
+            None,
+            generate_batch_qr_zip,
+            lines,
+            payload.get("style") or {},
+            str(payload.get("export_format") or "png"),
+        )
+        return Response(
+            content=data,
+            media_type="application/zip",
+            headers={"Content-Disposition": 'attachment; filename="HyperDM-Batch-QR.zip"'},
+        )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -562,6 +629,8 @@ async def toolkit_compress(payload: dict = Body(...)):
                 quality=int(payload.get("quality") or 80),
                 max_edge=int(payload.get("max_edge") or 0),
                 max_kb=max_kb,
+                square_mode=str(payload.get("square_mode") or "none"),
+                name_prefix=str(payload.get("name_prefix") or ""),
             )
             results.append(res)
         return results
@@ -603,6 +672,21 @@ async def toolkit_save_to_folder(payload: dict = Body(...)):
         p = save_output_to_dir(save_dir, it.get("filename") or "hyperdm_output.png", raw)
         saved_paths.append(p)
     return {"ok": True, "count": len(saved_paths), "paths": saved_paths, "save_dir": save_dir}
+
+
+@app.post("/api/toolkit/open-folder")
+async def toolkit_open_folder(payload: dict = Body(default_factory=dict)):
+    target = str(payload.get("filepath") or manager.get_settings().download_dir)
+    p = Path(target)
+    if sys.platform == "win32":
+        if p.is_file():
+            subprocess.Popen(["explorer", "/select,", os.path.normpath(str(p))])
+        else:
+            os.makedirs(str(p), exist_ok=True)
+            os.startfile(str(p))
+    else:
+        subprocess.Popen(["xdg-open", str(p.parent if p.is_file() else p)])
+    return {"ok": True}
 
 
 # --- Automated Format & Feature Test Runner ---

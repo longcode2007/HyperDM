@@ -1,16 +1,28 @@
 (() => {
   const $ = (id) => document.getElementById(id);
 
-  const tkState = {
+  const QR_HIST_KEY = "hyperdm_qr_history_v1";
+
+  const tk = {
+    open: false,
     activeTab: "remove-ai",
-    aiResults: [],
-    cmpOriginals: [],
-    cmpResults: [],
+    qrSubMode: "create",
+    // Remove AI Studio state
+    aiItems: [], // { origName, origUrl, result, maskUrl }
+    aiSelectedIdx: -1,
+    aiStageMode: "compare", // "compare" | "brush"
+    brushStrokes: [], // array of { size, points: [[x,y],...] } in canvas pixel coords
+    brushDrawing: false,
+    // QR Studio state
     qrType: "url",
     qrLogoDataUrl: "",
     qrLast: null,
     qrTimer: null,
+    qrDecodedLast: null,
     banks: [],
+    // Compress Studio state
+    cmpItems: [], // { origName, origUrl, result }
+    cmpSelectedIdx: -1,
   };
 
   function tkToast(msg, type = "info") {
@@ -44,7 +56,7 @@
     });
   }
 
-  function triggerBrowserDownload(dataUrl, filename) {
+  function triggerDownload(dataUrl, filename) {
     const a = document.createElement("a");
     a.href = dataUrl;
     a.download = filename;
@@ -63,7 +75,7 @@
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
-      triggerBrowserDownload(url, zipName);
+      triggerDownload(url, zipName);
       setTimeout(() => URL.revokeObjectURL(url), 5000);
       tkToast(`📦 Đã tải gói ZIP (${items.length} tệp)!`, "success");
     } catch (e) {
@@ -71,7 +83,7 @@
     }
   }
 
-  async function saveItemsToHyperDM(items) {
+  async function saveItemsToHyperDM(items, openAfter = false) {
     try {
       const res = await fetch("/api/toolkit/save", {
         method: "POST",
@@ -81,56 +93,137 @@
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
       tkToast(`💾 Đã lưu ${data.count} tệp vào ${data.save_dir}`, "success");
+      if (openAfter && data.paths?.[0]) {
+        fetch("/api/toolkit/open-folder", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ filepath: data.paths[0] }),
+        }).catch(() => {});
+      }
     } catch (e) {
       tkToast(`Lỗi lưu tệp: ${e.message}`, "error");
     }
   }
 
-  // --- MODAL & TAB NAVIGATION ---
-  function switchTab(tab) {
-    tkState.activeTab = tab;
-    document.querySelectorAll("#tk-tabs .tk-tab").forEach((b) => {
-      b.classList.toggle("active", b.dataset.tkTab === tab);
-    });
-    ["remove-ai", "qr", "compress"].forEach((t) => {
-      const pane = $(`tk-pane-${t}`);
-      if (pane) pane.classList.toggle("hidden", t !== tab);
-    });
-    if (tab === "qr" && !tkState.qrLast) {
-      scheduleQrGenerate(50);
-    }
+  // =========================================================================
+  // FULL-WINDOW WORKSPACE NAVIGATION (SEAMLESS SWITCH WITH DOWNLOADS VIEW)
+  // =========================================================================
+  function showDownloadsView() {
+    tk.open = false;
+    $("toolkit-workspace")?.classList.add("hidden");
+    $("downloads-content-area")?.classList.remove("hidden");
+    document.querySelectorAll(".toolkit-nav-item").forEach((b) => b.classList.remove("active"));
   }
 
   async function loadToolkitInfo() {
-    if (tkState.banks.length) return;
     try {
       const r = await fetch("/api/toolkit/info");
       if (r.ok) {
         const d = await r.json();
-        tkState.banks = d.vietqr_banks || [];
+        tk.banks = d.vietqr_banks || [];
+        return d;
       }
     } catch {}
+    return null;
   }
 
-  async function openToolkit(tab = "remove-ai") {
+  async function openToolkitWorkspace(tab = "remove-ai") {
+    tk.open = true;
+    $("downloads-content-area")?.classList.add("hidden");
+    $("toolkit-workspace")?.classList.remove("hidden");
+    document.querySelectorAll(".nav-item[data-filter]").forEach((b) => b.classList.remove("active"));
     await loadToolkitInfo();
-    $("modal-toolkit").classList.remove("hidden");
     switchTab(tab);
   }
 
-  $("btn-open-toolkit")?.addEventListener("click", () => openToolkit("remove-ai"));
-  document.querySelectorAll(".toolkit-nav-item").forEach((btn) => {
-    btn.addEventListener("click", () => openToolkit(btn.dataset.toolkitTab || "remove-ai"));
+  function switchTab(tab) {
+    tk.activeTab = tab;
+    document.querySelectorAll("#tk-tabs .tk-seg-tab").forEach((b) => {
+      b.classList.toggle("active", b.dataset.tkTab === tab);
+    });
+    document.querySelectorAll(".toolkit-nav-item").forEach((b) => {
+      b.classList.toggle("active", b.dataset.toolkitTab === tab);
+    });
+    ["remove-ai", "qr", "compress"].forEach((t) => {
+      $(`tk-pane-${t}`)?.classList.toggle("hidden", t !== tab);
+    });
+    if (tab === "qr") {
+      renderQrHistory();
+      if (!tk.qrLast) scheduleQrGenerate(40);
+    }
+  }
+
+  // Clicking any download filter in Sidebar returns immediately to Downloads view
+  document.querySelectorAll(".nav-item[data-filter]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (tk.open) showDownloadsView();
+    });
   });
-  document.querySelectorAll("#tk-tabs .tk-tab").forEach((btn) => {
+  $("tk-btn-back")?.addEventListener("click", () => {
+    showDownloadsView();
+    document.querySelector('.nav-item[data-filter="all"]')?.classList.add("active");
+  });
+  $("btn-open-toolkit")?.addEventListener("click", () => openToolkitWorkspace(tk.activeTab || "remove-ai"));
+  document.querySelectorAll(".toolkit-nav-item").forEach((btn) => {
+    btn.addEventListener("click", () => openToolkitWorkspace(btn.dataset.toolkitTab || "remove-ai"));
+  });
+  document.querySelectorAll("#tk-tabs .tk-seg-tab").forEach((btn) => {
     btn.addEventListener("click", () => switchTab(btn.dataset.tkTab));
   });
+  $("tk-btn-open-dir")?.addEventListener("click", () => {
+    fetch("/api/toolkit/open-folder", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+  });
 
-  // Global Ctrl+V clipboard image paste when Toolkit modal is open
+  // 1-Click Import Recent Images from HyperDM download folder
+  $("tk-btn-import-recent")?.addEventListener("click", async () => {
+    const info = await loadToolkitInfo();
+    const list = info?.recent_images || [];
+    const grid = $("tk-recent-grid");
+    if (!list.length) {
+      grid.innerHTML = `<div class="tk-queue-empty" style="grid-column:1/-1">Chưa có ảnh nào trong thư mục tải xuống của HyperDM (${esc(info?.download_dir || "")}).</div>`;
+    } else {
+      grid.innerHTML = list
+        .map(
+          (img, i) => `
+          <button class="tk-recent-item" data-rec-idx="${i}">
+            <div class="tk-recent-name" title="${esc(img.filename)}">🖼️ ${esc(img.filename)}</div>
+            <div class="tk-recent-size">${fmtBytes(img.size)}</div>
+          </button>`
+        )
+        .join("");
+      grid.querySelectorAll("[data-rec-idx]").forEach((b) => {
+        b.addEventListener("click", async () => {
+          const item = list[Number(b.dataset.recIdx)];
+          $("modal-recent-images").classList.add("hidden");
+          try {
+            const res = await fetch("/api/toolkit/load-local", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ filepath: item.filepath }),
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.detail || "Không đọc được ảnh");
+            if (tk.activeTab === "compress") {
+              await addCompressRawItems([{ origName: data.filename, origUrl: data.data_url }]);
+            } else if (tk.activeTab === "qr" && tk.qrSubMode === "decode") {
+              await runDecodeQr(data.data_url);
+            } else {
+              switchTab("remove-ai");
+              await addRemoveAiRawItems([{ origName: data.filename, origUrl: data.data_url }]);
+            }
+          } catch (e) {
+            tkToast(`Lỗi nạp ảnh: ${e.message}`, "error");
+          }
+        });
+      });
+    }
+    $("modal-recent-images").classList.remove("hidden");
+  });
+
+  // Global Ctrl+V Paste anywhere inside Toolkit Workspace
   document.addEventListener("paste", async (e) => {
-    const modal = $("modal-toolkit");
-    if (!modal || modal.classList.contains("hidden")) return;
-    if (tkState.activeTab === "qr") return;
+    if (!tk.open) return;
+    if (["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName)) return;
     const files = [];
     for (const item of e.clipboardData?.items || []) {
       if (item.type?.startsWith("image/")) {
@@ -140,39 +233,58 @@
     }
     if (!files.length) return;
     e.preventDefault();
-    if (tkState.activeTab === "remove-ai") {
+    if (tk.activeTab === "remove-ai") {
       await handleRemoveAiFiles(files);
-    } else if (tkState.activeTab === "compress") {
+    } else if (tk.activeTab === "compress") {
       await handleCompressFiles(files);
+    } else if (tk.activeTab === "qr") {
+      switchQrSubMode("decode");
+      const url = await readFileAsDataUrl(files[0]);
+      await runDecodeQr(url);
     }
   });
 
-  function wireDropzone(zoneId, inputId, handler) {
+  function wireDropzone(zoneId, inputId, handler, single = false) {
     const zone = $(zoneId);
     const input = $(inputId);
     if (!zone || !input) return;
     zone.addEventListener("click", () => input.click());
     input.addEventListener("change", () => {
       if (input.files?.length) {
-        handler(Array.from(input.files));
+        const arr = Array.from(input.files);
+        handler(single ? [arr[0]] : arr);
         input.value = "";
       }
     });
-    zone.addEventListener("dragover", (e) => {
-      e.preventDefault();
-      zone.classList.add("dragover");
-    });
+    zone.addEventListener("dragover", (e) => { e.preventDefault(); zone.classList.add("dragover"); });
     zone.addEventListener("dragleave", () => zone.classList.remove("dragover"));
     zone.addEventListener("drop", (e) => {
       e.preventDefault();
       zone.classList.remove("dragover");
       const files = Array.from(e.dataTransfer?.files || []).filter((f) => f.type.startsWith("image/"));
-      if (files.length) handler(files);
+      if (files.length) handler(single ? [files[0]] : files);
     });
   }
 
+  // Reusable Before/After Curtain Slider binding
+  function bindBaSlider(rangeId, clipId, dividerId) {
+    const range = $(rangeId);
+    const clip = $(clipId);
+    const div = $(dividerId);
+    if (!range || !clip || !div) return;
+    const sync = () => {
+      const v = Number(range.value);
+      clip.style.clipPath = `inset(0 ${100 - v}% 0 0)`;
+      div.style.left = `${v}%`;
+    };
+    range.addEventListener("input", sync);
+    sync();
+  }
+  bindBaSlider("tk-ai-ba-range", "tk-ai-before-clip", "tk-ai-divider");
+  bindBaSlider("tk-cmp-ba-range", "tk-cmp-before-clip", "tk-cmp-divider");
+
   // =========================================================================
-  // TAB 1: REMOVE AI LABELS FROM IMAGES
+  // WORKSPACE 1: REMOVE AI LABELS + FREEHAND BRUSH ERASER + INSPECTOR
   // =========================================================================
   $("tk-ai-compress")?.addEventListener("change", (e) => {
     $("tk-ai-compress-opts").classList.toggle("hidden", !e.target.checked);
@@ -180,129 +292,399 @@
   $("tk-ai-inpaint")?.addEventListener("change", (e) => {
     $("tk-ai-inpaint-opts").classList.toggle("hidden", !e.target.checked);
   });
-  $("tk-ai-q")?.addEventListener("input", (e) => {
-    $("tk-ai-q-val").textContent = e.target.value;
-  });
-  $("tk-ai-corner-pct")?.addEventListener("input", (e) => {
-    $("tk-ai-corner-val").textContent = `${e.target.value}%`;
-  });
+  $("tk-ai-q")?.addEventListener("input", (e) => { $("tk-ai-q-val").textContent = e.target.value; });
+  $("tk-ai-corner-pct")?.addEventListener("input", (e) => { $("tk-ai-corner-val").textContent = `${e.target.value}%`; });
+  $("tk-brush-size")?.addEventListener("input", (e) => { $("tk-brush-size-val").textContent = `${e.target.value}px`; });
 
-  async function handleRemoveAiFiles(files) {
-    if (!files.length) return;
-    tkToast(`🛡️ Đang quét & xóa nhãn AI cho ${files.length} ảnh...`);
-    const items = [];
-    for (const f of files) {
-      const dataUrl = await readFileAsDataUrl(f);
-      items.push({ filename: f.name || "pasted_image.png", data_url: dataUrl });
-    }
+  function getAiPayloadOpts() {
+    return {
+      compress_also: $("tk-ai-compress").checked,
+      output_format: $("tk-ai-fmt").value,
+      quality: Number($("tk-ai-q").value) || 82,
+      max_edge: Number($("tk-ai-maxedge").value) || 0,
+      erase_corner_logo: $("tk-ai-inpaint").checked,
+      corner_pos: $("tk-ai-corner").value,
+      corner_size_pct: Number($("tk-ai-corner-pct").value) || 8,
+    };
+  }
+
+  async function processAiEntries(entries, replaceAll = false) {
+    if (!entries.length) return;
+    tkToast(`🛡️ Đang xử lý ${entries.length} ảnh...`);
     try {
       const res = await fetch("/api/toolkit/remove-ai", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          items,
-          compress_also: $("tk-ai-compress").checked,
-          output_format: $("tk-ai-fmt").value,
-          quality: Number($("tk-ai-q").value) || 82,
-          max_edge: Number($("tk-ai-maxedge").value) || 0,
-          erase_corner_logo: $("tk-ai-inpaint").checked,
-          corner_pos: $("tk-ai-corner").value,
-          corner_size_pct: Number($("tk-ai-corner-pct").value) || 8,
+          ...getAiPayloadOpts(),
+          items: entries.map((e) => ({
+            filename: e.origName,
+            data_url: e.origUrl,
+            mask_data_url: e.maskUrl || null,
+          })),
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
-      tkState.aiResults.push(...(data.results || []));
-      renderAiResults();
-      tkToast(`✅ Đã làm sạch ${data.count} ảnh thành công!`, "success");
+      const results = data.results || [];
+      if (replaceAll) {
+        tk.aiItems = entries.map((e, i) => ({ ...e, result: results[i] || e.result }));
+      } else {
+        const startIdx = tk.aiItems.length;
+        entries.forEach((e, i) => {
+          if (results[i]) tk.aiItems.push({ ...e, result: results[i] });
+        });
+        tk.aiSelectedIdx = startIdx;
+      }
+      renderAiWorkspace();
+      tkToast(`✅ Đã làm sạch ${results.length} ảnh!`, "success");
     } catch (e) {
       tkToast(`Lỗi xóa nhãn AI: ${e.message}`, "error");
     }
   }
 
-  function renderAiResults() {
-    const list = $("tk-ai-results");
-    const bar = $("tk-ai-batch-bar");
-    if (!tkState.aiResults.length) {
-      bar.classList.add("hidden");
-      list.innerHTML = "";
+  async function addRemoveAiRawItems(rawEntries) {
+    await processAiEntries(rawEntries.map((r) => ({ ...r, maskUrl: null })), false);
+  }
+
+  async function handleRemoveAiFiles(files) {
+    const entries = [];
+    for (const f of files) {
+      entries.push({ origName: f.name || "pasted_image.png", origUrl: await readFileAsDataUrl(f) });
+    }
+    await addRemoveAiRawItems(entries);
+  }
+
+  function renderAiWorkspace() {
+    const q = $("tk-ai-queue");
+    const has = tk.aiItems.length > 0;
+    $("tk-ai-clear").classList.toggle("hidden", !has);
+    $("tk-ai-batch-bar").classList.toggle("hidden", !has);
+    $("tk-ai-reprocess").classList.toggle("hidden", !has);
+
+    const totalAi = tk.aiItems.reduce((s, x) => s + (x.result?.ai_removed || 0), 0);
+    $("tk-ai-summary").textContent = has
+      ? `Danh sách (${tk.aiItems.length} ảnh • Đã gỡ ${totalAi} nhãn AI)`
+      : "Danh sách ảnh (0)";
+
+    if (!has) {
+      q.innerHTML = `<div class="tk-queue-empty">Chưa có ảnh nào. Thả ảnh, dán <code>Ctrl+V</code> hoặc bấm <strong>Nạp ảnh từ HyperDM</strong>.</div>`;
+      tk.aiSelectedIdx = -1;
+      renderAiStage();
       return;
     }
-    bar.classList.remove("hidden");
-    const totalRemoved = tkState.aiResults.reduce((s, r) => s + (r.meta_removed || 0), 0);
-    $("tk-ai-summary").textContent = `Đã làm sạch ${tkState.aiResults.length} ảnh • Gỡ bỏ ${totalRemoved} nhãn AI & metadata`;
 
-    list.innerHTML = tkState.aiResults
-      .map((r, idx) => {
-        const tags = (r.findings || []).length
-          ? r.findings
-              .map((f) => `<span class="tk-tag ${f.category === "ai" ? "ai" : ""}" title="${esc(f.detail)}">✕ ${esc(f.tag)}</span>`)
-              .join("")
-          : `<span class="tk-tag">Không có nhãn AI ẩn (đã kiểm tra sạch)</span>`;
-        const saveText = r.saved_bytes > 0 ? `(-${r.saved_pct}%)` : "";
+    if (tk.aiSelectedIdx < 0 || tk.aiSelectedIdx >= tk.aiItems.length) tk.aiSelectedIdx = 0;
+
+    q.innerHTML = tk.aiItems
+      .map((it, idx) => {
+        const r = it.result;
+        const badge = r.ai_removed > 0 ? `🛡️ -${r.ai_removed} AI` : r.meta_removed > 0 ? `🧹 -${r.meta_removed} meta` : "✅ Sạch";
         return `
-          <div class="tk-item-card">
-            <img class="tk-thumb" src="${r.data_url}" alt="" />
-            <div class="tk-item-info">
-              <div class="tk-item-name" title="${esc(r.filename)}">${esc(r.filename)}</div>
-              <div class="tk-item-stats">
-                <span>${r.width}×${r.height}</span>
-                <span>•</span>
-                <span>${fmtBytes(r.original_size)} → <strong>${fmtBytes(r.output_size)}</strong> ${saveText}</span>
-                <span>•</span>
-                <span>${esc(r.mode_note)}</span>
-              </div>
-              <div class="tk-tags">
-                ${tags}
-                <span class="tk-tag clean">✅ Còn lại ${r.remaining_meta} metadata</span>
-              </div>
+          <div class="tk-q-item ${idx === tk.aiSelectedIdx ? "selected" : ""}" data-ai-sel="${idx}">
+            <img class="tk-q-thumb" src="${r.data_url}" alt="" />
+            <div class="tk-q-meta">
+              <div class="tk-q-name" title="${esc(r.filename)}">${esc(r.filename)}</div>
+              <div class="tk-q-sub">${badge} • ${fmtBytes(r.original_size)} → ${fmtBytes(r.output_size)}</div>
             </div>
-            <div class="tk-item-actions">
-              <button class="btn" data-ai-save="${idx}" title="Lưu vào thư mục HyperDM">💾</button>
-              <button class="btn btn-primary" data-ai-dl="${idx}">⬇️ Tải về</button>
-            </div>
+            <button class="btn" style="padding:4px 8px;font-size:11px" data-ai-qdl="${idx}" title="Tải về">⬇️</button>
           </div>`;
       })
       .join("");
 
-    list.querySelectorAll("[data-ai-dl]").forEach((b) => {
-      b.addEventListener("click", () => {
-        const r = tkState.aiResults[Number(b.dataset.aiDl)];
-        if (r) triggerBrowserDownload(r.data_url, r.filename);
+    q.querySelectorAll("[data-ai-sel]").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        if (e.target.closest("[data-ai-qdl]")) return;
+        tk.aiSelectedIdx = Number(el.dataset.aiSel);
+        tk.brushStrokes = [];
+        renderAiWorkspace();
       });
     });
-    list.querySelectorAll("[data-ai-save]").forEach((b) => {
-      b.addEventListener("click", () => {
-        const r = tkState.aiResults[Number(b.dataset.aiSave)];
-        if (r) saveItemsToHyperDM([{ filename: r.filename, data_url: r.data_url }]);
+    q.querySelectorAll("[data-ai-qdl]").forEach((b) => {
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const it = tk.aiItems[Number(b.dataset.aiQdl)];
+        if (it?.result) triggerDownload(it.result.data_url, it.result.filename);
       });
     });
+
+    renderAiStage();
   }
 
-  $("tk-ai-clear")?.addEventListener("click", () => { tkState.aiResults = []; renderAiResults(); });
+  function setAiStageMode(mode) {
+    tk.aiStageMode = mode;
+    document.querySelectorAll("#tk-ai-stage-modes .tk-mode-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.aiMode === mode);
+    });
+    $("tk-ai-brush-bar").classList.toggle("hidden", mode !== "brush");
+    renderAiStage();
+  }
+
+  document.querySelectorAll("#tk-ai-stage-modes .tk-mode-btn").forEach((b) => {
+    b.addEventListener("click", () => setAiStageMode(b.dataset.aiMode));
+  });
+
+  function renderAiStage() {
+    const it = tk.aiItems[tk.aiSelectedIdx];
+    const empty = $("tk-ai-stage-empty");
+    const ba = $("tk-ai-ba-wrap");
+    const brush = $("tk-ai-brush-wrap");
+    const insp = $("tk-ai-inspector");
+
+    if (!it || !it.result) {
+      empty.classList.remove("hidden");
+      ba.classList.add("hidden");
+      brush.classList.add("hidden");
+      insp.classList.add("hidden");
+      return;
+    }
+
+    const r = it.result;
+    empty.classList.add("hidden");
+    insp.classList.remove("hidden");
+
+    if (tk.aiStageMode === "brush") {
+      ba.classList.add("hidden");
+      brush.classList.remove("hidden");
+      setupBrushCanvas(r.data_url);
+    } else {
+      brush.classList.add("hidden");
+      ba.classList.remove("hidden");
+      $("tk-ai-img-before").src = it.origUrl;
+      $("tk-ai-img-after").src = r.data_url;
+    }
+
+    $("tk-ai-insp-name").textContent = r.filename;
+    const pctTxt = r.saved_bytes > 0 ? `(-${r.saved_pct}%)` : "";
+    $("tk-ai-insp-stats").textContent = `${r.width}×${r.height} px • ${fmtBytes(r.original_size)} → ${fmtBytes(r.output_size)} ${pctTxt} • ${r.mode_note}`;
+
+    const tagsHtml = (r.findings || []).length
+      ? r.findings.map((f) => `<span class="tk-tag ${f.category === "ai" ? "ai" : ""}" title="${esc(f.detail)}">✕ ${esc(f.tag)}</span>`).join("")
+      : `<span class="tk-tag">Không có nhãn AI ẩn</span>`;
+    $("tk-ai-insp-tags").innerHTML = tagsHtml + `<span class="tk-tag clean">✅ Còn lại ${r.remaining_meta} metadata</span>`;
+
+    const rawEntries = r.raw_entries || [];
+    const rawBox = $("tk-ai-raw-details");
+    const copyBtn = $("tk-ai-copy-prompt");
+    if (rawEntries.length) {
+      rawBox.classList.remove("hidden");
+      copyBtn.classList.remove("hidden");
+      $("tk-ai-raw-pre").textContent = rawEntries.map((e) => `[${e.key}]\n${e.value}`).join("\n\n");
+    } else {
+      rawBox.classList.add("hidden");
+      copyBtn.classList.add("hidden");
+    }
+  }
+
+  // --- Freehand Brush Canvas for Erasing ANY Logo/Watermark ---
+  function setupBrushCanvas(imgSrc) {
+    const img = $("tk-ai-brush-img");
+    const canvas = $("tk-ai-brush-canvas");
+    img.onload = () => {
+      canvas.width = img.naturalWidth || 800;
+      canvas.height = img.naturalHeight || 600;
+      redrawBrushStrokes();
+    };
+    if (img.src !== imgSrc) {
+      img.src = imgSrc;
+    } else if (img.complete) {
+      canvas.width = img.naturalWidth || 800;
+      canvas.height = img.naturalHeight || 600;
+      redrawBrushStrokes();
+    }
+  }
+
+  function redrawBrushStrokes() {
+    const canvas = $("tk-ai-brush-canvas");
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = "rgba(239, 68, 68, 0.72)";
+    for (const st of tk.brushStrokes) {
+      if (!st.points.length) continue;
+      ctx.lineWidth = st.size;
+      ctx.beginPath();
+      ctx.moveTo(st.points[0][0], st.points[0][1]);
+      for (let i = 1; i < st.points.length; i++) ctx.lineTo(st.points[i][0], st.points[i][1]);
+      if (st.points.length === 1) ctx.lineTo(st.points[0][0] + 0.1, st.points[0][1] + 0.1);
+      ctx.stroke();
+    }
+  }
+
+  function canvasPointFromEvent(e) {
+    const canvas = $("tk-ai-brush-canvas");
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / Math.max(1, rect.width);
+    const scaleY = canvas.height / Math.max(1, rect.height);
+    return [(e.clientX - rect.left) * scaleX, (e.clientY - rect.top) * scaleY, scaleX];
+  }
+
+  const brushCanvas = $("tk-ai-brush-canvas");
+  if (brushCanvas) {
+    brushCanvas.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      brushCanvas.setPointerCapture(e.pointerId);
+      const [x, y, scaleX] = canvasPointFromEvent(e);
+      const uiBrush = Number($("tk-brush-size").value) || 26;
+      tk.brushDrawing = true;
+      tk.brushStrokes.push({ size: Math.max(8, uiBrush * scaleX), points: [[x, y]] });
+      redrawBrushStrokes();
+    });
+    brushCanvas.addEventListener("pointermove", (e) => {
+      if (!tk.brushDrawing) return;
+      const [x, y] = canvasPointFromEvent(e);
+      const cur = tk.brushStrokes[tk.brushStrokes.length - 1];
+      if (cur) cur.points.push([x, y]);
+      redrawBrushStrokes();
+    });
+    const endDraw = () => { tk.brushDrawing = false; };
+    brushCanvas.addEventListener("pointerup", endDraw);
+    brushCanvas.addEventListener("pointercancel", endDraw);
+  }
+
+  $("tk-brush-undo")?.addEventListener("click", () => { tk.brushStrokes.pop(); redrawBrushStrokes(); });
+  $("tk-brush-clear")?.addEventListener("click", () => { tk.brushStrokes = []; redrawBrushStrokes(); });
+  $("tk-brush-apply")?.addEventListener("click", async () => {
+    const it = tk.aiItems[tk.aiSelectedIdx];
+    if (!it) return;
+    if (!tk.brushStrokes.length) {
+      tkToast("Hãy tô chuột lên vùng logo / watermark cần xóa trước!", "error");
+      return;
+    }
+    const maskUrl = $("tk-ai-brush-canvas").toDataURL("image/png");
+    // Apply inpaint on top of the current cleaned image so user can erase multiple logos sequentially!
+    tkToast("✨ Đang xóa vùng đã tô bằng OpenCV Inpaint...");
+    try {
+      const res = await fetch("/api/toolkit/remove-ai", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...getAiPayloadOpts(),
+          erase_corner_logo: false,
+          items: [{ filename: it.origName, data_url: it.result.data_url, mask_data_url: maskUrl }],
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+      if (data.results?.[0]) {
+        // Keep original AI metadata findings for display, update image output!
+        const prevFindings = it.result.findings;
+        const prevRaw = it.result.raw_entries;
+        const prevOrigSize = it.result.original_size;
+        const prevAi = it.result.ai_removed;
+        const prevMeta = it.result.meta_removed;
+        it.result = {
+          ...data.results[0],
+          findings: prevFindings,
+          raw_entries: prevRaw,
+          original_size: prevOrigSize,
+          ai_removed: prevAi,
+          meta_removed: prevMeta,
+        };
+        tk.brushStrokes = [];
+        setAiStageMode("compare");
+        renderAiWorkspace();
+        tkToast("✨ Đã xóa sạch vùng logo đã tô! Kéo thanh giữa để so sánh.", "success");
+      }
+    } catch (e) {
+      tkToast(`Lỗi xóa vùng tô: ${e.message}`, "error");
+    }
+  });
+
+  $("tk-ai-reprocess")?.addEventListener("click", () => processAiEntries(tk.aiItems, true));
+  $("tk-ai-clear")?.addEventListener("click", () => { tk.aiItems = []; tk.brushStrokes = []; renderAiWorkspace(); });
+  $("tk-ai-copy-prompt")?.addEventListener("click", async () => {
+    const txt = $("tk-ai-raw-pre")?.textContent || "";
+    if (!txt) return;
+    try {
+      await navigator.clipboard.writeText(txt);
+      tkToast("📋 Đã sao chép toàn bộ Prompt / Metadata gốc!", "success");
+    } catch {}
+  });
+  $("tk-ai-dl-one")?.addEventListener("click", () => {
+    const it = tk.aiItems[tk.aiSelectedIdx];
+    if (it?.result) triggerDownload(it.result.data_url, it.result.filename);
+  });
+  $("tk-ai-save-one")?.addEventListener("click", () => {
+    const it = tk.aiItems[tk.aiSelectedIdx];
+    if (it?.result) saveItemsToHyperDM([{ filename: it.result.filename, data_url: it.result.data_url }], true);
+  });
   $("tk-ai-zip-all")?.addEventListener("click", () => {
-    downloadBatchZip(tkState.aiResults.map((r) => ({ filename: r.filename, data_url: r.data_url })), "HyperDM-Clean-AI.zip");
+    downloadBatchZip(tk.aiItems.map((x) => ({ filename: x.result.filename, data_url: x.result.data_url })), "HyperDM-Clean-AI.zip");
   });
   $("tk-ai-save-all")?.addEventListener("click", () => {
-    saveItemsToHyperDM(tkState.aiResults.map((r) => ({ filename: r.filename, data_url: r.data_url })));
+    saveItemsToHyperDM(tk.aiItems.map((x) => ({ filename: x.result.filename, data_url: x.result.data_url })), true);
+  });
+  $("tk-ai-send-cmp")?.addEventListener("click", async () => {
+    if (!tk.aiItems.length) return;
+    const raw = tk.aiItems.map((x) => ({ origName: x.result.filename, origUrl: x.result.data_url }));
+    switchTab("compress");
+    await addCompressRawItems(raw);
   });
   wireDropzone("tk-ai-dropzone", "tk-ai-file-input", handleRemoveAiFiles);
 
   // =========================================================================
-  // TAB 2: UNIVERSAL QR CODE STUDIO (10 TYPES + LIVE PREVIEW)
+  // WORKSPACE 2: QR STUDIO PRO (TEMPLATES + GRADIENTS + FRAMES + DECODER + BATCH)
   // =========================================================================
-  function renderQrFields() {
+  function switchQrSubMode(sub) {
+    tk.qrSubMode = sub;
+    document.querySelectorAll("#tk-qr-submodes .tk-mode-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.qrSub === sub);
+    });
+    ["create", "decode", "batch"].forEach((s) => {
+      $(`tk-qr-sub-${s}`)?.classList.toggle("hidden", s !== sub);
+    });
+  }
+  document.querySelectorAll("#tk-qr-submodes .tk-mode-btn").forEach((b) => {
+    b.addEventListener("click", () => switchQrSubMode(b.dataset.qrSub));
+  });
+
+  const QR_TEMPLATES = {
+    minimal: { fg: "#0f172a", fg2: "#0f172a", grad: "none", bg: "#ffffff", dot: "square", eye: "square", frame: "none", ftext: "", fsub: "", fcol: "#0f172a" },
+    ocean: { fg: "#0284c7", fg2: "#1d4ed8", grad: "linear-diag", bg: "#ffffff", dot: "rounded", eye: "rounded", frame: "bottom-banner", ftext: "QUÉT MÃ QR", fsub: "", fcol: "#0284c7" },
+    sunset: { fg: "#ea580c", fg2: "#e11d48", grad: "linear-diag", bg: "#ffffff", dot: "circle", eye: "rounded", frame: "bottom-banner", ftext: "QUÉT NGAY", fsub: "", fcol: "#e11d48" },
+    cyber: { fg: "#7c3aed", fg2: "#06b6d4", grad: "radial", bg: "#0f172a", dot: "circle", eye: "circle", frame: "none", ftext: "", fsub: "", fcol: "#7c3aed" },
+    vietqr: { fg: "#047857", fg2: "#0284c7", grad: "linear-vert", bg: "#ffffff", dot: "rounded", eye: "rounded", frame: "card-modern", ftext: "QUÉT CHUYỂN KHOẢN VIETQR", fsub: "Hỗ trợ mọi app Ngân hàng 24/7", fcol: "#059669" },
+    wifi: { fg: "#0f766e", fg2: "#0d9488", grad: "linear-diag", bg: "#ffffff", dot: "rounded", eye: "circle", frame: "top-banner", ftext: "QUÉT KẾT NỐI WI-FI", fsub: "Mở Camera để tự vào mạng", fcol: "#0f766e" },
+    luxury: { fg: "#b45309", fg2: "#1e293b", grad: "linear-diag", bg: "#fffbeb", dot: "diamond", eye: "rounded", frame: "card-modern", ftext: "QUÉT MÃ VIP", fsub: "", fcol: "#b45309" },
+  };
+
+  function applyQrTemplate(tplKey) {
+    const t = QR_TEMPLATES[tplKey];
+    if (!t) return;
+    document.querySelectorAll("#tk-qr-templates .qr-tpl-btn").forEach((b) => b.classList.toggle("active", b.dataset.qrTpl === tplKey));
+    $("tk-qr-fg").value = t.fg; $("tk-qr-fg-hex").value = t.fg;
+    $("tk-qr-fg2").value = t.fg2; $("tk-qr-fg2-hex").value = t.fg2;
+    $("tk-qr-grad").value = t.grad;
+    $("tk-qr-bg").value = t.bg; $("tk-qr-bg-hex").value = t.bg;
+    $("tk-qr-dot").value = t.dot;
+    $("tk-qr-eye").value = t.eye;
+    $("tk-qr-frame").value = t.frame;
+    if (t.ftext) $("tk-qr-frame-text").value = t.ftext;
+    if (t.fsub !== undefined) $("tk-qr-frame-sub").value = t.fsub;
+    $("tk-qr-frame-color").value = t.fcol; $("tk-qr-frame-color-hex").value = t.fcol;
+    $("tk-qr-transparent").checked = false;
+    scheduleQrGenerate(50);
+  }
+
+  document.querySelectorAll("#tk-qr-templates .qr-tpl-btn").forEach((b) => {
+    b.addEventListener("click", () => applyQrTemplate(b.dataset.qrTpl));
+  });
+
+  function renderQrFields(presetValues = null) {
     const box = $("tk-qr-fields");
-    const t = tkState.qrType;
+    const t = tk.qrType;
     let html = "";
     if (t === "url") {
       html = `<label class="field"><span>Đường link (URL)</span><input type="text" data-qrf="url" value="https://github.com/longcode2007/HyperDM" placeholder="https://example.com" /></label>`;
     } else if (t === "text") {
-      html = `<label class="field"><span>Nội dung văn bản</span><textarea rows="4" data-qrf="text" placeholder="Nhập bất kỳ nội dung văn bản nào..."></textarea></label>`;
+      html = `<label class="field"><span>Nội dung văn bản</span><textarea rows="3" data-qrf="text" placeholder="Nhập bất kỳ nội dung nào..."></textarea></label>`;
     } else if (t === "wifi") {
       html = `
         <div class="grid-2">
-          <label class="field"><span>Tên Wi-Fi (SSID)</span><input type="text" data-qrf="ssid" placeholder="Ten_WiFi_Nha_Ban" /></label>
+          <label class="field"><span>Tên Wi-Fi (SSID) *</span><input type="text" data-qrf="ssid" placeholder="Ten_WiFi_Nha_Ban" /></label>
           <label class="field"><span>Mật khẩu Wi-Fi</span><input type="text" data-qrf="password" placeholder="Nhập mật khẩu" /></label>
         </div>
         <div class="grid-2">
@@ -314,7 +696,7 @@
             </select>
           </label>
           <label class="checkbox-field" style="align-self:end;padding-bottom:6px">
-            <input type="checkbox" data-qrf="hidden" /><span>Mạng ẩn (Hidden SSID)</span>
+            <input type="checkbox" data-qrf="hidden" /><span>Mạng ẩn (Hidden)</span>
           </label>
         </div>`;
     } else if (t === "vcard") {
@@ -328,23 +710,12 @@
           <label class="field"><span>Website</span><input type="text" data-qrf="website" placeholder="https://..." /></label>
         </div>
         <div class="grid-2">
-          <label class="field"><span>Công ty / Tổ chức</span><input type="text" data-qrf="org" placeholder="Tên công ty" /></label>
+          <label class="field"><span>Công ty</span><input type="text" data-qrf="org" placeholder="Tên công ty" /></label>
           <label class="field"><span>Chức danh</span><input type="text" data-qrf="title" placeholder="Chức vụ" /></label>
         </div>
         <label class="field"><span>Địa chỉ</span><input type="text" data-qrf="address" placeholder="Số nhà, Quận/Huyện, Tỉnh/Thành" /></label>`;
-    } else if (t === "email") {
-      html = `
-        <label class="field"><span>Gửi tới (Email) *</span><input type="email" data-qrf="to" placeholder="nguoinhan@example.com" /></label>
-        <label class="field"><span>Tiêu đề</span><input type="text" data-qrf="subject" placeholder="Tiêu đề thư" /></label>
-        <label class="field"><span>Nội dung</span><textarea rows="3" data-qrf="body" placeholder="Nội dung email..."></textarea></label>`;
-    } else if (t === "phone") {
-      html = `<label class="field"><span>Số điện thoại</span><input type="tel" data-qrf="phone" placeholder="+84901234567" /></label>`;
-    } else if (t === "sms") {
-      html = `
-        <label class="field"><span>Số điện thoại nhận SMS *</span><input type="tel" data-qrf="phone" placeholder="0901234567" /></label>
-        <label class="field"><span>Nội dung tin nhắn</span><textarea rows="3" data-qrf="message" placeholder="Nội dung tin nhắn điền sẵn..."></textarea></label>`;
     } else if (t === "vietqr") {
-      const opts = (tkState.banks.length ? tkState.banks : [
+      const opts = (tk.banks.length ? tk.banks : [
         { code: "VCB", bin: "970436", name: "Vietcombank" },
         { code: "TCB", bin: "970407", name: "Techcombank" },
         { code: "MB", bin: "970422", name: "MB Bank" },
@@ -360,31 +731,55 @@
           <label class="field"><span>Số tiền VND (tùy chọn)</span><input type="number" data-qrf="amount" placeholder="VD: 150000" /></label>
           <label class="field"><span>Nội dung chuyển khoản</span><input type="text" data-qrf="memo" placeholder="Thanh toan don hang" /></label>
         </div>`;
+    } else if (t === "email") {
+      html = `
+        <label class="field"><span>Gửi tới (Email) *</span><input type="email" data-qrf="to" placeholder="nguoinhan@example.com" /></label>
+        <div class="grid-2">
+          <label class="field"><span>Tiêu đề</span><input type="text" data-qrf="subject" placeholder="Tiêu đề thư" /></label>
+          <label class="field"><span>Nội dung</span><input type="text" data-qrf="body" placeholder="Nội dung email..." /></label>
+        </div>`;
+    } else if (t === "phone") {
+      html = `<label class="field"><span>Số điện thoại</span><input type="tel" data-qrf="phone" placeholder="+84901234567" /></label>`;
+    } else if (t === "sms") {
+      html = `
+        <div class="grid-2">
+          <label class="field"><span>Số điện thoại nhận SMS *</span><input type="tel" data-qrf="phone" placeholder="0901234567" /></label>
+          <label class="field"><span>Nội dung tin nhắn</span><input type="text" data-qrf="message" placeholder="Nội dung tin nhắn..." /></label>
+        </div>`;
     } else if (t === "geo") {
       html = `
         <div class="grid-2">
-          <label class="field"><span>Vĩ độ (Latitude)</span><input type="text" data-qrf="lat" value="21.0285" placeholder="21.0285" /></label>
-          <label class="field"><span>Kinh độ (Longitude)</span><input type="text" data-qrf="lng" value="105.8542" placeholder="105.8542" /></label>
+          <label class="field"><span>Vĩ độ (Latitude)</span><input type="text" data-qrf="lat" value="21.0285" /></label>
+          <label class="field"><span>Kinh độ (Longitude)</span><input type="text" data-qrf="lng" value="105.8542" /></label>
         </div>`;
     } else if (t === "event") {
       html = `
         <div class="grid-2">
           <label class="field"><span>Tên sự kiện *</span><input type="text" data-qrf="summary" placeholder="Họp triển khai dự án" /></label>
-          <label class="field"><span>Địa điểm</span><input type="text" data-qrf="location" placeholder="Phòng họp A / Google Meet" /></label>
+          <label class="field"><span>Địa điểm</span><input type="text" data-qrf="location" placeholder="Phòng họp A / Online" /></label>
         </div>
         <div class="grid-2">
           <label class="field"><span>Bắt đầu</span><input type="datetime-local" data-qrf="start" /></label>
           <label class="field"><span>Kết thúc</span><input type="datetime-local" data-qrf="end" /></label>
         </div>
-        <label class="field"><span>Mô tả</span><textarea rows="2" data-qrf="description" placeholder="Ghi chú sự kiện..."></textarea></label>`;
+        <label class="field"><span>Mô tả</span><input type="text" data-qrf="description" placeholder="Ghi chú sự kiện..." /></label>`;
     }
 
     box.innerHTML = html;
+    if (presetValues) {
+      box.querySelectorAll("[data-qrf]").forEach((el) => {
+        const k = el.dataset.qrf;
+        if (presetValues[k] !== undefined) {
+          if (el.type === "checkbox") el.checked = !!presetValues[k];
+          else el.value = presetValues[k];
+        }
+      });
+    }
     box.querySelectorAll("[data-qrf]").forEach((inp) => {
-      inp.addEventListener("input", () => scheduleQrGenerate(220));
-      inp.addEventListener("change", () => scheduleQrGenerate(80));
+      inp.addEventListener("input", () => scheduleQrGenerate(200));
+      inp.addEventListener("change", () => scheduleQrGenerate(70));
     });
-    scheduleQrGenerate(80);
+    scheduleQrGenerate(60);
   }
 
   function collectQrFields() {
@@ -395,9 +790,29 @@
     return out;
   }
 
-  function scheduleQrGenerate(delay = 200) {
-    clearTimeout(tkState.qrTimer);
-    tkState.qrTimer = setTimeout(runQrGenerate, delay);
+  function collectQrStyle() {
+    return {
+      fg_color: $("tk-qr-fg").value,
+      fg_color_2: $("tk-qr-fg2").value,
+      gradient_dir: $("tk-qr-grad").value,
+      bg_color: $("tk-qr-bg").value,
+      transparent_bg: $("tk-qr-transparent").checked,
+      dot_style: $("tk-qr-dot").value,
+      eye_style: $("tk-qr-eye").value,
+      ecc: $("tk-qr-ecc").value,
+      margin: Number($("tk-qr-margin").value),
+      size: Number($("tk-qr-size").value),
+      logo_data_url: tk.qrLogoDataUrl || null,
+      frame_style: $("tk-qr-frame").value,
+      frame_text: $("tk-qr-frame-text").value,
+      frame_subtext: $("tk-qr-frame-sub").value,
+      frame_color: $("tk-qr-frame-color").value,
+    };
+  }
+
+  function scheduleQrGenerate(delay = 180) {
+    clearTimeout(tk.qrTimer);
+    tk.qrTimer = setTimeout(runQrGenerate, delay);
   }
 
   async function runQrGenerate() {
@@ -412,22 +827,11 @@
       const res = await fetch("/api/toolkit/qr/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          qr_type: tkState.qrType,
-          fields,
-          fg_color: $("tk-qr-fg").value,
-          bg_color: $("tk-qr-bg").value,
-          transparent_bg: $("tk-qr-transparent").checked,
-          dot_style: $("tk-qr-dot").value,
-          ecc: $("tk-qr-ecc").value,
-          margin: Number($("tk-qr-margin").value),
-          size: Number($("tk-qr-size").value),
-          logo_data_url: tkState.qrLogoDataUrl || null,
-        }),
+        body: JSON.stringify({ qr_type: tk.qrType, fields, ...collectQrStyle() }),
       });
       const data = await res.json();
       if (!res.ok) {
-        tkState.qrLast = null;
+        tk.qrLast = null;
         img.style.display = "none";
         ph.style.display = "block";
         ph.textContent = data.detail || "Nhập đầy đủ thông tin để tạo mã QR...";
@@ -436,82 +840,236 @@
         btns.forEach((b) => (b.disabled = true));
         return;
       }
-      tkState.qrLast = data;
+      tk.qrLast = { ...data, fields, style: collectQrStyle() };
       img.src = data.png_data_url;
       img.style.display = "block";
       ph.style.display = "none";
-      meta.textContent = `${data.size}×${data.size} px • ECC ${data.ecc_used} • Ma trận ${data.modules}×${data.modules} • PNG ${fmtBytes(data.png_size)}`;
+      meta.textContent = `${data.width}×${data.height} px • ECC ${data.ecc_used} • Ma trận ${data.modules}×${data.modules} • PNG ${fmtBytes(data.png_size)}`;
       pbox.textContent = data.payload;
       pbox.classList.remove("hidden");
       btns.forEach((b) => (b.disabled = false));
-    } catch {
-      // ignore transient typing errors
-    }
+    } catch {}
   }
+
+  // --- QR Local History ---
+  function saveQrToHistory() {
+    if (!tk.qrLast) return;
+    try {
+      const list = JSON.parse(localStorage.getItem(QR_HIST_KEY) || "[]");
+      const entry = {
+        qr_type: tk.qrType,
+        fields: tk.qrLast.fields,
+        payload: tk.qrLast.payload,
+        thumb: tk.qrLast.png_data_url,
+        ts: Date.now(),
+      };
+      const filtered = list.filter((x) => x.payload !== entry.payload);
+      filtered.unshift(entry);
+      localStorage.setItem(QR_HIST_KEY, JSON.stringify(filtered.slice(0, 8)));
+      renderQrHistory();
+    } catch {}
+  }
+
+  function renderQrHistory() {
+    const box = $("tk-qr-history");
+    if (!box) return;
+    let list = [];
+    try { list = JSON.parse(localStorage.getItem(QR_HIST_KEY) || "[]"); } catch {}
+    if (!list.length) {
+      box.innerHTML = `<div class="tk-queue-empty">Các mã QR bạn tải/lưu sẽ hiện tại đây để mở lại nhanh.</div>`;
+      return;
+    }
+    box.innerHTML = list
+      .map(
+        (h, i) => `
+        <div class="tk-hist-row" data-qrh="${i}">
+          <img class="tk-hist-thumb" src="${h.thumb}" alt="" />
+          <div class="tk-hist-info">
+            <div class="tk-hist-title">${esc(h.payload.slice(0, 60))}</div>
+            <div class="tk-hist-sub">${esc(h.qr_type.toUpperCase())}</div>
+          </div>
+        </div>`
+      )
+      .join("");
+    box.querySelectorAll("[data-qrh]").forEach((row) => {
+      row.addEventListener("click", () => {
+        const h = list[Number(row.dataset.qrh)];
+        if (!h) return;
+        tk.qrType = h.qr_type;
+        document.querySelectorAll("#tk-qr-types .tk-pill").forEach((x) => x.classList.toggle("active", x.dataset.qrType === h.qr_type));
+        renderQrFields(h.fields);
+      });
+    });
+  }
+  $("tk-qr-hist-clear")?.addEventListener("click", () => { localStorage.removeItem(QR_HIST_KEY); renderQrHistory(); });
 
   document.querySelectorAll("#tk-qr-types .tk-pill").forEach((b) => {
     b.addEventListener("click", () => {
-      tkState.qrType = b.dataset.qrType;
+      tk.qrType = b.dataset.qrType;
       document.querySelectorAll("#tk-qr-types .tk-pill").forEach((x) => x.classList.toggle("active", x === b));
       renderQrFields();
     });
   });
 
-  // Sync color pickers with hex text inputs
-  $("tk-qr-fg")?.addEventListener("input", (e) => { $("tk-qr-fg-hex").value = e.target.value; scheduleQrGenerate(150); });
-  $("tk-qr-fg-hex")?.addEventListener("input", (e) => { if (/^#[0-9a-f]{6}$/i.test(e.target.value)) { $("tk-qr-fg").value = e.target.value; scheduleQrGenerate(150); } });
-  $("tk-qr-bg")?.addEventListener("input", (e) => { $("tk-qr-bg-hex").value = e.target.value; scheduleQrGenerate(150); });
-  $("tk-qr-bg-hex")?.addEventListener("input", (e) => { if (/^#[0-9a-f]{6}$/i.test(e.target.value)) { $("tk-qr-bg").value = e.target.value; scheduleQrGenerate(150); } });
-  ["tk-qr-dot", "tk-qr-ecc", "tk-qr-margin", "tk-qr-size", "tk-qr-transparent"].forEach((id) => {
-    $(id)?.addEventListener("change", () => scheduleQrGenerate(80));
+  function syncColorPair(colId, hexId) {
+    $(colId)?.addEventListener("input", (e) => { $(hexId).value = e.target.value; scheduleQrGenerate(130); });
+    $(hexId)?.addEventListener("input", (e) => {
+      if (/^#[0-9a-f]{6}$/i.test(e.target.value)) { $(colId).value = e.target.value; scheduleQrGenerate(130); }
+    });
+  }
+  syncColorPair("tk-qr-fg", "tk-qr-fg-hex");
+  syncColorPair("tk-qr-fg2", "tk-qr-fg2-hex");
+  syncColorPair("tk-qr-bg", "tk-qr-bg-hex");
+  syncColorPair("tk-qr-frame-color", "tk-qr-frame-color-hex");
+
+  ["tk-qr-grad", "tk-qr-dot", "tk-qr-eye", "tk-qr-ecc", "tk-qr-margin", "tk-qr-size", "tk-qr-transparent", "tk-qr-frame"].forEach((id) => {
+    $(id)?.addEventListener("change", () => scheduleQrGenerate(60));
+  });
+  ["tk-qr-frame-text", "tk-qr-frame-sub"].forEach((id) => {
+    $(id)?.addEventListener("input", () => scheduleQrGenerate(200));
   });
 
   $("tk-qr-logo-btn")?.addEventListener("click", () => $("tk-qr-logo-input").click());
   $("tk-qr-logo-input")?.addEventListener("change", async (e) => {
     const f = e.target.files?.[0];
     if (!f) return;
-    tkState.qrLogoDataUrl = await readFileAsDataUrl(f);
+    tk.qrLogoDataUrl = await readFileAsDataUrl(f);
     $("tk-qr-logo-clear").classList.remove("hidden");
     $("tk-qr-ecc").value = "H";
     scheduleQrGenerate(50);
   });
   $("tk-qr-logo-clear")?.addEventListener("click", () => {
-    tkState.qrLogoDataUrl = "";
+    tk.qrLogoDataUrl = "";
     $("tk-qr-logo-input").value = "";
     $("tk-qr-logo-clear").classList.add("hidden");
     scheduleQrGenerate(50);
   });
 
   $("tk-qr-dl-png")?.addEventListener("click", () => {
-    if (!tkState.qrLast) return;
-    triggerBrowserDownload(tkState.qrLast.png_data_url, `HyperDM-QR-${tkState.qrType}.png`);
+    if (!tk.qrLast) return;
+    saveQrToHistory();
+    triggerDownload(tk.qrLast.png_data_url, `HyperDM-QR-${tk.qrType}.png`);
   });
   $("tk-qr-dl-svg")?.addEventListener("click", () => {
-    if (!tkState.qrLast) return;
-    triggerBrowserDownload(tkState.qrLast.svg_data_url, `HyperDM-QR-${tkState.qrType}.svg`);
+    if (!tk.qrLast) return;
+    saveQrToHistory();
+    triggerDownload(tk.qrLast.svg_data_url, `HyperDM-QR-${tk.qrType}.svg`);
   });
   $("tk-qr-copy")?.addEventListener("click", async () => {
-    if (!tkState.qrLast) return;
+    if (!tk.qrLast) return;
+    saveQrToHistory();
     try {
-      const blob = await (await fetch(tkState.qrLast.png_data_url)).blob();
+      const blob = await (await fetch(tk.qrLast.png_data_url)).blob();
       await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
       tkToast("📋 Đã sao chép ảnh mã QR vào Clipboard!", "success");
     } catch {
-      tkToast("Trình duyệt chặn sao chép trực tiếp — hãy dùng nút Tải PNG hoặc Lưu vào HyperDM.", "error");
+      tkToast("Hãy dùng Tải PNG hoặc Lưu vào HyperDM.", "error");
     }
   });
   $("tk-qr-save")?.addEventListener("click", () => {
-    if (!tkState.qrLast) return;
-    saveItemsToHyperDM([{ filename: `HyperDM-QR-${tkState.qrType}.png`, data_url: tkState.qrLast.png_data_url }]);
+    if (!tk.qrLast) return;
+    saveQrToHistory();
+    saveItemsToHyperDM([{ filename: `HyperDM-QR-${tk.qrType}.png`, data_url: tk.qrLast.png_data_url }], true);
+  });
+
+  // --- QR Submode 2: Built-in QR Scanner / Decoder ---
+  async function runDecodeQr(dataUrl) {
+    tkToast("📷 Đang quét & giải mã QR...");
+    try {
+      const res = await fetch("/api/toolkit/qr/decode", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ data_url: dataUrl }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Không đọc được mã QR");
+      tk.qrDecodedLast = data;
+      const labels = { url: "🔗 Đường link URL", wifi: "📶 Thông tin Wi-Fi", vcard: "👤 Danh thiếp vCard", vietqr: "🏦 Mã chuyển khoản VietQR", email: "✉️ Email", phone: "📞 Số điện thoại", geo: "📍 Vị trí GPS", text: "📝 Văn bản" };
+      $("tk-qr-dec-kind").textContent = `Đã giải mã thành công • Loại: ${labels[data.kind] || data.kind}`;
+      let pretty = data.decoded;
+      if (data.kind === "wifi" && data.parsed) {
+        pretty = `Tên Wi-Fi: ${data.parsed.ssid}\nMật khẩu: ${data.parsed.password}\nBảo mật: ${data.parsed.encryption}\n\n[Gốc]: ${data.decoded}`;
+      }
+      $("tk-qr-dec-text").textContent = pretty;
+      $("tk-qr-dec-download-link").classList.toggle("hidden", data.kind !== "url");
+      $("tk-qr-dec-result").classList.remove("hidden");
+      tkToast("✅ Đã giải mã QR thành công!", "success");
+    } catch (e) {
+      tkToast(e.message, "error");
+    }
+  }
+
+  wireDropzone("tk-qr-dec-dropzone", "tk-qr-dec-input", async (files) => {
+    if (files[0]) await runDecodeQr(await readFileAsDataUrl(files[0]));
+  }, true);
+
+  $("tk-qr-dec-copy")?.addEventListener("click", async () => {
+    if (!tk.qrDecodedLast) return;
+    await navigator.clipboard.writeText(tk.qrDecodedLast.decoded).catch(() => {});
+    tkToast("📋 Đã sao chép nội dung mã QR!", "success");
+  });
+  $("tk-qr-dec-download-link")?.addEventListener("click", async () => {
+    if (!tk.qrDecodedLast?.decoded) return;
+    try {
+      const r = await fetch("/api/downloads", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: tk.qrDecodedLast.decoded, auto_start: true }),
+      });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      tkToast("⚡ Đã gửi link từ mã QR sang HyperDM tải ngay!", "success");
+      showDownloadsView();
+    } catch (e) {
+      tkToast(`Lỗi gửi tải: ${e.message}`, "error");
+    }
+  });
+  $("tk-qr-dec-edit")?.addEventListener("click", () => {
+    if (!tk.qrDecodedLast) return;
+    switchQrSubMode("create");
+    tk.qrType = tk.qrDecodedLast.kind === "url" ? "url" : "text";
+    document.querySelectorAll("#tk-qr-types .tk-pill").forEach((x) => x.classList.toggle("active", x.dataset.qrType === tk.qrType));
+    renderQrFields(tk.qrType === "url" ? { url: tk.qrDecodedLast.decoded } : { text: tk.qrDecodedLast.decoded });
+  });
+
+  // --- QR Submode 3: Batch QR Generator ---
+  $("tk-qr-batch-run")?.addEventListener("click", async () => {
+    const lines = ($("tk-qr-batch-lines").value || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    if (!lines.length) {
+      tkToast("Hãy nhập ít nhất 1 dòng nội dung để tạo hàng loạt!", "error");
+      return;
+    }
+    tkToast(`📦 Đang tạo ${lines.length} mã QR...`);
+    try {
+      const res = await fetch("/api/toolkit/qr/batch-zip", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          lines,
+          export_format: $("tk-qr-batch-fmt").value,
+          style: collectQrStyle(),
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      triggerDownload(url, "HyperDM-Batch-QR.zip");
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      tkToast(`✅ Đã xuất ${lines.length} mã QR vào tệp ZIP!`, "success");
+    } catch (e) {
+      tkToast(`Lỗi tạo QR hàng loạt: ${e.message}`, "error");
+    }
   });
 
   // =========================================================================
-  // TAB 3: SMART IMAGE COMPRESSOR
+  // WORKSPACE 3: SMART IMAGE COMPRESSOR PRO (6 PRESETS + BEFORE/AFTER SLIDER)
   // =========================================================================
   const CMP_PRESETS = {
-    website: { fmt: "webp", q: 80, maxedge: "2000", maxkb: "" },
-    social: { fmt: "jpg", q: 85, maxedge: "1920", maxkb: "1000" },
-    email: { fmt: "jpg", q: 80, maxedge: "1280", maxkb: "300" },
+    website: { fmt: "webp", q: 80, maxedge: "2000", maxkb: "", sq: "none" },
+    social: { fmt: "jpg", q: 85, maxedge: "1920", maxkb: "1000", sq: "none" },
+    email: { fmt: "jpg", q: 80, maxedge: "1280", maxkb: "300", sq: "none" },
+    shopee: { fmt: "jpg", q: 85, maxedge: "1000", maxkb: "500", sq: "pad" },
+    doc: { fmt: "jpg", q: 80, maxedge: "1280", maxkb: "200", sq: "none" },
+    tiny: { fmt: "webp", q: 72, maxedge: "1280", maxkb: "100", sq: "none" },
   };
 
   document.querySelectorAll("#tk-cmp-presets .tk-pill").forEach((b) => {
@@ -524,119 +1082,171 @@
         $("tk-cmp-q-val").textContent = String(p.q);
         $("tk-cmp-maxedge").value = p.maxedge;
         $("tk-cmp-maxkb").value = p.maxkb;
+        $("tk-cmp-square").value = p.sq;
+        if (tk.cmpItems.length) processCompressEntries(tk.cmpItems, true);
       }
     });
   });
 
-  function markCustomPreset() {
-    document.querySelectorAll("#tk-cmp-presets .tk-pill").forEach((x) => {
-      x.classList.toggle("active", x.dataset.cmpPreset === "custom");
-    });
-  }
-  $("tk-cmp-q")?.addEventListener("input", (e) => { $("tk-cmp-q-val").textContent = e.target.value; markCustomPreset(); });
-  ["tk-cmp-fmt", "tk-cmp-maxedge", "tk-cmp-maxkb"].forEach((id) => $(id)?.addEventListener("change", markCustomPreset));
+  $("tk-cmp-q")?.addEventListener("input", (e) => { $("tk-cmp-q-val").textContent = e.target.value; });
 
-  async function runCompressBatch(rawItems, replace = false) {
-    if (!rawItems.length) return;
-    tkToast(`🗜️ Đang nén ${rawItems.length} ảnh...`);
+  async function processCompressEntries(entries, replaceAll = false) {
+    if (!entries.length) return;
+    tkToast(`🗜️ Đang nén ${entries.length} ảnh...`);
     try {
       const res = await fetch("/api/toolkit/compress", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          items: rawItems,
+          items: entries.map((e) => ({ filename: e.origName, data_url: e.origUrl })),
           output_format: $("tk-cmp-fmt").value,
           quality: Number($("tk-cmp-q").value) || 80,
           max_edge: Number($("tk-cmp-maxedge").value) || 0,
           max_kb: $("tk-cmp-maxkb").value ? Number($("tk-cmp-maxkb").value) : null,
+          square_mode: $("tk-cmp-square").value,
+          name_prefix: $("tk-cmp-prefix").value || "",
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
-      if (replace) tkState.cmpResults = data.results || [];
-      else tkState.cmpResults.push(...(data.results || []));
-      renderCompressResults();
-      tkToast(`✅ Đã nén xong ${data.count} ảnh!`, "success");
+      const results = data.results || [];
+      if (replaceAll) {
+        tk.cmpItems = entries.map((e, i) => ({ ...e, result: results[i] || e.result }));
+      } else {
+        const startIdx = tk.cmpItems.length;
+        entries.forEach((e, i) => {
+          if (results[i]) tk.cmpItems.push({ ...e, result: results[i] });
+        });
+        tk.cmpSelectedIdx = startIdx;
+      }
+      renderCompressWorkspace();
+      tkToast(`✅ Đã nén xong ${results.length} ảnh!`, "success");
     } catch (e) {
       tkToast(`Lỗi nén ảnh: ${e.message}`, "error");
     }
   }
 
-  async function handleCompressFiles(files) {
-    const newItems = [];
-    for (const f of files) {
-      const dataUrl = await readFileAsDataUrl(f);
-      newItems.push({ filename: f.name || "pasted_image.png", data_url: dataUrl });
-    }
-    tkState.cmpOriginals.push(...newItems);
-    await runCompressBatch(newItems, false);
+  async function addCompressRawItems(rawEntries) {
+    await processCompressEntries(rawEntries, false);
   }
 
-  function renderCompressResults() {
-    const list = $("tk-cmp-results");
-    const bar = $("tk-cmp-batch-bar");
-    if (!tkState.cmpResults.length) {
-      bar.classList.add("hidden");
-      list.innerHTML = "";
+  async function handleCompressFiles(files) {
+    const entries = [];
+    for (const f of files) {
+      entries.push({ origName: f.name || "pasted_image.png", origUrl: await readFileAsDataUrl(f) });
+    }
+    await addCompressRawItems(entries);
+  }
+
+  function renderCompressWorkspace() {
+    const q = $("tk-cmp-queue");
+    const has = tk.cmpItems.length > 0;
+    $("tk-cmp-clear").classList.toggle("hidden", !has);
+    $("tk-cmp-batch-bar").classList.toggle("hidden", !has);
+    $("tk-cmp-recompress").classList.toggle("hidden", !has);
+    $("tk-cmp-savings-bar").classList.toggle("hidden", !has);
+
+    if (!has) {
+      $("tk-cmp-summary").textContent = "Danh sách nén (0)";
+      q.innerHTML = `<div class="tk-queue-empty">Thả nhiều ảnh vào đây để nén tức thì và kéo thanh so sánh độ nét bên phải!</div>`;
+      tk.cmpSelectedIdx = -1;
+      renderCompressStage();
       return;
     }
-    bar.classList.remove("hidden");
-    const origSum = tkState.cmpResults.reduce((s, r) => s + r.original_size, 0);
-    const outSum = tkState.cmpResults.reduce((s, r) => s + r.output_size, 0);
-    const pct = origSum > 0 ? Math.round(((origSum - outSum) / origSum) * 1000) / 10 : 0;
-    $("tk-cmp-summary").textContent = `${tkState.cmpResults.length} ảnh • ${fmtBytes(origSum)} → ${fmtBytes(outSum)} (${pct >= 0 ? `giảm ${pct}%` : `tăng ${Math.abs(pct)}%`})`;
 
-    list.innerHTML = tkState.cmpResults
-      .map((r, idx) => {
-        const badge = r.not_smaller
-          ? `<span class="tk-tag warn">⚠️ Không nhẹ hơn bản gốc (hãy giảm chất lượng hoặc đổi sang WebP)</span>`
-          : `<span class="tk-tag clean">📉 Giảm ${r.saved_pct}% (-${fmtBytes(r.saved_bytes)})</span>`;
+    if (tk.cmpSelectedIdx < 0 || tk.cmpSelectedIdx >= tk.cmpItems.length) tk.cmpSelectedIdx = 0;
+
+    const origSum = tk.cmpItems.reduce((s, x) => s + x.result.original_size, 0);
+    const outSum = tk.cmpItems.reduce((s, x) => s + x.result.output_size, 0);
+    const pct = origSum > 0 ? Math.round(((origSum - outSum) / origSum) * 1000) / 10 : 0;
+    $("tk-cmp-summary").textContent = `${tk.cmpItems.length} ảnh • ${fmtBytes(origSum)} → ${fmtBytes(outSum)} (${pct >= 0 ? `-${pct}%` : `+${Math.abs(pct)}%`})`;
+    $("tk-cmp-savings-fill").style.width = `${Math.max(0, Math.min(100, pct))}%`;
+
+    q.innerHTML = tk.cmpItems
+      .map((it, idx) => {
+        const r = it.result;
+        const badge = r.not_smaller ? `⚠️ +${Math.abs(r.saved_pct)}%` : `📉 -${r.saved_pct}%`;
         return `
-          <div class="tk-item-card">
-            <img class="tk-thumb" src="${r.data_url}" alt="" />
-            <div class="tk-item-info">
-              <div class="tk-item-name" title="${esc(r.filename)}">${esc(r.filename)}</div>
-              <div class="tk-item-stats">
-                <span>${r.orig_width}×${r.orig_height} → <strong>${r.width}×${r.height}</strong></span>
-                <span>•</span>
-                <span>${fmtBytes(r.original_size)} → <strong>${fmtBytes(r.output_size)}</strong></span>
-                <span>•</span>
-                <span>${r.format.toUpperCase()} Q${r.quality_used}</span>
-              </div>
-              <div class="tk-tags">${badge}</div>
+          <div class="tk-q-item ${idx === tk.cmpSelectedIdx ? "selected" : ""}" data-cmp-sel="${idx}">
+            <img class="tk-q-thumb" src="${r.data_url}" alt="" />
+            <div class="tk-q-meta">
+              <div class="tk-q-name" title="${esc(r.filename)}">${esc(r.filename)}</div>
+              <div class="tk-q-sub">${badge} • ${fmtBytes(r.original_size)} → ${fmtBytes(r.output_size)}</div>
             </div>
-            <div class="tk-item-actions">
-              <button class="btn" data-cmp-save="${idx}" title="Lưu vào thư mục HyperDM">💾</button>
-              <button class="btn btn-primary" data-cmp-dl="${idx}">⬇️ Tải về</button>
-            </div>
+            <button class="btn" style="padding:4px 8px;font-size:11px" data-cmp-qdl="${idx}" title="Tải về">⬇️</button>
           </div>`;
       })
       .join("");
 
-    list.querySelectorAll("[data-cmp-dl]").forEach((b) => {
-      b.addEventListener("click", () => {
-        const r = tkState.cmpResults[Number(b.dataset.cmpDl)];
-        if (r) triggerBrowserDownload(r.data_url, r.filename);
+    q.querySelectorAll("[data-cmp-sel]").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        if (e.target.closest("[data-cmp-qdl]")) return;
+        tk.cmpSelectedIdx = Number(el.dataset.cmpSel);
+        renderCompressWorkspace();
       });
     });
-    list.querySelectorAll("[data-cmp-save]").forEach((b) => {
-      b.addEventListener("click", () => {
-        const r = tkState.cmpResults[Number(b.dataset.cmpSave)];
-        if (r) saveItemsToHyperDM([{ filename: r.filename, data_url: r.data_url }]);
+    q.querySelectorAll("[data-cmp-qdl]").forEach((b) => {
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const it = tk.cmpItems[Number(b.dataset.cmpQdl)];
+        if (it?.result) triggerDownload(it.result.data_url, it.result.filename);
       });
     });
+
+    renderCompressStage();
   }
 
-  $("tk-cmp-recompress")?.addEventListener("click", () => runCompressBatch(tkState.cmpOriginals, true));
-  $("tk-cmp-clear")?.addEventListener("click", () => { tkState.cmpOriginals = []; tkState.cmpResults = []; renderCompressResults(); });
+  function renderCompressStage() {
+    const it = tk.cmpItems[tk.cmpSelectedIdx];
+    const empty = $("tk-cmp-stage-empty");
+    const ba = $("tk-cmp-ba-wrap");
+    const insp = $("tk-cmp-inspector");
+    const acts = $("tk-cmp-stage-actions");
+
+    if (!it || !it.result) {
+      empty.classList.remove("hidden");
+      ba.classList.add("hidden");
+      insp.classList.add("hidden");
+      acts.classList.add("hidden");
+      return;
+    }
+
+    const r = it.result;
+    empty.classList.add("hidden");
+    ba.classList.remove("hidden");
+    insp.classList.remove("hidden");
+    acts.classList.remove("hidden");
+
+    $("tk-cmp-img-before").src = it.origUrl;
+    $("tk-cmp-img-after").src = r.data_url;
+    $("tk-cmp-lbl-before").textContent = `Ảnh gốc (${fmtBytes(r.original_size)})`;
+    $("tk-cmp-lbl-after").textContent = `Sau nén (${fmtBytes(r.output_size)})`;
+
+    $("tk-cmp-insp-name").textContent = r.filename;
+    $("tk-cmp-insp-stats").textContent = `${r.orig_width}×${r.orig_height} → ${r.width}×${r.height} px • ${r.format.toUpperCase()} Q${r.quality_used}`;
+    $("tk-cmp-insp-tags").innerHTML = r.not_smaller
+      ? `<span class="tk-tag warn">⚠️ Không nhẹ hơn bản gốc (hãy chọn WebP hoặc giảm chất lượng)</span>`
+      : `<span class="tk-tag clean">📉 Tiết kiệm ${r.saved_pct}% (-${fmtBytes(r.saved_bytes)})</span><span class="tk-tag">🧹 Đã xóa EXIF/GPS/C2PA</span>`;
+  }
+
+  $("tk-cmp-recompress")?.addEventListener("click", () => processCompressEntries(tk.cmpItems, true));
+  $("tk-cmp-clear")?.addEventListener("click", () => { tk.cmpItems = []; renderCompressWorkspace(); });
+  $("tk-cmp-dl-one")?.addEventListener("click", () => {
+    const it = tk.cmpItems[tk.cmpSelectedIdx];
+    if (it?.result) triggerDownload(it.result.data_url, it.result.filename);
+  });
+  $("tk-cmp-save-one")?.addEventListener("click", () => {
+    const it = tk.cmpItems[tk.cmpSelectedIdx];
+    if (it?.result) saveItemsToHyperDM([{ filename: it.result.filename, data_url: it.result.data_url }], true);
+  });
   $("tk-cmp-zip-all")?.addEventListener("click", () => {
-    downloadBatchZip(tkState.cmpResults.map((r) => ({ filename: r.filename, data_url: r.data_url })), "HyperDM-Compressed.zip");
+    downloadBatchZip(tk.cmpItems.map((x) => ({ filename: x.result.filename, data_url: x.result.data_url })), "HyperDM-Compressed.zip");
   });
   $("tk-cmp-save-all")?.addEventListener("click", () => {
-    saveItemsToHyperDM(tkState.cmpResults.map((r) => ({ filename: r.filename, data_url: r.data_url })));
+    saveItemsToHyperDM(tk.cmpItems.map((x) => ({ filename: x.result.filename, data_url: x.result.data_url })), true);
   });
   wireDropzone("tk-cmp-dropzone", "tk-cmp-file-input", handleCompressFiles);
 
-  // Initialize default QR fields
+  // Init default QR fields
   renderQrFields();
 })();

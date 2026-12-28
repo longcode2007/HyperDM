@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import io
+import math
 import os
 import re
 import struct
@@ -10,7 +11,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import qrcode
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from .config import sanitize_filename
 
@@ -50,8 +51,35 @@ VIETQR_BANKS: list[dict[str, str]] = [
 ]
 
 
+def _load_vn_font(size: int, bold: bool = True) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    """Load crisp Vietnamese-capable Unicode system font (Segoe UI / Arial / DejaVu)."""
+    candidates = (
+        [
+            r"C:\Windows\Fonts\segoeuib.ttf",
+            r"C:\Windows\Fonts\arialbd.ttf",
+            r"C:\Windows\Fonts\tahomabd.ttf",
+            r"C:\Windows\Fonts\segoeui.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        ]
+        if bold
+        else [
+            r"C:\Windows\Fonts\segoeui.ttf",
+            r"C:\Windows\Fonts\arial.ttf",
+            r"C:\Windows\Fonts\tahoma.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        ]
+    )
+    for fp in candidates:
+        if os.path.isfile(fp):
+            try:
+                return ImageFont.truetype(fp, size=size)
+            except Exception:
+                continue
+    return ImageFont.load_default()
+
+
 # =============================================================================
-# 1. REMOVE AI LABELS & METADATA (LOSSLESS BYTE-LEVEL + OPTIONAL COMPRESS/INPAINT)
+# 1. REMOVE AI LABELS & METADATA + FREEHAND BRUSH INPAINTING
 # =============================================================================
 AI_SIGNATURE_RE = re.compile(
     r"(c2pa|jumbf|trainedAlgorithmicMedia|compositeWithTrainedAlgorithmicMedia|"
@@ -99,14 +127,17 @@ def inspect_ai_metadata(data: bytes, filename: str = "") -> dict[str, Any]:
     """Deep byte-level scan for AI labels, C2PA, IPTC, XMP, EXIF, and PNG AI prompts."""
     fmt = _detect_format(data, filename)
     findings: list[dict[str, str]] = []
+    raw_entries: list[dict[str, str]] = []
     seen_keys: set[str] = set()
 
-    def add_finding(tag: str, category: str, detail: str = "") -> None:
+    def add_finding(tag: str, category: str, detail: str = "", raw_value: str = "") -> None:
         key = f"{category}:{tag}"
+        if raw_value:
+            raw_entries.append({"key": tag, "category": category, "value": raw_value[:1500]})
         if key in seen_keys:
             return
         seen_keys.add(key)
-        findings.append({"tag": tag, "category": category, "detail": detail[:160]})
+        findings.append({"tag": tag, "category": category, "detail": detail[:180]})
 
     if fmt == "jpeg":
         pos = 2
@@ -120,7 +151,7 @@ def inspect_ai_metadata(data: bytes, filename: str = "") -> dict[str, Any]:
                 break
             marker = data[pos]
             pos += 1
-            if marker in (0xD9, 0xDA):  # EOI or SOS (scan data follows)
+            if marker in (0xD9, 0xDA):
                 break
             if marker in (0xD0, 0xD1, 0xD2, 0xD3, 0xD4, 0xD5, 0xD6, 0xD7, 0x01):
                 continue
@@ -133,34 +164,37 @@ def inspect_ai_metadata(data: bytes, filename: str = "") -> dict[str, Any]:
             pos += seg_len
 
             if marker == 0xEB:  # APP11 = C2PA / JUMBF
-                add_finding("C2PA / Content Credentials (APP11)", "ai", "Chứng thực nội dung AI (JUMBF/C2PA)")
+                snippet = re.sub(r"[^\x20-\x7e]+", " ", seg_body.decode("latin-1", errors="ignore")).strip()
+                add_finding("C2PA / Content Credentials (APP11)", "ai", "Chứng thực nội dung AI (JUMBF/C2PA)", snippet[:900])
             elif marker == 0xED:  # APP13 = IPTC / Photoshop IRB
                 txt = seg_body.decode("latin-1", errors="ignore")
+                clean_txt = re.sub(r"[^\x20-\x7e]+", " ", txt).strip()
                 if "trainedAlgorithmicMedia" in txt or "DigitalSourceType" in txt:
-                    add_finding("IPTC DigitalSourceType (AI)", "ai", "Nhãn nguồn tạo ảnh bằng thuật toán AI")
+                    add_finding("IPTC DigitalSourceType (AI)", "ai", "Nhãn nguồn tạo ảnh bằng thuật toán AI", clean_txt[:900])
                 else:
-                    add_finding("IPTC / Photoshop IRB (APP13)", "meta", "Dữ liệu bản quyền / phần mềm chỉnh sửa")
+                    add_finding("IPTC / Photoshop IRB (APP13)", "meta", "Dữ liệu bản quyền / phần mềm chỉnh sửa", clean_txt[:600])
             elif marker == 0xE1:  # APP1 = EXIF or XMP
                 if seg_body.startswith(b"http://ns.adobe.com/xap/1.0/"):
                     xmp_txt = seg_body.decode("utf-8", errors="ignore")
                     m = AI_SIGNATURE_RE.search(xmp_txt)
                     if m:
-                        add_finding(f"XMP Nhãn AI ({m.group(0)})", "ai", "Dữ liệu XMP chứa dấu hiệu công cụ AI")
+                        add_finding(f"XMP Nhãn AI ({m.group(0)})", "ai", "Dữ liệu XMP chứa dấu hiệu công cụ AI", xmp_txt[:1200])
                     else:
-                        add_finding("XMP Metadata", "meta", "Lịch sử chỉnh sửa / phần mềm XMP")
+                        add_finding("XMP Metadata", "meta", "Lịch sử chỉnh sửa / phần mềm XMP", xmp_txt[:900])
                 elif seg_body.startswith(b"Exif\x00\x00"):
                     exif_txt = seg_body.decode("latin-1", errors="ignore")
+                    clean_ex = re.sub(r"[^\x20-\x7e]+", " ", exif_txt).strip()
                     m = AI_SIGNATURE_RE.search(exif_txt)
                     if m:
-                        add_finding(f"EXIF Nhãn AI ({m.group(0)})", "ai", "EXIF chứa thông tin trình tạo AI")
+                        add_finding(f"EXIF Nhãn AI ({m.group(0)})", "ai", "EXIF chứa thông tin trình tạo AI", clean_ex[:900])
                     else:
-                        add_finding("EXIF (Thiết bị / Ngày giờ / GPS)", "meta", "Thông tin phần mềm, ngày chụp, vị trí")
+                        add_finding("EXIF (Thiết bị / Ngày giờ / GPS)", "meta", "Thông tin phần mềm, ngày chụp, vị trí", clean_ex[:700])
             elif marker == 0xFE:  # COM
                 com_txt = seg_body.decode("utf-8", errors="ignore").strip()
                 if AI_SIGNATURE_RE.search(com_txt):
-                    add_finding("JPEG Comment (AI)", "ai", com_txt[:120])
+                    add_finding("JPEG Comment (AI)", "ai", com_txt[:140], com_txt)
                 elif com_txt:
-                    add_finding("JPEG Comment", "meta", com_txt[:120])
+                    add_finding("JPEG Comment", "meta", com_txt[:140], com_txt)
 
     elif fmt == "png":
         pos = 8
@@ -171,22 +205,26 @@ def inspect_ai_metadata(data: bytes, filename: str = "") -> dict[str, Any]:
             cdata = data[pos + 8 : pos + 8 + length]
             pos += 12 + length
             if ctype == b"caBX":
-                add_finding("C2PA / Content Credentials (caBX)", "ai", "Chứng thực nội dung AI trong PNG")
+                snippet = re.sub(r"[^\x20-\x7e]+", " ", cdata.decode("latin-1", errors="ignore")).strip()
+                add_finding("C2PA / Content Credentials (caBX)", "ai", "Chứng thực nội dung AI trong PNG", snippet[:900])
             elif ctype == b"eXIf":
-                add_finding("EXIF (eXIf chunk)", "meta", "Thông tin phần mềm / thiết bị trong PNG")
+                add_finding("EXIF (eXIf chunk)", "meta", "Thông tin phần mềm / thiết bị trong PNG", "")
             elif ctype in (b"tEXt", b"iTXt", b"zTXt"):
                 raw_txt = cdata.decode("utf-8", errors="ignore")
-                key_name = raw_txt.split("\x00", 1)[0].strip() or ctype.decode("ascii", errors="ignore")
+                parts = raw_txt.split("\x00", 1)
+                key_name = parts[0].strip() or ctype.decode("ascii", errors="ignore")
+                val_txt = parts[1].replace("\x00", " ").strip() if len(parts) > 1 else ""
                 if key_name.lower() in ("parameters", "prompt", "workflow", "comment", "description", "software", "source") or AI_SIGNATURE_RE.search(raw_txt):
                     add_finding(
                         f"PNG Prompt / Tag ({key_name})",
                         "ai",
                         "Prompt / thông số sinh ảnh (Stable Diffusion / ComfyUI / AI)",
+                        val_txt or raw_txt,
                     )
                 else:
-                    add_finding(f"PNG Text ({key_name})", "meta", raw_txt.replace("\x00", ": ")[:120])
+                    add_finding(f"PNG Text ({key_name})", "meta", (val_txt or raw_txt)[:140], val_txt or raw_txt)
             elif ctype == b"tIME":
-                add_finding("PNG Timestamp (tIME)", "meta", "Dấu thời gian chỉnh sửa")
+                add_finding("PNG Timestamp (tIME)", "meta", "Dấu thời gian chỉnh sửa", "")
 
     elif fmt == "webp":
         pos = 12
@@ -197,40 +235,40 @@ def inspect_ai_metadata(data: bytes, filename: str = "") -> dict[str, Any]:
             cdata = data[pos + 8 : pos + 8 + clen]
             pos += 8 + clen + (clen % 2)
             if fourcc in (b"C2PA", b"JUMB"):
-                add_finding("C2PA / Content Credentials (WebP)", "ai", "Chứng thực nội dung AI trong WebP")
+                snippet = re.sub(r"[^\x20-\x7e]+", " ", cdata.decode("latin-1", errors="ignore")).strip()
+                add_finding("C2PA / Content Credentials (WebP)", "ai", "Chứng thực nội dung AI trong WebP", snippet[:900])
             elif fourcc == b"XMP ":
                 xmp_txt = cdata.decode("utf-8", errors="ignore")
                 m = AI_SIGNATURE_RE.search(xmp_txt)
                 if m:
-                    add_finding(f"XMP Nhãn AI ({m.group(0)})", "ai", "Dữ liệu XMP chứa dấu hiệu AI")
+                    add_finding(f"XMP Nhãn AI ({m.group(0)})", "ai", "Dữ liệu XMP chứa dấu hiệu AI", xmp_txt[:1200])
                 else:
-                    add_finding("XMP Metadata (WebP)", "meta", "Thông tin XMP nhúng trong WebP")
+                    add_finding("XMP Metadata (WebP)", "meta", "Thông tin XMP nhúng trong WebP", xmp_txt[:900])
             elif fourcc == b"EXIF":
-                add_finding("EXIF Metadata (WebP)", "meta", "Thông tin phần mềm / ngày giờ / GPS")
+                add_finding("EXIF Metadata (WebP)", "meta", "Thông tin phần mềm / ngày giờ / GPS", "")
 
     else:
-        # Generic Pillow metadata inspection for GIF/TIFF/BMP/AVIF
         try:
             with Image.open(io.BytesIO(data)) as im:
                 for k, v in (im.info or {}).items():
                     if k.lower() in ("icc_profile", "transparency", "duration", "loop", "background", "dpi"):
                         continue
-                    s = str(v)[:140]
+                    s = str(v)
                     is_ai = bool(AI_SIGNATURE_RE.search(f"{k} {s}"))
-                    add_finding(f"Metadata ({k})", "ai" if is_ai else "meta", s)
+                    add_finding(f"Metadata ({k})", "ai" if is_ai else "meta", s[:140], s[:1000])
         except Exception:
             pass
 
     return {
         "format": fmt,
         "findings": findings,
+        "raw_entries": raw_entries,
         "ai_count": sum(1 for f in findings if f["category"] == "ai"),
         "meta_count": len(findings),
     }
 
 
 def _strip_jpeg_lossless(data: bytes) -> bytes:
-    """Strip APP1 (EXIF/XMP), APP11 (C2PA), APP13 (IPTC/Photoshop), COM without re-encoding pixels."""
     out = bytearray(b"\xff\xd8")
     pos = 2
     n = len(data)
@@ -246,10 +284,10 @@ def _strip_jpeg_lossless(data: bytes) -> bytes:
         marker = data[pos]
         pos += 1
 
-        if marker == 0xDA:  # SOS -> copy rest of scan data verbatim!
+        if marker == 0xDA:
             out.extend(data[marker_start:])
             break
-        if marker == 0xD9:  # EOI
+        if marker == 0xD9:
             out.extend(b"\xff\xd9")
             break
         if marker in (0xD0, 0xD1, 0xD2, 0xD3, 0xD4, 0xD5, 0xD6, 0xD7, 0x01):
@@ -264,7 +302,6 @@ def _strip_jpeg_lossless(data: bytes) -> bytes:
         seg_end = pos + seg_len
         seg_body = data[pos + 2 : seg_end]
 
-        # Drop metadata / AI segments; keep JFIF (APP0), ICC_PROFILE (APP2), and all image coding tables!
         drop = False
         if marker in (0xE1, 0xE3, 0xE4, 0xE5, 0xE6, 0xE7, 0xE8, 0xE9, 0xEA, 0xEB, 0xEC, 0xED, 0xEF, 0xFE):
             drop = True
@@ -281,7 +318,6 @@ def _strip_jpeg_lossless(data: bytes) -> bytes:
 
 
 def _strip_png_lossless(data: bytes) -> bytes:
-    """Strip caBX (C2PA), eXIf, tEXt, iTXt, zTXt, tIME chunks without re-encoding pixels."""
     out = bytearray(PNG_SIG)
     pos = 8
     n = len(data)
@@ -300,7 +336,6 @@ def _strip_png_lossless(data: bytes) -> bytes:
 
 
 def _strip_webp_lossless(data: bytes) -> bytes:
-    """Strip EXIF, XMP, C2PA, JUMB RIFF chunks and fix VP8X flags without re-encoding pixels."""
     pos = 12
     n = len(data)
     chunks: list[tuple[bytes, bytes]] = []
@@ -314,7 +349,6 @@ def _strip_webp_lossless(data: bytes) -> bytes:
         if fourcc in drop_fourccs:
             continue
         if fourcc == b"VP8X" and len(cdata) >= 10:
-            # Clear EXIF (bit 3 = 0x08) and XMP (bit 2 = 0x04) flags in VP8X header byte 0
             b_arr = bytearray(cdata)
             b_arr[0] &= ~(0x08 | 0x04)
             cdata = bytes(b_arr)
@@ -330,17 +364,30 @@ def _strip_webp_lossless(data: bytes) -> bytes:
     return b"RIFF" + struct.pack("<I", len(body)) + bytes(body)
 
 
-def _inpaint_corner_watermark(im: Image.Image, corner: str = "bottom-right", size_pct: int = 8) -> Image.Image:
-    """Optional OpenCV Telea inpainting to erase visual AI corner badges (e.g. Gemini sparkle)."""
+def _inpaint_with_mask(im: Image.Image, mask_arr: Any, radius: int = 5) -> Image.Image:
     if not HAS_OPENCV:
         return im
     has_alpha = im.mode in ("RGBA", "LA")
     alpha_band = im.getchannel("A") if has_alpha else None
     rgb = im.convert("RGB")
     arr = np.array(rgb)
-    h, w = arr.shape[:2]
+    # Slight dilation catches anti-aliased edges of white/semi-transparent AI watermarks cleanly
+    kernel = np.ones((3, 3), np.uint8)
+    dilated = cv2.dilate(mask_arr, kernel, iterations=1)
+    bgr = cv2.cvtColor(arr, cv2.COLOR_RGB2BGR)
+    cleaned_bgr = cv2.inpaint(bgr, dilated, inpaintRadius=radius, flags=cv2.INPAINT_TELEA)
+    cleaned_rgb = cv2.cvtColor(cleaned_bgr, cv2.COLOR_BGR2RGB)
+    out = Image.fromarray(cleaned_rgb, mode="RGB")
+    if alpha_band is not None:
+        out.putalpha(alpha_band)
+    return out
 
-    pct = max(3, min(20, int(size_pct))) / 100.0
+
+def _inpaint_corner_watermark(im: Image.Image, corner: str = "bottom-right", size_pct: int = 8) -> Image.Image:
+    if not HAS_OPENCV:
+        return im
+    w, h = im.size
+    pct = max(3, min(22, int(size_pct))) / 100.0
     box_w = max(24, int(w * pct))
     box_h = max(24, int(h * pct))
     pad = max(4, int(min(w, h) * 0.008))
@@ -352,16 +399,21 @@ def _inpaint_corner_watermark(im: Image.Image, corner: str = "bottom-right", siz
         mask[0 : min(h, box_h + pad), max(0, w - box_w - pad) : w] = 255
     elif corner == "top-left":
         mask[0 : min(h, box_h + pad), 0 : min(w, box_w + pad)] = 255
-    else:  # bottom-right
+    else:
         mask[max(0, h - box_h - pad) : h, max(0, w - box_w - pad) : w] = 255
+    return _inpaint_with_mask(im, mask, radius=5)
 
-    bgr = cv2.cvtColor(arr, cv2.COLOR_RGB2BGR)
-    cleaned_bgr = cv2.inpaint(bgr, mask, inpaintRadius=5, flags=cv2.INPAINT_TELEA)
-    cleaned_rgb = cv2.cvtColor(cleaned_bgr, cv2.COLOR_BGR2RGB)
-    out = Image.fromarray(cleaned_rgb, mode="RGB")
-    if alpha_band is not None:
-        out.putalpha(alpha_band)
-    return out
+
+def _inpaint_custom_brush_mask(im: Image.Image, mask_bytes: bytes) -> Image.Image:
+    if not HAS_OPENCV or not mask_bytes:
+        return im
+    with Image.open(io.BytesIO(mask_bytes)) as m_im:
+        m_rgba = m_im.convert("RGBA").resize(im.size, Image.Resampling.NEAREST)
+        alpha = np.array(m_rgba.getchannel("A"))
+        mask = np.where(alpha > 16, 255, 0).astype(np.uint8)
+    if not np.any(mask):
+        return im
+    return _inpaint_with_mask(im, mask, radius=6)
 
 
 def remove_ai_labels(
@@ -374,14 +426,16 @@ def remove_ai_labels(
     erase_corner_logo: bool = False,
     corner_pos: str = "bottom-right",
     corner_size_pct: int = 8,
+    custom_mask_bytes: Optional[bytes] = None,
 ) -> dict[str, Any]:
-    """Strip AI labels & metadata (lossless by default) with optional compression and corner logo inpainting."""
+    """Strip AI labels & metadata (lossless by default) with optional compression, corner eraser, or freehand brush inpainting."""
     inspection = inspect_ai_metadata(data, filename)
     fmt = inspection["format"]
     orig_size = len(data)
     stem = sanitize_filename(Path(filename).stem or "cleaned_image")
 
-    needs_reencode = bool(compress_also or erase_corner_logo)
+    has_brush = bool(custom_mask_bytes)
+    needs_reencode = bool(compress_also or erase_corner_logo or has_brush)
     orientation = _get_exif_orientation(data) if fmt in ("jpeg", "webp") else 1
     if orientation != 1:
         needs_reencode = True
@@ -402,10 +456,12 @@ def remove_ai_labels(
 
         with Image.open(io.BytesIO(out_bytes)) as im:
             w, h = im.size
-        mode_note = "Lossless 100% (giữ nguyên từng điểm ảnh gốc)"
+        mode_note = "Lossless 100% (giữ nguyên điểm ảnh gốc)"
     else:
         with Image.open(io.BytesIO(data)) as raw_im:
             im = ImageOps.exif_transpose(raw_im)
+            if has_brush and custom_mask_bytes:
+                im = _inpaint_custom_brush_mask(im, custom_mask_bytes)
             if erase_corner_logo:
                 im = _inpaint_corner_watermark(im, corner=corner_pos, size_pct=corner_size_pct)
 
@@ -444,12 +500,14 @@ def remove_ai_labels(
             w, h = im.size
             out_bytes = buf.getvalue()
             notes = []
+            if has_brush:
+                notes.append("đã xóa vùng tô cọ (OpenCV)")
             if erase_corner_logo:
-                notes.append("đã xóa logo góc AI (OpenCV)")
+                notes.append("đã xóa logo góc AI")
             if compress_also:
                 notes.append(f"nén {out_ext.upper()} Q{q}")
             if orientation != 1:
-                notes.append("đã giữ đúng hướng ảnh")
+                notes.append("giữ đúng hướng ảnh")
             mode_note = "Đã xóa sạch nhãn AI" + (f" + {', '.join(notes)}" if notes else "")
 
     verify_after = inspect_ai_metadata(out_bytes, f"{stem}.{out_ext}")
@@ -467,6 +525,7 @@ def remove_ai_labels(
         "saved_bytes": saved,
         "saved_pct": saved_pct,
         "findings": inspection["findings"],
+        "raw_entries": inspection["raw_entries"],
         "ai_removed": inspection["ai_count"],
         "meta_removed": inspection["meta_count"],
         "remaining_meta": verify_after["meta_count"],
@@ -476,7 +535,7 @@ def remove_ai_labels(
 
 
 # =============================================================================
-# 2. UNIVERSAL QR CODE GENERATOR (10 TYPES + CUSTOM STYLES + LOGO + PNG & SVG)
+# 2. UNIVERSAL QR CODE STUDIO PRO (10 TYPES + GRADIENTS + FRAMES + DECODER + BATCH)
 # =============================================================================
 def _crc16_ccitt(payload: str) -> str:
     crc = 0xFFFF
@@ -495,7 +554,6 @@ def _tlv(tag: str, val: str) -> str:
 
 
 def _build_vietqr_payload(bank_bin: str, account_no: str, amount: str = "", memo: str = "") -> str:
-    """Build standard NAPAS 247 VietQR EMVCo string scannable by every Vietnamese banking app."""
     bin_clean = re.sub(r"\D", "", bank_bin or "")
     acc_clean = re.sub(r"\s+", "", account_no or "")
     if not bin_clean or not acc_clean:
@@ -505,10 +563,10 @@ def _build_vietqr_payload(bank_bin: str, account_no: str, amount: str = "", memo
     merchant_acc = _tlv("00", "A000000727") + _tlv("01", ben_info) + _tlv("02", "QRIBFTTA")
 
     parts = [
-        _tlv("00", "01"),  # Payload Format Indicator
-        _tlv("01", "12" if amount and re.sub(r"\D", "", amount) else "11"),  # Dynamic if amount given, else static
+        _tlv("00", "01"),
+        _tlv("01", "12" if amount and re.sub(r"\D", "", amount) else "11"),
         _tlv("38", merchant_acc),
-        _tlv("53", "704"),  # VND
+        _tlv("53", "704"),
     ]
     amt_digits = re.sub(r"\D", "", amount or "")
     if amt_digits and int(amt_digits) > 0:
@@ -655,23 +713,123 @@ def _parse_hex_rgba(color: str, fallback: tuple[int, int, int, int]) -> tuple[in
     return fallback
 
 
+def _lerp_color(c1: tuple[int, int, int, int], c2: tuple[int, int, int, int], t: float) -> tuple[int, int, int, int]:
+    t = max(0.0, min(1.0, t))
+    return (
+        int(c1[0] + (c2[0] - c1[0]) * t),
+        int(c1[1] + (c2[1] - c1[1]) * t),
+        int(c1[2] + (c2[2] - c1[2]) * t),
+        255,
+    )
+
+
 def _is_finder_module(r: int, c: int, n: int) -> bool:
     return (r < 7 and c < 7) or (r < 7 and c >= n - 7) or (r >= n - 7 and c < 7)
+
+
+def _apply_qr_frame_png(
+    qr_img: Image.Image,
+    frame_style: str,
+    frame_text: str,
+    frame_subtext: str,
+    frame_color: str,
+    bg_rgba: tuple[int, int, int, int],
+) -> Image.Image:
+    if not frame_style or frame_style == "none":
+        return qr_img
+
+    w, h = qr_img.size
+    accent = _parse_hex_rgba(frame_color, (14, 165, 233, 255))
+    pad = max(24, int(w * 0.065))
+    banner_h = max(84, int(w * 0.19)) if frame_subtext else max(64, int(w * 0.145))
+    title_txt = (frame_text or "QUÉT MÃ QR").strip()
+    sub_txt = (frame_subtext or "").strip()
+
+    f_title = _load_vn_font(max(22, int(w * 0.058)), bold=True)
+    f_sub = _load_vn_font(max(16, int(w * 0.036)), bold=False)
+
+    if frame_style == "top-banner":
+        cw = w + pad * 2
+        ch = h + pad * 2 + banner_h
+        card = Image.new("RGBA", (cw, ch), (255, 255, 255, 255) if bg_rgba[3] == 0 else bg_rgba)
+        draw = ImageDraw.Draw(card)
+        rad = max(18, int(w * 0.04))
+        draw.rounded_rectangle([pad // 2, pad // 2, cw - pad // 2, banner_h + pad // 2], radius=rad, fill=accent)
+        # Centered text
+        tb = draw.textbbox((0, 0), title_txt, font=f_title)
+        tw, th = tb[2] - tb[0], tb[3] - tb[1]
+        ty = pad // 2 + (banner_h - th) // 2 - (int(w * 0.022) if sub_txt else 0)
+        draw.text(((cw - tw) // 2, ty), title_txt, fill=(255, 255, 255, 255), font=f_title)
+        if sub_txt:
+            sb = draw.textbbox((0, 0), sub_txt, font=f_sub)
+            sw = sb[2] - sb[0]
+            draw.text(((cw - sw) // 2, ty + th + max(6, int(w * 0.014))), sub_txt, fill=(240, 249, 255, 235), font=f_sub)
+        card.paste(qr_img, (pad, banner_h + pad), qr_img)
+        return card
+
+    if frame_style == "card-modern":
+        cw = w + pad * 2
+        ch = h + pad * 2 + banner_h + int(pad * 0.5)
+        card = Image.new("RGBA", (cw, ch), (248, 250, 252, 255))
+        draw = ImageDraw.Draw(card)
+        rad = max(24, int(w * 0.05))
+        border_w = max(6, int(w * 0.012))
+        draw.rounded_rectangle([border_w, border_w, cw - border_w, ch - border_w], radius=rad, fill=(255, 255, 255, 255), outline=accent, width=border_w)
+        # Top thin accent bar
+        bar_h = max(12, int(w * 0.024))
+        draw.rounded_rectangle([pad, pad // 2 + border_w, cw - pad, pad // 2 + border_w + bar_h], radius=bar_h // 2, fill=accent)
+        card.paste(qr_img, (pad, pad + bar_h + border_w), qr_img)
+        base_y = pad + bar_h + border_w + h + int(pad * 0.35)
+        tb = draw.textbbox((0, 0), title_txt, font=f_title)
+        tw, th = tb[2] - tb[0], tb[3] - tb[1]
+        draw.text(((cw - tw) // 2, base_y), title_txt, fill=accent, font=f_title)
+        if sub_txt:
+            sb = draw.textbbox((0, 0), sub_txt, font=f_sub)
+            sw = sb[2] - sb[0]
+            draw.text(((cw - sw) // 2, base_y + th + max(8, int(w * 0.016))), sub_txt, fill=(71, 85, 105, 255), font=f_sub)
+        return card
+
+    # Default: "bottom-banner"
+    cw = w + pad * 2
+    ch = h + pad * 2 + banner_h
+    card = Image.new("RGBA", (cw, ch), (255, 255, 255, 255) if bg_rgba[3] == 0 else bg_rgba)
+    draw = ImageDraw.Draw(card)
+    rad = max(18, int(w * 0.04))
+    card.paste(qr_img, (pad, pad), qr_img)
+    by0 = h + pad + pad // 3
+    by1 = ch - pad // 2
+    draw.rounded_rectangle([pad // 2, by0, cw - pad // 2, by1], radius=rad, fill=accent)
+    tb = draw.textbbox((0, 0), title_txt, font=f_title)
+    tw, th = tb[2] - tb[0], tb[3] - tb[1]
+    ty = by0 + ((by1 - by0) - th) // 2 - (int(w * 0.022) if sub_txt else 0)
+    draw.text(((cw - tw) // 2, ty), title_txt, fill=(255, 255, 255, 255), font=f_title)
+    if sub_txt:
+        sb = draw.textbbox((0, 0), sub_txt, font=f_sub)
+        sw = sb[2] - sb[0]
+        draw.text(((cw - sw) // 2, ty + th + max(6, int(w * 0.014))), sub_txt, fill=(240, 249, 255, 235), font=f_sub)
+    return card
 
 
 def generate_qr_code(
     qr_type: str,
     fields: dict[str, Any],
     fg_color: str = "#0f172a",
+    fg_color_2: Optional[str] = None,
+    gradient_dir: str = "none",
     bg_color: str = "#ffffff",
     transparent_bg: bool = False,
     dot_style: str = "square",
+    eye_style: Optional[str] = None,
     ecc: str = "M",
     margin: int = 2,
     size: int = 1024,
     logo_bytes: Optional[bytes] = None,
+    frame_style: str = "none",
+    frame_text: str = "",
+    frame_subtext: str = "",
+    frame_color: str = "#0ea5e9",
 ) -> dict[str, Any]:
-    """Generate crisp custom-styled QR code in both PNG (supersampled) and pure vector SVG."""
+    """Generate pro custom-styled QR code with optional gradient, eye style, logo, and printable card frame."""
     payload = build_qr_payload(qr_type, fields)
     ecc_map = {
         "L": qrcode.constants.ERROR_CORRECT_L,
@@ -682,7 +840,9 @@ def generate_qr_code(
     effective_ecc = "H" if logo_bytes else (ecc.upper() if ecc.upper() in ecc_map else "M")
     border = max(0, min(8, int(margin)))
     out_size = max(256, min(4096, int(size)))
-    style = dot_style if dot_style in ("square", "rounded", "circle") else "square"
+    style = dot_style if dot_style in ("square", "rounded", "circle", "diamond") else "square"
+    e_style = eye_style if eye_style in ("square", "rounded", "circle") else ("rounded" if style != "square" else "square")
+    grad = gradient_dir if gradient_dir in ("none", "linear-diag", "linear-vert", "radial") else "none"
 
     qr = qrcode.QRCode(
         version=None,
@@ -692,18 +852,31 @@ def generate_qr_code(
     )
     qr.add_data(payload)
     qr.make(fit=True)
-    matrix = qr.get_matrix()  # N x N boolean list
+    matrix = qr.get_matrix()
     n = len(matrix)
     total_modules = n + border * 2
 
-    # --- Render high-res PNG (supersampled for silky smooth circles/rounded corners) ---
     render_size = min(4096, out_size * 2 if style != "square" and out_size <= 1024 else out_size)
-    fg_rgba = _parse_hex_rgba(fg_color, (15, 23, 42, 255))
+    fg1 = _parse_hex_rgba(fg_color, (15, 23, 42, 255))
+    fg2 = _parse_hex_rgba(fg_color_2 or fg_color, fg1)
     bg_rgba = (0, 0, 0, 0) if transparent_bg else _parse_hex_rgba(bg_color, (255, 255, 255, 255))
 
     canvas = Image.new("RGBA", (render_size, render_size), bg_rgba)
     draw = ImageDraw.Draw(canvas)
     mod_px = render_size / total_modules
+
+    def module_color(r: int, c: int) -> tuple[int, int, int, int]:
+        if grad == "none" or fg1 == fg2:
+            return fg1
+        if grad == "linear-vert":
+            t = r / max(1, n - 1)
+        elif grad == "radial":
+            dx = (c - n / 2) / max(1, n / 2)
+            dy = (r - n / 2) / max(1, n / 2)
+            t = min(1.0, math.hypot(dx, dy))
+        else:  # linear-diag
+            t = (r + c) / max(1, 2 * (n - 1))
+        return _lerp_color(fg1, fg2, t)
 
     for r in range(n):
         row = matrix[r]
@@ -714,15 +887,22 @@ def generate_qr_code(
             y0 = (r + border) * mod_px
             x1 = x0 + mod_px
             y1 = y0 + mod_px
-            if style == "circle" and not _is_finder_module(r, c, n):
-                pad = mod_px * 0.08
-                draw.ellipse([x0 + pad, y0 + pad, x1 - pad, y1 - pad], fill=fg_rgba)
-            elif style == "rounded":
-                rad = mod_px * (0.28 if _is_finder_module(r, c, n) else 0.36)
-                pad = mod_px * 0.04 if not _is_finder_module(r, c, n) else 0.0
-                draw.rounded_rectangle([x0 + pad, y0 + pad, x1 - pad, y1 - pad], radius=rad, fill=fg_rgba)
+            col = module_color(r, c)
+            is_eye = _is_finder_module(r, c, n)
+            cur_style = e_style if is_eye else style
+
+            if cur_style == "circle":
+                pad = mod_px * (0.04 if is_eye else 0.08)
+                draw.ellipse([x0 + pad, y0 + pad, x1 - pad, y1 - pad], fill=col)
+            elif cur_style == "diamond":
+                mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+                draw.polygon([(mx, y0), (x1, my), (mx, y1), (x0, my)], fill=col)
+            elif cur_style == "rounded":
+                rad = mod_px * (0.28 if is_eye else 0.36)
+                pad = 0.0 if is_eye else mod_px * 0.04
+                draw.rounded_rectangle([x0 + pad, y0 + pad, x1 - pad, y1 - pad], radius=rad, fill=col)
             else:
-                draw.rectangle([x0, y0, x1 + 0.5, y1 + 0.5], fill=fg_rgba)
+                draw.rectangle([x0, y0, x1 + 0.5, y1 + 0.5], fill=col)
 
     logo_data_uri = None
     if logo_bytes:
@@ -741,7 +921,6 @@ def generate_qr_code(
                 draw.rounded_rectangle([bx0, by0, bx1, by1], radius=max(10, int(pad * 1.4)), fill=plate_color)
                 canvas.paste(lim, ((render_size - lw) // 2, (render_size - lh) // 2), lim)
 
-                # Also prep embedded PNG logo for SVG
                 lbuf = io.BytesIO()
                 lim.save(lbuf, format="PNG")
                 logo_data_uri = f"data:image/png;base64,{base64.b64encode(lbuf.getvalue()).decode('ascii')}"
@@ -751,15 +930,31 @@ def generate_qr_code(
     if render_size != out_size:
         canvas = canvas.resize((out_size, out_size), Image.Resampling.LANCZOS)
 
+    if frame_style and frame_style != "none":
+        canvas = _apply_qr_frame_png(canvas, frame_style, frame_text, frame_subtext, frame_color, bg_rgba)
+
     png_buf = io.BytesIO()
     canvas.save(png_buf, format="PNG", optimize=True)
     png_bytes = png_buf.getvalue()
 
-    # --- Build crisp Vector SVG ---
-    fg_hex = f"#{fg_rgba[0]:02x}{fg_rgba[1]:02x}{fg_rgba[2]:02x}"
+    # --- Build Vector SVG ---
+    fg1_hex = f"#{fg1[0]:02x}{fg1[1]:02x}{fg1[2]:02x}"
+    fg2_hex = f"#{fg2[0]:02x}{fg2[1]:02x}{fg2[2]:02x}"
     bg_hex = f"#{bg_rgba[0]:02x}{bg_rgba[1]:02x}{bg_rgba[2]:02x}"
+    fill_ref = fg1_hex
+    defs = ""
+    if grad != "none" and fg1_hex != fg2_hex:
+        fill_ref = "url(#qrGrad)"
+        if grad == "linear-vert":
+            defs = f'<defs><linearGradient id="qrGrad" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="{fg1_hex}"/><stop offset="100%" stop-color="{fg2_hex}"/></linearGradient></defs>'
+        elif grad == "radial":
+            defs = f'<defs><radialGradient id="qrGrad" cx="50%" cy="50%" r="55%"><stop offset="0%" stop-color="{fg1_hex}"/><stop offset="100%" stop-color="{fg2_hex}"/></radialGradient></defs>'
+        else:
+            defs = f'<defs><linearGradient id="qrGrad" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="{fg1_hex}"/><stop offset="100%" stop-color="{fg2_hex}"/></linearGradient></defs>'
+
     svg_parts = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {total_modules} {total_modules}" width="{out_size}" height="{out_size}" shape-rendering="geometricPrecision">'
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {total_modules} {total_modules}" width="{out_size}" height="{out_size}" shape-rendering="geometricPrecision">',
+        defs,
     ]
     if not transparent_bg:
         svg_parts.append(f'<rect width="{total_modules}" height="{total_modules}" fill="{bg_hex}"/>')
@@ -771,13 +966,17 @@ def generate_qr_code(
                 continue
             x = c + border
             y = r + border
-            if style == "circle" and not _is_finder_module(r, c, n):
-                svg_parts.append(f'<circle cx="{x + 0.5:.2f}" cy="{y + 0.5:.2f}" r="0.43" fill="{fg_hex}"/>')
-            elif style == "rounded":
-                rx = "0.28" if _is_finder_module(r, c, n) else "0.35"
-                svg_parts.append(f'<rect x="{x + 0.03:.2f}" y="{y + 0.03:.2f}" width="0.94" height="0.94" rx="{rx}" fill="{fg_hex}"/>')
+            is_eye = _is_finder_module(r, c, n)
+            cur_style = e_style if is_eye else style
+            if cur_style == "circle":
+                svg_parts.append(f'<circle cx="{x + 0.5:.2f}" cy="{y + 0.5:.2f}" r="0.43" fill="{fill_ref}"/>')
+            elif cur_style == "diamond":
+                svg_parts.append(f'<polygon points="{x + 0.5:.2f},{y} {x + 1},{y + 0.5:.2f} {x + 0.5:.2f},{y + 1} {x},{y + 0.5:.2f}" fill="{fill_ref}"/>')
+            elif cur_style == "rounded":
+                rx = "0.28" if is_eye else "0.35"
+                svg_parts.append(f'<rect x="{x + 0.03:.2f}" y="{y + 0.03:.2f}" width="0.94" height="0.94" rx="{rx}" fill="{fill_ref}"/>')
             else:
-                svg_parts.append(f'<rect x="{x}" y="{y}" width="1.02" height="1.02" fill="{fg_hex}"/>')
+                svg_parts.append(f'<rect x="{x}" y="{y}" width="1.02" height="1.02" fill="{fill_ref}"/>')
 
     if logo_data_uri:
         ls = total_modules * 0.21
@@ -801,6 +1000,8 @@ def generate_qr_code(
         "ecc_used": effective_ecc,
         "modules": n,
         "size": out_size,
+        "width": canvas.size[0],
+        "height": canvas.size[1],
         "png_size": len(png_bytes),
         "png_data_url": f"data:image/png;base64,{base64.b64encode(png_bytes).decode('ascii')}",
         "svg_text": svg_text,
@@ -808,8 +1009,120 @@ def generate_qr_code(
     }
 
 
+def decode_qr_from_image(data: bytes) -> dict[str, Any]:
+    """Decode QR code from any image (screenshot, photo, pasted PNG) using OpenCV multi-pass detector."""
+    if not HAS_OPENCV:
+        raise RuntimeError("Thiếu OpenCV để giải mã QR.")
+    with Image.open(io.BytesIO(data)) as raw_im:
+        im = ImageOps.exif_transpose(raw_im).convert("RGB")
+        arr = cv2.cvtColor(np.array(im), cv2.COLOR_RGB2BGR)
+
+    detector = cv2.QRCodeDetector()
+    decoded = ""
+    candidates = [arr]
+    gray = cv2.cvtColor(arr, cv2.COLOR_BGR2GRAY)
+    candidates.append(gray)
+    # Add upscaled + adaptive threshold passes for small/low-contrast screenshots
+    if min(arr.shape[:2]) < 400:
+        candidates.append(cv2.resize(gray, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC))
+    _, otsu = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    candidates.append(otsu)
+
+    for cand in candidates:
+        try:
+            txt, _, _ = detector.detectAndDecode(cand)
+            if txt and txt.strip():
+                decoded = txt.strip()
+                break
+        except Exception:
+            continue
+
+    if not decoded:
+        raise ValueError("Không tìm thấy mã QR hợp lệ trong ảnh này. Hãy cắt sát mã QR hoặc chọn ảnh rõ nét hơn.")
+
+    kind = "text"
+    parsed: dict[str, str] = {}
+    if re.match(r"^https?://", decoded, re.I):
+        kind = "url"
+        parsed["url"] = decoded
+    elif decoded.upper().startswith("WIFI:"):
+        kind = "wifi"
+        m_s = re.search(r"S:([^;]*)", decoded)
+        m_p = re.search(r"P:([^;]*)", decoded)
+        m_t = re.search(r"T:([^;]*)", decoded)
+        parsed = {"ssid": m_s.group(1) if m_s else "", "password": m_p.group(1) if m_p else "", "encryption": m_t.group(1) if m_t else ""}
+    elif decoded.upper().startswith("BEGIN:VCARD"):
+        kind = "vcard"
+    elif decoded.startswith("000201") and "A000000727" in decoded:
+        kind = "vietqr"
+    elif decoded.lower().startswith("mailto:"):
+        kind = "email"
+    elif decoded.lower().startswith("tel:"):
+        kind = "phone"
+    elif decoded.lower().startswith("geo:"):
+        kind = "geo"
+
+    return {"decoded": decoded, "kind": kind, "parsed": parsed}
+
+
+def generate_batch_qr_zip(
+    lines: list[str],
+    style_opts: dict[str, Any],
+    export_format: str = "png",
+) -> bytes:
+    """Generate a ZIP archive of styled QR codes from multiple lines (`label | content` or `content`)."""
+    buf = io.BytesIO()
+    used_names: set[str] = set()
+    logo_bytes = decode_data_url_or_b64(style_opts.get("logo_data_url") or "") or None
+    fmt = "svg" if str(export_format).lower() == "svg" else "png"
+
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for idx, raw_line in enumerate(lines):
+            line = (raw_line or "").strip()
+            if not line:
+                continue
+            if "|" in line:
+                label, content = [p.strip() for p in line.split("|", 1)]
+            else:
+                label, content = f"qr_{idx + 1:03d}", line
+            if not content:
+                continue
+            qr_type = "url" if re.match(r"^https?://", content, re.I) else "text"
+            fields = {"url": content} if qr_type == "url" else {"text": content}
+            res = generate_qr_code(
+                qr_type=qr_type,
+                fields=fields,
+                fg_color=str(style_opts.get("fg_color") or "#0f172a"),
+                fg_color_2=style_opts.get("fg_color_2"),
+                gradient_dir=str(style_opts.get("gradient_dir") or "none"),
+                bg_color=str(style_opts.get("bg_color") or "#ffffff"),
+                transparent_bg=bool(style_opts.get("transparent_bg", False)),
+                dot_style=str(style_opts.get("dot_style") or "rounded"),
+                eye_style=style_opts.get("eye_style"),
+                ecc=str(style_opts.get("ecc") or "M"),
+                margin=int(style_opts.get("margin") if style_opts.get("margin") is not None else 2),
+                size=int(style_opts.get("size") or 1024),
+                logo_bytes=logo_bytes,
+                frame_style=str(style_opts.get("frame_style") or "none"),
+                frame_text=label if style_opts.get("frame_style") not in (None, "", "none") else "",
+                frame_color=str(style_opts.get("frame_color") or "#0ea5e9"),
+            )
+            stem = sanitize_filename(label, fallback=f"qr_{idx + 1:03d}")
+            fname = f"{stem}.{fmt}"
+            c = 1
+            while fname.lower() in used_names:
+                fname = f"{stem}_{c}.{fmt}"
+                c += 1
+            used_names.add(fname.lower())
+            if fmt == "svg":
+                zf.writestr(fname, res["svg_text"].encode("utf-8"))
+            else:
+                zf.writestr(fname, decode_data_url_or_b64(res["png_data_url"]))
+    return buf.getvalue()
+
+
 # =============================================================================
-# 3. SMART IMAGE COMPRESSOR (PRESETS + TARGET MAX KB BINARY SEARCH + METADATA STRIP)
+# 3. SMART IMAGE COMPRESSOR PRO (6 PRESETS + SQUARE 1:1 + TARGET KB + METADATA STRIP)
 # =============================================================================
 def _encode_pil(im: Image.Image, fmt: str, quality: int) -> bytes:
     buf = io.BytesIO()
@@ -828,11 +1141,31 @@ def _encode_pil(im: Image.Image, fmt: str, quality: int) -> bytes:
     else:
         im_s = im.convert("RGBA") if im.mode in ("RGBA", "LA", "P") else im.convert("RGB")
         if quality < 85:
-            # Lossy palette quantization for smaller PNG when user lowers quality
             colors = max(32, min(256, int(quality * 2.8)))
             im_s = im_s.quantize(colors=colors, method=Image.Quantize.FASTOCTREE)
         im_s.save(buf, format="PNG", optimize=True, compress_level=9)
     return buf.getvalue()
+
+
+def _fit_square(im: Image.Image, mode: str, size_px: int = 1000) -> Image.Image:
+    """Create 1:1 e-commerce square image (pad white or center crop)."""
+    side = min(max(im.size), size_px) if size_px > 0 else max(im.size)
+    if mode == "crop":
+        return ImageOps.fit(im, (side, side), method=Image.Resampling.LANCZOS)
+    if mode == "pad":
+        im_c = im.copy()
+        im_c.thumbnail((side, side), Image.Resampling.LANCZOS)
+        bg_mode = "RGBA" if im_c.mode in ("RGBA", "LA") else "RGB"
+        bg_col = (255, 255, 255, 255) if bg_mode == "RGBA" else (255, 255, 255)
+        canvas = Image.new(bg_mode, (side, side), bg_col)
+        ox = (side - im_c.size[0]) // 2
+        oy = (side - im_c.size[1]) // 2
+        if im_c.mode in ("RGBA", "LA"):
+            canvas.paste(im_c, (ox, oy), im_c)
+        else:
+            canvas.paste(im_c, (ox, oy))
+        return canvas
+    return im
 
 
 def compress_image(
@@ -842,10 +1175,13 @@ def compress_image(
     quality: int = 80,
     max_edge: int = 2000,
     max_kb: Optional[int] = None,
+    square_mode: str = "none",
+    name_prefix: str = "",
 ) -> dict[str, Any]:
-    """Compress & resize image while automatically stripping EXIF/GPS/XMP/C2PA; supports target max KB."""
+    """Compress & resize image while automatically stripping EXIF/GPS/XMP/C2PA; supports target max KB & 1:1 e-commerce."""
     orig_size = len(data)
     stem = sanitize_filename(Path(filename).stem or "compressed_image")
+    prefix = sanitize_filename(name_prefix, fallback="") if name_prefix and name_prefix.strip() else ""
     fmt = (output_format or "webp").lower()
     if fmt == "jpeg":
         fmt = "jpg"
@@ -857,7 +1193,10 @@ def compress_image(
     with Image.open(io.BytesIO(data)) as raw_im:
         im = ImageOps.exif_transpose(raw_im)
         orig_w, orig_h = im.size
-        if max_edge and max_edge > 0 and max(im.size) > max_edge:
+
+        if square_mode in ("crop", "pad"):
+            im = _fit_square(im, square_mode, max_edge if max_edge and max_edge > 0 else 1000)
+        elif max_edge and max_edge > 0 and max(im.size) > max_edge:
             im.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
 
         q = max(10, min(100, int(quality)))
@@ -866,7 +1205,6 @@ def compress_image(
 
         target_bytes = int(max_kb) * 1024 if (max_kb and int(max_kb) > 0) else 0
         if target_bytes > 0 and len(out_bytes) > target_bytes:
-            # Binary search highest quality <= target_bytes
             lo, hi = 10, q
             best_bytes: Optional[bytes] = None
             best_q = 10
@@ -884,7 +1222,6 @@ def compress_image(
                 out_bytes = best_bytes
                 used_q = best_q
             else:
-                # Even at quality=10 still larger than target -> smart downscale steps
                 cur_im = im.copy()
                 out_bytes = _encode_pil(cur_im, fmt, 12)
                 used_q = 12
@@ -907,9 +1244,10 @@ def compress_image(
     out_size = len(out_bytes)
     saved = orig_size - out_size
     saved_pct = round((saved / orig_size) * 100, 1) if orig_size > 0 else 0.0
+    final_name = f"{prefix}{stem}.{fmt}" if prefix else f"{stem}_compressed.{fmt}"
 
     return {
-        "filename": f"{stem}_compressed.{fmt}",
+        "filename": final_name,
         "mime": mime,
         "format": fmt,
         "orig_width": orig_w,
@@ -926,6 +1264,32 @@ def compress_image(
     }
 
 
+def list_recent_local_images(download_dir: str, limit: int = 16) -> list[dict[str, Any]]:
+    """Find recently downloaded images in HyperDM download_dir (and Hinh_anh/) for 1-click import."""
+    exts = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
+    roots = [Path(download_dir), Path(download_dir) / "Hinh_anh"]
+    found: list[Path] = []
+    seen: set[str] = set()
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for p in root.iterdir():
+            if p.is_file() and p.suffix.lower() in exts:
+                rp = str(p.resolve())
+                if rp not in seen:
+                    seen.add(rp)
+                    found.append(p)
+    found.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    out = []
+    for p in found[:limit]:
+        try:
+            st = p.stat()
+            out.append({"filename": p.name, "filepath": str(p), "size": st.st_size, "mtime": st.st_mtime})
+        except Exception:
+            continue
+    return out
+
+
 def decode_data_url_or_b64(payload: str) -> bytes:
     if not payload:
         return b""
@@ -935,7 +1299,6 @@ def decode_data_url_or_b64(payload: str) -> bytes:
 
 
 def build_batch_zip(items: list[dict[str, str]]) -> bytes:
-    """Package processed items [{'filename': ..., 'data_url': ...}] into a clean in-memory ZIP."""
     buf = io.BytesIO()
     used_names: set[str] = set()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
