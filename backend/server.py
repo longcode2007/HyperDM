@@ -828,6 +828,10 @@ async def translate_asr_chunk_api(request: Request, payload: dict = Body(...)):
             include_tts=bool(payload.get("include_tts", True)),
             browser_locale=bl or None,
             previous_text=str(payload.get("previous_text") or "").strip() or None,
+            region=str(payload.get("region") or "bac"),
+            auto_match_gender=bool(payload.get("auto_match_gender", True)),
+            mute_during_music=bool(payload.get("mute_during_music", True)),
+            prev_gender=str(payload.get("prev_gender") or "").strip() or None,
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -921,6 +925,7 @@ async def translate_video_captions_api(request: Request, payload: dict = Body(..
             stream_url=str(payload.get("stream_url") or "").strip() or None,
             max_asr_seconds=int(payload.get("max_asr_seconds") or 180),
             browser_locale=bl or None,
+            region=str(payload.get("region") or "bac"),
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))

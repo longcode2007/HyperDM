@@ -25,6 +25,12 @@ import edge_tts
 import numpy as np
 import yt_dlp
 
+from .audio_context import (
+    analyze_audio_context,
+    annotate_video_cues_with_audio_context,
+    detect_text_music_hint,
+    pick_contextual_voice,
+)
 from .config import DATA_DIR, get_ffmpeg_path, sanitize_filename
 
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
@@ -1138,18 +1144,30 @@ async def transcribe_and_translate_audio_chunk(
     include_tts: bool = True,
     browser_locale: Optional[str] = None,
     previous_text: Optional[str] = None,
+    region: str = "bac",
+    auto_match_gender: bool = True,
+    mute_during_music: bool = True,
+    prev_gender: Optional[str] = None,
 ) -> dict[str, Any]:
     """
-    Real-Time Video Audio Speech Recognition + Smooth Translation + Studio Neural Voice-Over + Word Timings!
+    Real-Time Video Audio Speech Recognition + Audio Context Analysis (Music/Singing vs Male/Female Speech)
+    + Smooth Translation + Contextual Authentic Voice-Over!
     """
     tgt = resolve_target_lang(target_lang, browser_locale=browser_locale)
     loop = asyncio.get_running_loop()
 
-    def _run_asr() -> dict[str, Any]:
+    def _run_asr_and_context() -> tuple[dict[str, Any], dict[str, Any]]:
         pcm = _decode_audio_to_f32_16k(audio_bytes=audio_bytes, max_seconds=18)
-        return _transcribe_pcm_sync(pcm, max_segments=12, initial_prompt=previous_text)
+        asr_out = _transcribe_pcm_sync(pcm, max_segments=12, initial_prompt=previous_text)
+        ctx_out = analyze_audio_context(
+            pcm,
+            text=asr_out.get("text") or "",
+            prev_gender=prev_gender,
+            has_speech_text=bool(asr_out.get("has_speech")),
+        )
+        return asr_out, ctx_out
 
-    asr = await loop.run_in_executor(None, _run_asr)
+    asr, ctx = await loop.run_in_executor(None, _run_asr_and_context)
     if not asr["has_speech"]:
         return {
             "ok": True,
@@ -1162,6 +1180,12 @@ async def transcribe_and_translate_audio_chunk(
             "target_name": get_lang_label(tgt),
             "same_language": False,
             "confidence": asr["confidence"],
+            "audio_context": ctx["context"],
+            "skip_dub": bool(ctx["skip_dub"] and mute_during_music),
+            "speaker_gender": ctx["speaker_gender"],
+            "f0_hz": ctx["f0_hz"],
+            "context_reason": ctx["reason"],
+            "matched_voice": "",
             "audio_data_url": None,
             "word_timings": [],
             "duration_ms": 0,
@@ -1177,7 +1201,6 @@ async def transcribe_and_translate_audio_chunk(
     if same_lang:
         translated = orig
     else:
-        # Let translator auto-detect when Whisper confidence is moderate (<0.75) for stronger accuracy
         src_for_tr = det if (det != "auto" and asr["confidence"] >= 0.75) else "auto"
         tr = await translate_text(orig, target_lang=tgt, source_lang=src_for_tr)
         translated = tr["translated"]
@@ -1185,13 +1208,23 @@ async def transcribe_and_translate_audio_chunk(
             det = normalize_lang_code(tr["detected_lang"])
             same_lang = det == normalize_lang_code(tgt)
 
+    skip_dub = bool(ctx["skip_dub"] and mute_during_music)
+    eff_gender = ctx["speaker_gender"] if auto_match_gender else gender
+    matched_voice = pick_contextual_voice(eff_gender, region=region) if (tgt == "vi" and HAS_VIENEU_TTS and auto_match_gender) else ""
+
     audio_data_url = None
     word_timings: list[dict[str, Any]] = []
     duration_ms = 0
     voice_used = ""
-    if include_tts and not same_lang and translated:
+    if include_tts and not same_lang and not skip_dub and translated:
         try:
-            tts = await synthesize_tts_mp3(translated, lang=tgt, gender=gender, rate="+6%")
+            tts = await synthesize_tts_mp3(
+                translated,
+                lang=tgt,
+                gender=eff_gender,
+                rate="+12%",
+                voice_name=matched_voice or None,
+            )
             audio_data_url = tts["audio_data_url"]
             word_timings = tts.get("word_timings") or []
             duration_ms = int(tts.get("duration_ms") or 0)
@@ -1210,6 +1243,12 @@ async def transcribe_and_translate_audio_chunk(
         "target_name": get_lang_label(tgt),
         "same_language": same_lang,
         "confidence": asr["confidence"],
+        "audio_context": ctx["context"],
+        "skip_dub": skip_dub,
+        "speaker_gender": eff_gender,
+        "f0_hz": ctx["f0_hz"],
+        "context_reason": ctx["reason"],
+        "matched_voice": matched_voice,
         "voice": voice_used,
         "audio_data_url": audio_data_url,
         "word_timings": word_timings,
@@ -1223,6 +1262,7 @@ async def extract_and_translate_video_captions(
     stream_url: Optional[str] = None,
     max_asr_seconds: int = 180,
     browser_locale: Optional[str] = None,
+    region: str = "bac",
 ) -> dict[str, Any]:
     """
     Extract captions from YouTube/TikTok/Facebook/Vimeo/etc. AND automatically fall back to
@@ -1310,20 +1350,20 @@ async def extract_and_translate_video_captions(
         cues = _parse_vtt_or_srt(raw_sub)
     mode = "subtitles"
 
-    # Automatic Audio Speech Recognition fallback when video has NO built-in subtitles!
+    # Automatic Audio Speech Recognition + Audio Context Analysis when video has NO built-in subtitles!
+    captured_pcm: Optional[np.ndarray] = None
     if not cues and HAS_WHISPER_ASR:
-        def _extract_audio_and_asr() -> tuple[str, dict[str, Any]]:
+        def _extract_audio_and_asr() -> tuple[str, dict[str, Any], Optional[np.ndarray]]:
             nonlocal title
             target_media = (stream_url or "").strip()
             with tempfile.TemporaryDirectory() as tmp:
                 tmp_path = Path(tmp)
                 audio_fp = None
                 if target_media and target_media.startswith("http") and not target_media.startswith("blob:"):
-                    # Direct FFmpeg decode from sniffed stream/MP4/HLS URL (super fast, no full video download!)
                     try:
                         pcm = _decode_audio_to_f32_16k(input_path=target_media, max_seconds=max_asr_seconds)
                         if pcm.size >= 4000:
-                            return title, _transcribe_pcm_sync(pcm, max_segments=140)
+                            return title, _transcribe_pcm_sync(pcm, max_segments=140), pcm
                     except Exception:
                         pass
 
@@ -1350,10 +1390,10 @@ async def extract_and_translate_video_captions(
                 if not audio_fp:
                     raise RuntimeError("Không trích xuất được luồng âm thanh từ video này.")
                 pcm = _decode_audio_to_f32_16k(input_path=audio_fp, max_seconds=max_asr_seconds)
-                return title, _transcribe_pcm_sync(pcm, max_segments=140)
+                return title, _transcribe_pcm_sync(pcm, max_segments=140), pcm
 
         try:
-            title, asr_res = await loop.run_in_executor(None, _extract_audio_and_asr)
+            title, asr_res, captured_pcm = await loop.run_in_executor(None, _extract_audio_and_asr)
             if asr_res.get("has_speech") and asr_res.get("cues"):
                 cues = asr_res["cues"]
                 src_lang = asr_res["detected_lang"]
@@ -1366,6 +1406,9 @@ async def extract_and_translate_video_captions(
 
     # Merge choppy micro-captions into natural complete clauses BEFORE translating so phrasing is smooth!
     cues = _merge_choppy_cues(cues)
+
+    # Annotate every cue with Audio Context (Music/Singing -> skip_dub, Male/Female pitch -> matched VieNeu voice!)
+    ctx_summary = annotate_video_cues_with_audio_context(cues, captured_pcm, region=region)
 
     if normalize_lang_code(src_lang) == tgt:
         for c in cues:
@@ -1384,6 +1427,7 @@ async def extract_and_translate_video_captions(
         "target_name": get_lang_label(tgt),
         "same_language": normalize_lang_code(src_lang) == tgt,
         "mode": mode,
+        "context_summary": ctx_summary,
         "count": len(cues),
         "cues": cues,
     }
@@ -1444,13 +1488,21 @@ async def create_dubbed_video(
 
         src_video = await loop.run_in_executor(None, _dl_src)
 
-        # Synthesize Neural TTS segments concurrently (bounded semaphore=4)
-        sem = asyncio.Semaphore(4)
+        # Synthesize contextual TTS segments (skipping music/singing cues & matching Male/Female voices!)
+        sem = asyncio.Semaphore(1 if (HAS_VIENEU_TTS and tgt == "vi") else 3)
         seg_entries: list[tuple[float, Path]] = []
 
         async def _synth_one(idx: int, cue: dict[str, Any]) -> None:
+            if cue.get("skip_dub"):
+                return
             async with sem:
-                tts = await synthesize_tts_mp3(cue["translated"], lang=tgt, gender=gender, rate="+10%")
+                tts = await synthesize_tts_mp3(
+                    cue["translated"],
+                    lang=tgt,
+                    gender=cue.get("speaker_gender") or gender,
+                    rate="+12%",
+                    voice_name=cue.get("voice_name") or None,
+                )
                 fp = tmp_path / f"seg_{idx:03d}.mp3"
                 fp.write_bytes(tts["audio_bytes"])
                 seg_entries.append((float(cue["start"]), fp))

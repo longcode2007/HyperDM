@@ -230,6 +230,12 @@
       .htr-orig-w { cursor: pointer; border-radius: 3px; padding: 0 1.5px; transition: background 0.12s, color 0.12s; }
       .htr-orig-w:hover { background: rgba(56,189,248,0.28); color: #38bdf8; }
       .htr-sub-tr { font-size: 18px; font-weight: 700; color: #ffffff; text-shadow: 0 1px 4px rgba(0,0,0,0.85); line-height: 1.45; }
+      .htr-sub-lyric { color: #f0abfc !important; font-style: italic !important; }
+      .htr-ctx-badge {
+        display: inline-block; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 999px;
+        margin-right: 5px; vertical-align: middle; background: rgba(56,189,248,0.22); color: #7dd3fc;
+      }
+      .htr-ctx-badge.lyric { background: rgba(217,70,239,0.25); color: #f5d0fe; }
       .htr-w { display: inline-block; margin: 0 2.5px; transition: color 0.08s ease, transform 0.08s ease, background 0.08s ease; border-radius: 4px; padding: 0 2px; }
       .htr-w-next { color: rgba(226, 232, 240, 0.58); }
       .htr-w-done { color: #f8fafc; }
@@ -868,12 +874,16 @@
     subMode: "bilingual", // "bilingual" | "translated" | "original"
     voiceEngine: "auto",  // "auto" (VieNeu 48kHz VN) | "edge" (Edge Neural) | "native_fast" (0.5s Google)
     voiceName: "Trúc Ly", // Authentic VieNeu-TTS 48kHz Vietnamese voice preset
+    voiceRegion: "bac",   // "bac" | "nam" | "trung" when auto-matching Male/Female speakers
+    muteDuringMusic: true,// Automatically stay silent during singing/music so original song plays untouched!
+    autoMatchGender: true,// Automatically match Male vs Female speaker voices from video audio pitch!
     dubVol: 1.0,          // 0.0 .. 1.0
     origDuckVol: 0.18,    // 0.0 .. 1.0 (original video volume while dubbing speaks)
     dubRate: 1.0,         // 0.85 .. 1.25 (natural human cadence!)
     fontSize: 18,         // 14 .. 26 px
     bottomPx: 72,
   };
+  const MUSIC_CAPTION_RE = /[♪♫♬🎵🎶]|\[\s*(?:music|singing|song|nhạc|hát|instrumental)\s*\]/i;
   const videoDubQueue = []; // Zero-cutoff seamless queue: lets current sentence finish before chaining next!
   let videoDubSpeaking = false;
 
@@ -999,6 +1009,22 @@
           </select>
         </div>
         <div class="htr-mx-row">
+          <span>🗺️ Vùng khớp giọng:</span>
+          <select id="htr-mx-region" style="flex:1;background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:6px;padding:3px 6px;font-size:11px">
+            <option value="bac" selected>Miền Bắc (Trúc Ly / Hải Đăng)</option>
+            <option value="nam">Miền Nam (Thùy Dung / Adam)</option>
+            <option value="trung">Miền Trung (Ngọc Trân / Quang Sơn)</option>
+          </select>
+        </div>
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:11px;color:#cbd5e1">
+          <input type="checkbox" id="htr-mx-music" checked />
+          <span>🎵 Tự im khi Hát / Nhạc (chỉ hiện lời dịch)</span>
+        </label>
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:11px;color:#cbd5e1">
+          <input type="checkbox" id="htr-mx-autogender" checked />
+          <span>🎭 Tự khớp giọng Nam/Nữ theo video</span>
+        </label>
+        <div class="htr-mx-row">
           <span>🔊 Lồng tiếng: <strong id="htr-mx-dv-lbl">100%</strong></span>
           <input type="range" id="htr-mx-dv" min="0" max="100" value="100" />
         </div>
@@ -1034,6 +1060,28 @@
         mixer.voiceName = e.target.value;
         chrome.storage.sync.set({ trVoiceName: mixer.voiceName });
         prefetchCueTts(Math.max(-1, lastSpokenCueIdx));
+      });
+      const pushCtxOptsToOffscreen = () => {
+        if (tabAsrActive) {
+          safeMsg({
+            type: "HYPERTR_SET_TAB_VOICE",
+            region: mixer.voiceRegion,
+            autoMatchGender: mixer.autoMatchGender,
+            muteDuringMusic: mixer.muteDuringMusic,
+          });
+        }
+      };
+      vidMixerEl.querySelector("#htr-mx-region")?.addEventListener("change", (e) => {
+        mixer.voiceRegion = e.target.value;
+        pushCtxOptsToOffscreen();
+      });
+      vidMixerEl.querySelector("#htr-mx-music")?.addEventListener("change", (e) => {
+        mixer.muteDuringMusic = e.target.checked;
+        pushCtxOptsToOffscreen();
+      });
+      vidMixerEl.querySelector("#htr-mx-autogender")?.addEventListener("change", (e) => {
+        mixer.autoMatchGender = e.target.checked;
+        pushCtxOptsToOffscreen();
       });
       vidMixerEl.querySelector("#htr-mx-dv").addEventListener("input", (e) => {
         mixer.dubVol = Number(e.target.value) / 100;
@@ -1347,9 +1395,19 @@
   function showLiveSubtitleOverlay(data) {
     ensureVideoDubUI();
     vidSubBar.style.display = "block";
+    applySubtitleVisualPrefs();
+    const isLyric = Boolean(data.skip_dub || data.audio_context === "singing" || data.audio_context === "music");
+    const trEl = vidSubBar.querySelector("#htr-sub-tr");
+    if (trEl) trEl.classList.toggle("htr-sub-lyric", isLyric);
+
+    const badge = isLyric
+      ? `<span class="htr-ctx-badge lyric">🎵 Đang hát · Giữ nhạc gốc</span>`
+      : data.speaker_gender
+      ? `<span class="htr-ctx-badge">${data.speaker_gender === "male" ? "🎙️ Nam" : "🎙️ Nữ"}</span>`
+      : "";
     const srcTag = data.detected_lang ? `[${String(data.detected_lang).toUpperCase()} → ${String(data.target_lang || effectiveMyLang()).toUpperCase()}] ` : "";
-    vidSubBar.querySelector("#htr-sub-orig").textContent = data.same_language ? "" : `${srcTag}${data.original || ""}`;
-    vidSubBar.querySelector("#htr-sub-tr").textContent = data.translated || data.original || "";
+    vidSubBar.querySelector("#htr-sub-orig").innerHTML = `${badge}${data.same_language ? "" : esc(srcTag + (data.original || ""))}`;
+    if (trEl) trEl.textContent = data.translated || data.original || "";
     if (liveSubHideTimer) clearTimeout(liveSubHideTimer);
     liveSubHideTimer = setTimeout(() => {
       if (vidSubBar && !videoCues.length) vidSubBar.style.display = "none";
@@ -1477,15 +1535,21 @@
     ensureVideoDubUI();
     vidSubBar.style.display = "block";
     applySubtitleVisualPrefs();
+    const trEl = vidSubBar.querySelector("#htr-sub-tr");
+    if (trEl) trEl.classList.remove("htr-sub-lyric");
     renderClickableOrigSubtitle(item.origText);
+    if (item.speakerGender) {
+      const origEl = vidSubBar.querySelector("#htr-sub-orig");
+      if (origEl) origEl.insertAdjacentHTML("afterbegin", `<span class="htr-ctx-badge">${item.speakerGender === "male" ? "🎙️ Nam" : "🎙️ Nữ"}</span>`);
+    }
     renderKaraokeWords(item.displayTr, null);
     if (item.cueIdx >= 0) prefetchCueTts(item.cueIdx);
 
     if (v && !v.paused) {
       v.volume = Math.min(origVideoVol, mixer.origDuckVol);
     }
-    // Slight natural boost (+0.08x) ONLY when another cue is waiting in queue, strictly capped <= 1.22x!
     const effBase = videoDubQueue.length > 0 ? Math.min(1.2, mixer.dubRate + 0.08) : mixer.dubRate;
+    const effVoice = (mixer.autoMatchGender && item.voiceName) ? item.voiceName : mixer.voiceName;
     speakText(
       item.displayTr,
       effectiveMyLang(),
@@ -1499,17 +1563,34 @@
         volume: mixer.dubVol,
         baseRate: effBase,
         engine: mixer.voiceEngine,
-        voiceName: mixer.voiceName,
+        voiceName: effVoice,
       }
     );
   }
 
-  function speakVideoSubtitle(v, origText, translatedText, cueDurationMs = 0, cueIdx = -1) {
+  function speakVideoSubtitle(v, origText, translatedText, cueDurationMs = 0, cueIdx = -1, cueMeta = null) {
     ensureVideoDubUI();
     vidSubBar.style.display = "block";
     applySubtitleVisualPrefs();
     const displayTr = (translatedText || origText || "").trim();
     if (cueIdx >= 0) prefetchCueTts(cueIdx);
+
+    const isLyricOrMusic = Boolean(
+      mixer.muteDuringMusic &&
+      (cueMeta?.skip_dub || cueMeta?.context === "singing" || cueMeta?.context === "music" || MUSIC_CAPTION_RE.test(origText || ""))
+    );
+
+    if (isLyricOrMusic) {
+      // Singing / Music detected -> NEVER dub over singer! Restore 100% music volume & show lyric subtitle!
+      if (!videoDubSpeaking && v) v.volume = Math.min(1, origVideoVol || 1);
+      const trEl = vidSubBar.querySelector("#htr-sub-tr");
+      if (trEl) trEl.classList.add("htr-sub-lyric");
+      renderClickableOrigSubtitle(origText);
+      const origEl = vidSubBar.querySelector("#htr-sub-orig");
+      if (origEl) origEl.insertAdjacentHTML("afterbegin", `<span class="htr-ctx-badge lyric">🎵 Đang hát · Giữ nhạc gốc</span>`);
+      renderKaraokeWords(displayTr, null);
+      return;
+    }
 
     if (!videoVoiceOn || v.paused || !displayTr) {
       renderClickableOrigSubtitle(origText);
@@ -1517,10 +1598,15 @@
       return;
     }
 
-    // ZERO-CUTOFF SEAMLESS QUEUE: Never cut off the currently speaking sentence mid-word!
-    // If a sentence is finishing, queue this one to chain smoothly at 0ms gap (keep max 2 pending so dub never lags >3s!)
     while (videoDubQueue.length >= 2) videoDubQueue.shift();
-    videoDubQueue.push({ origText, displayTr, cueDurationMs, cueIdx });
+    videoDubQueue.push({
+      origText,
+      displayTr,
+      cueDurationMs,
+      cueIdx,
+      voiceName: cueMeta?.voice_name || "",
+      speakerGender: cueMeta?.speaker_gender || "",
+    });
     if (!videoDubSpeaking) {
       playNextVideoDub(v);
     }
@@ -1555,7 +1641,7 @@
         if (idx >= 0 && idx !== lastSpokenCueIdx) {
           lastSpokenCueIdx = idx;
           const durMs = Math.round(Math.max(0.8, (videoCues[idx].end || 0) - (videoCues[idx].start || 0)) * 1000);
-          speakVideoSubtitle(v, videoCues[idx].orig, videoCues[idx].translated, durMs, idx);
+          speakVideoSubtitle(v, videoCues[idx].orig, videoCues[idx].translated, durMs, idx, videoCues[idx]);
         }
         return;
       }

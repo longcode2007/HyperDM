@@ -689,9 +689,18 @@ async def _test_hyper_translate() -> str:
     assert asr["target_lang"] == dev["device_lang"] and len(asr["translated"]) >= 5
     assert asr["audio_data_url"] and asr["audio_data_url"].startswith("data:audio/mpeg;base64,")
     assert len(asr.get("word_timings") or []) >= 3, f"Missing karaoke word_timings: {asr}"
+    assert asr.get("audio_context") == "speech" and asr.get("skip_dub") is False
+
+    # 5. Step 2 Audio Context Classifier: Music/Singing -> skip_dub=True, Male vs Female pitch matching!
+    import numpy as np
+    from .audio_context import analyze_audio_context
+    t_arr = np.linspace(0, 3.0, 48000, dtype=np.float32)
+    music_pcm = (0.35 * np.sin(2 * np.pi * 220 * t_arr) + 0.25 * np.sin(2 * np.pi * 277.2 * t_arr)).astype(np.float32)
+    m_ctx = analyze_audio_context(music_pcm, "La la la")
+    assert m_ctx["skip_dub"] is True and m_ctx["context"] == "singing", f"Music detection failed: {m_ctx}"
     return (
         f"Thiết bị={dev['device_lang_name']} | Giọng={asr.get('voice')} ({len(asr['word_timings'])} mốc từng chữ) | "
-        f"ASR EN→{dev['device_lang'].upper()} OK"
+        f"Ngữ cảnh Hát/Nhạc & Nam/Nữ ({asr.get('speaker_gender')}) OK"
     )
 
 

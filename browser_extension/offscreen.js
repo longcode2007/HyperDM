@@ -17,6 +17,10 @@ let running = false;
 let currentTabId = null;
 let targetLang = "device";
 let voiceGender = "female";
+let voiceRegion = "bac";
+let autoMatchGender = true;
+let muteDuringMusic = true;
+let lastSpeakerGender = "";
 let speakEnabled = true;
 
 // 16kHz Mono PCM Ring Collector with Pause-Aware Speech Endpointing
@@ -214,7 +218,7 @@ function drainAsrQueue() {
   const samples = asrQueue.shift();
   const wavB64 = encodePcm16WavBase64(samples);
 
-  // STAGE 1: Fast Whisper ASR + Translation (include_tts=false -> instant subtitle in ~0.9s!)
+  // STAGE 1: Fast Whisper ASR + Audio Context (Music/Singing vs Male/Female) + Translation
   chrome.runtime.sendMessage(
     {
       type: "HYPERTR_ASR_CHUNK",
@@ -222,6 +226,10 @@ function drainAsrQueue() {
       audio_b64: wavB64,
       target_lang: targetLang,
       gender: voiceGender,
+      region: voiceRegion,
+      auto_match_gender: autoMatchGender,
+      mute_during_music: muteDuringMusic,
+      prev_gender: lastSpeakerGender,
       include_tts: false,
       previous_text: lastRecognizedText,
       browser_locale: navigator.languages ? navigator.languages.join(",") : navigator.language,
@@ -232,15 +240,23 @@ function drainAsrQueue() {
 
       if (chrome.runtime.lastError || !res?.ok || !res.has_speech) return;
       if (res.original) lastRecognizedText = res.original.slice(-140);
+      if (res.speaker_gender) lastSpeakerGender = res.speaker_gender;
 
-      // STAGE 2 (Parallel): Synthesize Studio Multilingual Neural TTS + WordBoundary timings!
+      // If singing / music detected & muteDuringMusic is ON -> keep 100% original music, show lyric subtitle ONLY!
+      if (res.skip_dub) {
+        if (!playingDub) duckOriginalAudio(false);
+        return;
+      }
+
+      // STAGE 2 (Parallel): Synthesize Contextual Authentic Voice-Over (matching Male/Female voice!)
       if (!res.same_language && speakEnabled && res.translated) {
         chrome.runtime.sendMessage(
           {
             type: "HYPERTR_TTS",
             text: res.translated,
             lang: res.target_lang || targetLang,
-            gender: voiceGender,
+            gender: (autoMatchGender && res.speaker_gender) ? res.speaker_gender : voiceGender,
+            voice_name: (autoMatchGender && res.matched_voice) ? res.matched_voice : "",
           },
           (tts) => {
             if (chrome.runtime.lastError || !running || !speakEnabled) return;
@@ -393,6 +409,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === "OFFSCREEN_UPDATE_OPTS") {
     if (msg.targetLang) targetLang = msg.targetLang;
     if (msg.gender) voiceGender = msg.gender;
+    if (msg.region) voiceRegion = msg.region;
+    if (typeof msg.autoMatchGender === "boolean") autoMatchGender = msg.autoMatchGender;
+    if (typeof msg.muteDuringMusic === "boolean") muteDuringMusic = msg.muteDuringMusic;
     if (typeof msg.speak === "boolean") {
       speakEnabled = msg.speak;
       if (!speakEnabled) stopDubPlayback();

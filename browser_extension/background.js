@@ -854,6 +854,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             audio_b64: msg.audio_b64 || "",
             target_lang: effLang,
             gender: msg.gender || cfg.trVoiceGender || "female",
+            region: msg.region || "bac",
+            auto_match_gender: msg.auto_match_gender !== false,
+            mute_during_music: msg.mute_during_music !== false,
+            prev_gender: msg.prev_gender || "",
             include_tts: msg.include_tts !== false,
             previous_text: msg.previous_text || "",
             browser_locale: msg.browser_locale || "",
@@ -874,6 +878,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
               target_lang: data.target_lang,
               target_name: data.target_name,
               same_language: !!data.same_language,
+              audio_context: data.audio_context || "speech",
+              skip_dub: !!data.skip_dub,
+              speaker_gender: data.speaker_gender || "",
+              matched_voice: data.matched_voice || "",
+              context_reason: data.context_reason || "",
               word_timings: data.word_timings || [],
               duration_ms: data.duration_ms || 0,
             },
@@ -911,7 +920,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   if (msg.type === "HYPERTR_SET_TAB_VOICE") {
     chrome.runtime.sendMessage(
-      { target: "offscreen", type: "OFFSCREEN_UPDATE_OPTS", speak: !!msg.speak },
+      {
+        target: "offscreen",
+        type: "OFFSCREEN_UPDATE_OPTS",
+        speak: typeof msg.speak === "boolean" ? msg.speak : undefined,
+        region: msg.region,
+        autoMatchGender: msg.autoMatchGender,
+        muteDuringMusic: msg.muteDuringMusic,
+      },
       () => { void chrome.runtime.lastError; sendResponse({ ok: true }); }
     );
     return true;
