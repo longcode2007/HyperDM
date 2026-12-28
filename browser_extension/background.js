@@ -21,6 +21,11 @@ const DEFAULT_CFG = {
   trEnabled: true,
   trMyLang: "vi",
   trVoiceGender: "female",
+  trAutoPage: true,
+  trAutoVideo: true,
+  trVideoSpeak: true,
+  trDisplayMode: "bilingual",
+  trExcludedHosts: [],
   trAutoChat: true,
   trHighlightPopup: true,
 };

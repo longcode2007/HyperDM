@@ -129,7 +129,7 @@
   <div class="header">
     <div class="brand">
       <div class="bolt">⚡</div>
-      <span id="brand-ver">HyperDM v2.7</span>
+      <span id="brand-ver">HyperDM v2.8</span>
     </div>
     <div style="display:flex;align-items:center;gap:5px">
       <button class="mini-btn primary" id="btn-open-desktop" title="Mở ứng dụng Desktop HyperDM.exe">Mở App</button>
@@ -195,10 +195,10 @@
     </div>
   </div>
 
-  <!-- HyperTranslate Global Card (Page, Video Dubbing & Bilingual Chat) -->
+  <!-- HyperTranslate Global Auto Card (Auto Web/News, Article Reader, Auto Video Dubbing & Bilingual Chat) -->
   <div class="card" style="border-color:rgba(56,189,248,0.38);background:rgba(14,165,233,0.07)">
     <div class="card-title">
-      <span>🌐 Dịch &amp; Đọc Giọng AI (100+ Ngôn ngữ)</span>
+      <span>🌐 Dịch &amp; Lồng Tiếng AI Tự Động</span>
       <select id="opt-tr-lang" style="background:#0b101a;color:#e8eef7;border:1px solid #243249;border-radius:6px;padding:2px 6px;font-size:11px">
         <option value="vi" selected>Tiếng Việt</option>
         <option value="en">English</option>
@@ -216,15 +216,31 @@
       </select>
     </div>
     <div class="bar-actions" style="margin-top:0">
-      <button class="primary" id="btn-tr-page">🌍 Dịch trang / MXH</button>
-      <button id="btn-tr-video">🔊 Dịch &amp; Đọc Video</button>
+      <button class="primary" id="btn-tr-page" title="Bật/tắt dịch trang web hoặc báo hiện tại">🌍 Dịch trang</button>
+      <button id="btn-tr-read-article" title="Đọc thành tiếng từng đoạn bài báo đã dịch">🔊 Đọc bài báo</button>
+      <button id="btn-tr-video" title="Bật/tắt phụ đề song ngữ + lồng tiếng video">🎬 Lồng tiếng</button>
     </div>
-    <div class="shield-row" style="margin-top:6px">
-      <label style="display:flex;align-items:center;gap:5px;font-size:11px;color:#cbd5e1;cursor:pointer;flex:1">
+    <div style="display:flex;flex-direction:column;gap:4px;margin-top:7px;font-size:11px;color:#cbd5e1">
+      <label style="display:flex;align-items:center;gap:5px;cursor:pointer">
+        <input type="checkbox" id="opt-tr-autopage" checked />
+        <span>🌍 Tự phát hiện &amp; dịch web / báo / chữ nhúng khi lướt</span>
+      </label>
+      <label style="display:flex;align-items:center;gap:5px;cursor:pointer">
+        <input type="checkbox" id="opt-tr-autovideo" checked />
+        <span>🎬 Tự hiện phụ đề &amp; đọc lồng tiếng khi xem Video nước ngoài</span>
+      </label>
+      <label style="display:flex;align-items:center;gap:5px;cursor:pointer">
         <input type="checkbox" id="opt-tr-chat" checked />
         <span>💬 Tự nhận diện &amp; dịch 2 chiều khi Chat (Alt+T)</span>
       </label>
-      <select id="opt-tr-gender" title="Giọng đọc Neural" style="background:#0b101a;color:#e8eef7;border:1px solid #243249;border-radius:6px;padding:2px 5px;font-size:11px">
+    </div>
+    <div class="shield-row" style="margin-top:6px">
+      <select id="opt-tr-mode" title="Kiểu hiển thị bản dịch trên trang web" style="flex:1;background:#0b101a;color:#e8eef7;border:1px solid #243249;border-radius:6px;padding:3px 6px;font-size:11px">
+        <option value="bilingual" selected>👁️ Kiểu: Song ngữ (Gốc + Dịch)</option>
+        <option value="replace">📝 Kiểu: Thay thẳng sang tiếng Việt</option>
+        <option value="original">📄 Kiểu: Chỉ hiện chữ gốc</option>
+      </select>
+      <select id="opt-tr-gender" title="Giọng đọc AI" style="background:#0b101a;color:#e8eef7;border:1px solid #243249;border-radius:6px;padding:3px 6px;font-size:11px">
         <option value="female" selected>Giọng Nữ</option>
         <option value="male">Giọng Nam</option>
       </select>

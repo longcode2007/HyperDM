@@ -1,11 +1,15 @@
 /**
- * HyperTranslate Global Content Engine (Extension v2.7.0)
- * 1) Live Video Subtitle Translation + Neural Voice-Over Dubbing (YouTube & HTML5 videos)
- * 2) Web Page & Social Media Post/Comment Translation + Highlight-to-Translate & Read Aloud
- * 3) Smart Bilingual Auto-Chat Translator (Messenger, Zalo Web, WhatsApp, Telegram, Discord, IG/X DM, Comments)
- *    - Auto-detects the foreign chat partner's language from incoming messages
- *    - Auto-translates incoming messages into your language
- *    - Compares what you type & auto-converts your reply into the partner's exact language (Alt+T / 1-click)
+ * HyperTranslate Global Auto-Engine (Extension v2.8.0)
+ * 1) AUTO-DETECT FOREIGN WEBSITES / NEWS / SOCIAL FEEDS:
+ *    - Automatically detects when the page you're browsing is in a foreign language
+ *    - Smoothly translates visible paragraphs, headings, captions, lists, tables, SVG text & social posts as you scroll (IntersectionObserver)
+ *    - 3 instant display modes: Song ngữ (Bilingual) | Thay thẳng chữ (Replace) | Gốc (Original)
+ *    - Built-in "🔊 Đọc cả bài" Article Voice Reader (highlights & reads each translated paragraph aloud!)
+ * 2) AUTO-DETECT FOREIGN VIDEOS -> BILINGUAL SUBTITLES + LIVE AI VOICE-OVER DUBBING:
+ *    - Automatically hooks <video> `play` events on YouTube, TikTok, Facebook, news players & embedded iframes
+ *    - Shows clean bilingual subtitles (Original + Translated) & speaks translated cues aloud while ducking video audio to 20%
+ *    - Supports backend timed captions + HTML5 textTracks + live YouTube/VJS/JW caption DOM
+ * 3) SMART BILINGUAL AUTO-CHAT TRANSLATOR (Messenger, Zalo, WhatsApp, Telegram, Discord, IG/X)
  */
 (() => {
   if (window.__hyperTranslateInjected) return;
@@ -14,6 +18,7 @@
   const HOST = location.hostname.toLowerCase().replace(/^www\./, "");
   if (HOST === "127.0.0.1" || HOST === "localhost") return;
 
+  const IS_TOP_FRAME = window === window.top;
   const CHAT_HOSTS = [
     "messenger.com", "facebook.com", "chat.zalo.me", "zalo.me",
     "web.whatsapp.com", "web.telegram.org", "discord.com",
@@ -45,19 +50,39 @@
     trEnabled: true,
     trMyLang: "vi",
     trVoiceGender: "female",
+    trAutoPage: true,        // Automatically detect & translate foreign webpages/news/social as you scroll
+    trAutoVideo: true,       // Automatically translate subtitles + dub foreign videos when played
+    trVideoSpeak: true,      // Voice-over aloud alongside bilingual subtitles
+    trDisplayMode: "bilingual", // "bilingual" | "replace" | "original"
     trAutoChat: true,
     trHighlightPopup: true,
+    trExcludedHosts: [],
   };
 
   let audioPlayer = null;
-  let pageTranslated = false;
+  let pageDetectedLang = "";
+  let pageAutoRunning = false;
+  let pageScrollObserver = null;
+  let pageMutObserver = null;
+  const pendingTransNodes = [];
+  let batchFlushTimer = null;
+
+  // Article Read-Aloud Reader state
+  let articleReading = false;
+  let articleQueue = [];
+  let articleIdx = 0;
+
+  // Video Dubbing state
   let videoDubActive = false;
+  let videoVoiceOn = true;
   let videoCues = [];
   let lastSpokenCueIdx = -1;
   let lastSpokenLiveText = "";
   let videoLoopId = null;
   let origVideoVol = 1.0;
+  let autoDubTriggeredUrl = "";
 
+  // Smart Chat state
   let activeInputEl = null;
   let detectedPeerLang = "en";
   let detectedPeerLangName = "English";
@@ -65,7 +90,6 @@
   let lastChatDraft = "";
   let lastChatTranslated = "";
   let chatDebounce = null;
-  let incomingScanTimer = null;
 
   function safeMsg(msg, cb) {
     try {
@@ -86,7 +110,36 @@
     return String(s || "").replace(/[<>&"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;" }[c]));
   }
 
-  // --- INJECT COMPACT STYLES ---
+  function isHostExcluded() {
+    const list = Array.isArray(cfg.trExcludedHosts) ? cfg.trExcludedHosts : [];
+    return list.some((d) => {
+      const c = String(d || "").toLowerCase().replace(/^www\./, "").trim();
+      return c && (HOST === c || HOST.endsWith("." + c));
+    });
+  }
+
+  function normLang(code) {
+    const low = String(code || "").toLowerCase().replace("_", "-").trim();
+    if (!low) return "";
+    if (low.startsWith("zh-tw") || low.startsWith("zh-hk")) return "zh-TW";
+    if (low.startsWith("zh")) return "zh-CN";
+    return low.split("-")[0];
+  }
+
+  function quickScriptDetect(text) {
+    if (!text) return "";
+    if (/[\u3040-\u309f\u30a0-\u30ff]/.test(text)) return "ja";
+    if (/[\uac00-\ud7af]/.test(text)) return "ko";
+    if (/[\u4e00-\u9fff]/.test(text)) return "zh-CN";
+    if (/[\u0e00-\u0e7f]/.test(text)) return "th";
+    if (/[\u0400-\u04ff]/.test(text)) return "ru";
+    if (/[\u0600-\u06ff]/.test(text)) return "ar";
+    if (/[\u0900-\u097f]/.test(text)) return "hi";
+    if (/[ăĂđĐơƠưƯảẢãÃạẠắẮằẰẳẲẵẴặẶấẤầẦẩẨẫẪậẬẻẺẽẼẹẸếẾềỀểỂễỄệỆỉỈĩĨịỊỏỎõÕọỌốỐồỒổỔỗỖộỘớỚờỜởỞỡỠợỢủỦũŨụỤứỨừỪửỬữỮựỰỷỶỹỸỵỴ]/.test(text)) return "vi";
+    return "";
+  }
+
+  // --- STYLES ---
   function injectStyles() {
     if (document.getElementById("htr-style")) return;
     const st = document.createElement("style");
@@ -105,39 +158,55 @@
       }
       .htr-btn:hover { border-color: #38bdf8; color: #38bdf8; }
       .htr-btn.pri { background: linear-gradient(135deg,#0ea5e9,#0284c7); border-color: transparent; color: #fff; }
+      .htr-btn.ok { background: linear-gradient(135deg,#10b981,#059669); border-color: transparent; color: #fff; }
       .htr-pop-res { margin-top: 7px; padding-top: 7px; border-top: 1px dashed #334155; line-height: 1.45; color: #e2e8f0; }
       .htr-pop-meta { font-size: 10.5px; color: #38bdf8; margin-bottom: 3px; font-weight: 600; }
 
       .htr-inline-tr {
-        display: block; margin-top: 4px; padding: 4px 8px; border-left: 2.5px solid #0ea5e9;
+        display: block; margin-top: 4px; padding: 4px 9px; border-left: 2.5px solid #0ea5e9;
         background: rgba(14,165,233,0.1); border-radius: 0 6px 6px 0;
-        font-size: 0.92em; color: inherit; line-height: 1.4;
+        font-size: 0.94em; color: inherit; line-height: 1.45; font-weight: normal;
+      }
+      .htr-reading-now {
+        outline: 2px solid #10b981 !important;
+        background: rgba(16,185,129,0.16) !important;
+        border-radius: 6px !important;
       }
       .htr-inline-spk {
-        display: inline-block; margin-left: 6px; cursor: pointer; opacity: 0.8; font-size: 12px;
-        background: none; border: none; color: #38bdf8; padding: 0 2px;
+        display: inline-block; margin-left: 6px; cursor: pointer; opacity: 0.85; font-size: 12px;
+        background: none; border: none; color: #38bdf8; padding: 0 3px;
       }
       .htr-inline-spk:hover { opacity: 1; }
 
-      /* Live Video Bilingual Subtitle & Dub Overlay */
+      /* Compact Auto-Translate & Article Reader Floating Bar */
+      #htr-auto-bar {
+        position: fixed; left: 16px; bottom: 16px; z-index: 2147483644;
+        display: none; align-items: center; gap: 6px; flex-wrap: wrap;
+        background: rgba(15,23,42,0.94); backdrop-filter: blur(8px); color: #f1f5f9;
+        border: 1px solid rgba(56,189,248,0.45); border-radius: 12px; padding: 6px 10px;
+        font-family: "Segoe UI", system-ui, sans-serif; font-size: 11.5px;
+        box-shadow: 0 10px 28px rgba(0,0,0,0.45); max-width: 92vw;
+      }
+      .htr-ab-badge { font-weight: 700; color: #38bdf8; display: inline-flex; align-items: center; gap: 4px; }
+
+      /* Live Video Bilingual Subtitle & Dub Controls */
       #htr-vid-sub-bar {
         position: fixed; left: 50%; bottom: 72px; transform: translateX(-50%);
-        z-index: 2147483645; max-width: 76vw; text-align: center; pointer-events: none;
-        background: rgba(9,13,22,0.84); backdrop-filter: blur(6px);
-        border: 1px solid rgba(56,189,248,0.4); border-radius: 12px; padding: 8px 16px;
+        z-index: 2147483645; max-width: 78vw; text-align: center; pointer-events: none;
+        background: rgba(9,13,22,0.86); backdrop-filter: blur(6px);
+        border: 1px solid rgba(56,189,248,0.45); border-radius: 12px; padding: 8px 16px;
         font-family: "Segoe UI", system-ui, sans-serif; display: none;
       }
       .htr-sub-orig { font-size: 12.5px; color: #94a3b8; margin-bottom: 3px; }
-      .htr-sub-tr { font-size: 16px; font-weight: 700; color: #ffffff; text-shadow: 0 1px 4px rgba(0,0,0,0.8); }
+      .htr-sub-tr { font-size: 16.5px; font-weight: 700; color: #ffffff; text-shadow: 0 1px 4px rgba(0,0,0,0.85); }
 
-      #htr-vid-dub-pill {
+      #htr-vid-dub-wrap {
         position: fixed; right: 18px; bottom: 74px; z-index: 2147483644;
-        display: none; align-items: center; gap: 6px;
-        background: #0f172a; color: #f1f5f9; border: 1px solid rgba(56,189,248,0.55);
-        border-radius: 999px; padding: 6px 12px; font-family: "Segoe UI", system-ui, sans-serif;
-        font-size: 12px; font-weight: 600; cursor: pointer; box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+        display: none; align-items: center; gap: 5px;
+        background: rgba(15,23,42,0.94); color: #f1f5f9; border: 1px solid rgba(56,189,248,0.5);
+        border-radius: 999px; padding: 4px 8px; font-family: "Segoe UI", system-ui, sans-serif;
+        font-size: 11.5px; box-shadow: 0 8px 24px rgba(0,0,0,0.45);
       }
-      #htr-vid-dub-pill.active { background: linear-gradient(135deg,#10b981,#059669); border-color: transparent; color: #fff; }
 
       /* Smart Bilingual Chat Bar */
       #htr-chat-bar {
@@ -163,7 +232,7 @@
     (document.head || document.documentElement).appendChild(st);
   }
 
-  // --- NEURAL TTS PLAYER (HyperDM Edge Neural TTS -> Browser SpeechSynthesis fallback) ---
+  // --- NEURAL / NATIVE TTS ENGINE ---
   function speakText(text, lang, onEnd = null) {
     const clean = (text || "").trim();
     if (!clean) {
@@ -192,7 +261,7 @@
       window.speechSynthesis?.cancel();
       const u = new SpeechSynthesisUtterance(text);
       u.lang = lang || cfg.trMyLang || "vi-VN";
-      u.rate = 1.05;
+      u.rate = 1.06;
       u.onend = () => { if (onEnd) onEnd(); };
       u.onerror = () => { if (onEnd) onEnd(); };
       window.speechSynthesis?.speak(u);
@@ -210,7 +279,319 @@
   }
 
   // =========================================================================
-  // 1. HIGHLIGHT-TO-TRANSLATE & READ ALOUD POPUP
+  // 1. AUTO-DETECT FOREIGN WEBPAGE / NEWS / EMBEDDED TEXT + ARTICLE VOICE READER
+  // =========================================================================
+  let autoBar = null;
+
+  function ensureAutoBar() {
+    if (!IS_TOP_FRAME) return null;
+    if (autoBar) return autoBar;
+    autoBar = document.createElement("div");
+    autoBar.id = "htr-auto-bar";
+    autoBar.innerHTML = `
+      <span class="htr-ab-badge" id="htr-ab-lbl">🌐 Tự dịch</span>
+      <button class="htr-btn pri" id="htr-ab-read">🔊 Đọc cả bài</button>
+      <button class="htr-btn" id="htr-ab-mode" title="Đổi chế độ Song ngữ / Thay chữ / Gốc">Song ngữ</button>
+      <button class="htr-btn" id="htr-ab-pause" title="Tắt tự dịch trên trang này">Tắt trang này</button>
+      <button class="htr-btn" id="htr-ab-close" title="Ẩn thanh">×</button>
+    `;
+    autoBar.querySelector("#htr-ab-read").addEventListener("click", toggleArticleReader);
+    autoBar.querySelector("#htr-ab-mode").addEventListener("click", cycleDisplayMode);
+    autoBar.querySelector("#htr-ab-pause").addEventListener("click", () => {
+      const next = Array.from(new Set([...(cfg.trExcludedHosts || []), HOST]));
+      chrome.storage.sync.set({ trExcludedHosts: next });
+      stopAutoPageTranslation(true);
+      autoBar.style.display = "none";
+    });
+    autoBar.querySelector("#htr-ab-close").addEventListener("click", () => { autoBar.style.display = "none"; });
+    document.documentElement.appendChild(autoBar);
+    return autoBar;
+  }
+
+  function updateAutoBarUI() {
+    if (!autoBar) return;
+    const modeLabels = { bilingual: "👁️ Song ngữ", replace: "📝 Thay chữ", original: "📄 Gốc" };
+    autoBar.querySelector("#htr-ab-mode").textContent = modeLabels[cfg.trDisplayMode] || "👁️ Song ngữ";
+    const readBtn = autoBar.querySelector("#htr-ab-read");
+    readBtn.textContent = articleReading ? "⏹ Dừng đọc" : "🔊 Đọc cả bài";
+    readBtn.className = articleReading ? "htr-btn ok" : "htr-btn pri";
+  }
+
+  function cycleDisplayMode() {
+    const order = ["bilingual", "replace", "original"];
+    const next = order[(order.indexOf(cfg.trDisplayMode) + 1) % order.length];
+    cfg.trDisplayMode = next;
+    chrome.storage.sync.set({ trDisplayMode: next });
+    applyDisplayModeToExisting();
+    updateAutoBarUI();
+  }
+
+  function applyDisplayModeToExisting() {
+    document.querySelectorAll("[data-htr-orig]").forEach((el) => {
+      const orig = el.dataset.htrOrig || "";
+      const tr = el.dataset.htrTr || "";
+      if (!tr) return;
+      const existingSpan = el.querySelector(":scope > .htr-inline-tr");
+      if (cfg.trDisplayMode === "original") {
+        if (el.dataset.htrReplaced === "1") {
+          el.textContent = orig;
+          delete el.dataset.htrReplaced;
+        }
+        if (existingSpan) existingSpan.style.display = "none";
+      } else if (cfg.trDisplayMode === "replace") {
+        if (existingSpan) existingSpan.remove();
+        el.dataset.htrReplaced = "1";
+        el.textContent = tr;
+        const btn = document.createElement("button");
+        btn.className = "htr-inline-spk";
+        btn.title = "Đọc đoạn này";
+        btn.textContent = "🔊";
+        btn.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); speakText(tr, cfg.trMyLang); });
+        el.appendChild(btn);
+      } else {
+        // bilingual
+        if (el.dataset.htrReplaced === "1") {
+          el.textContent = orig;
+          delete el.dataset.htrReplaced;
+        }
+        let sp = el.querySelector(":scope > .htr-inline-tr");
+        if (!sp) {
+          sp = document.createElement("span");
+          sp.className = "htr-inline-tr";
+          sp.innerHTML = `${esc(tr)} <button class="htr-inline-spk" title="Đọc đoạn này">🔊</button>`;
+          sp.querySelector(".htr-inline-spk").addEventListener("click", (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            speakText(tr, cfg.trMyLang);
+          });
+          el.appendChild(sp);
+        }
+        sp.style.display = "block";
+      }
+    });
+  }
+
+  function stopArticleReader() {
+    articleReading = false;
+    articleQueue = [];
+    articleIdx = 0;
+    stopSpeaking();
+    document.querySelectorAll(".htr-reading-now").forEach((el) => el.classList.remove("htr-reading-now"));
+    updateAutoBarUI();
+  }
+
+  function readNextArticleParagraph() {
+    if (!articleReading) return;
+    document.querySelectorAll(".htr-reading-now").forEach((el) => el.classList.remove("htr-reading-now"));
+    if (articleIdx >= articleQueue.length) {
+      stopArticleReader();
+      return;
+    }
+    const { el, text } = articleQueue[articleIdx++];
+    el.classList.add("htr-reading-now");
+    try { el.scrollIntoView({ behavior: "smooth", block: "center" }); } catch {}
+    speakText(text, cfg.trMyLang, () => {
+      if (articleReading) setTimeout(readNextArticleParagraph, 260);
+    });
+  }
+
+  function toggleArticleReader() {
+    if (articleReading) {
+      stopArticleReader();
+      return;
+    }
+    // Collect translated readable blocks on screen (or raw visible article paragraphs if already in myLang!)
+    const items = [];
+    document.querySelectorAll("[data-htr-tr]").forEach((el) => {
+      const tr = (el.dataset.htrTr || "").trim();
+      if (tr.length >= 6) items.push({ el, text: tr });
+    });
+    if (!items.length) {
+      document.querySelectorAll("article h1, article h2, article p, main h1, main p, p").forEach((el) => {
+        if (items.length >= 40) return;
+        const t = (el.innerText || "").trim();
+        if (t.length >= 18 && t.length <= 900) items.push({ el, text: t });
+      });
+    }
+    if (!items.length) return;
+    articleReading = true;
+    articleQueue = items;
+    articleIdx = 0;
+    updateAutoBarUI();
+    readNextArticleParagraph();
+  }
+
+  const TRANSLATABLE_SEL = [
+    "article h1", "article h2", "article h3", "article p", "article li", "article blockquote", "article figcaption",
+    "main h1", "main h2", "main h3", "main p", "main figcaption",
+    '[data-ad-preview="message"]', '[data-testid="tweetText"]',
+    'yt-formatted-string#content-text', '[data-e2e="browse-video-desc"]', '[data-e2e="comment-level-1"]',
+    "h1", "h2", "p", "figcaption", "blockquote", "td", "svg text",
+  ].join(",");
+
+  function isGoodTextNode(el) {
+    if (!el || el.hasAttribute("data-htr-queued") || el.hasAttribute("data-htr-orig")) return false;
+    if (el.closest("#htr-sel-pop, #htr-chat-bar, #htr-auto-bar, #htr-vid-sub-bar, #htr-vid-dub-wrap, nav, footer, code, pre, script, style, [contenteditable='true']")) return false;
+    // Avoid parent containers that wrap multiple <p> children
+    if (el.tagName !== "TEXT" && el.querySelector("p, article, h1, h2")) return false;
+    const txt = (el.innerText || el.textContent || "").trim();
+    if (txt.length < 12 || txt.length > 950) return false;
+    // Skip pure numbers, timestamps, URLs
+    if (/^[\d\s.,:/%+-]+$/.test(txt) || /^https?:\/\//i.test(txt)) return false;
+    return true;
+  }
+
+  function flushPendingTranslations() {
+    batchFlushTimer = null;
+    if (!pendingTransNodes.length) return;
+    const batch = pendingTransNodes.splice(0, 16);
+    const texts = batch.map((b) => b.txt);
+
+    safeMsg({ type: "HYPERTR_BATCH", texts, target_lang: cfg.trMyLang }, (res) => {
+      if (!res?.ok || !Array.isArray(res.items)) return;
+      res.items.forEach((item, idx) => {
+        const b = batch[idx];
+        if (!b || !item?.translated) return;
+        const det = normLang(item.detected_lang);
+        const tgt = normLang(cfg.trMyLang);
+        if (det === tgt || item.translated.toLowerCase() === b.txt.toLowerCase()) return;
+
+        b.el.dataset.htrOrig = b.txt;
+        b.el.dataset.htrTr = item.translated;
+
+        // Special handling for embedded <svg><text> elements
+        if (b.el.tagName && b.el.tagName.toLowerCase() === "text") {
+          b.el.textContent = item.translated;
+          return;
+        }
+        applyDisplayModeToExisting();
+      });
+      if (pendingTransNodes.length > 0 && !batchFlushTimer) {
+        batchFlushTimer = setTimeout(flushPendingTranslations, 250);
+      }
+    });
+  }
+
+  function queueElementForTranslation(el) {
+    if (!isGoodTextNode(el)) return;
+    const txt = (el.innerText || el.textContent || "").trim();
+    // Skip text already clearly in user's native script (e.g. Vietnamese on mixed pages)
+    const quick = quickScriptDetect(txt);
+    if (quick && normLang(quick) === normLang(cfg.trMyLang)) {
+      el.setAttribute("data-htr-queued", "1");
+      return;
+    }
+    el.setAttribute("data-htr-queued", "1");
+    pendingTransNodes.push({ el, txt });
+    if (!batchFlushTimer) {
+      batchFlushTimer = setTimeout(flushPendingTranslations, 180);
+    }
+  }
+
+  function observeTranslatableElements() {
+    if (!pageScrollObserver) {
+      pageScrollObserver = new IntersectionObserver(
+        (entries) => {
+          for (const ent of entries) {
+            if (ent.isIntersecting) {
+              pageScrollObserver.unobserve(ent.target);
+              queueElementForTranslation(ent.target);
+            }
+          }
+        },
+        { rootMargin: "240px 0px" }
+      );
+    }
+    document.querySelectorAll(TRANSLATABLE_SEL).forEach((el) => {
+      if (!el.hasAttribute("data-htr-obs") && isGoodTextNode(el)) {
+        el.setAttribute("data-htr-obs", "1");
+        pageScrollObserver.observe(el);
+      }
+    });
+  }
+
+  function startAutoPageTranslation(detectedLangLabel = "") {
+    if (pageAutoRunning) return;
+    pageAutoRunning = true;
+    const bar = ensureAutoBar();
+    if (bar) {
+      bar.querySelector("#htr-ab-lbl").textContent = detectedLangLabel
+        ? `🌐 Tự dịch (${detectedLangLabel} → ${cfg.trMyLang.toUpperCase()})`
+        : `🌐 Tự dịch → ${cfg.trMyLang.toUpperCase()}`;
+      bar.style.display = "inline-flex";
+      updateAutoBarUI();
+    }
+    observeTranslatableElements();
+    if (!pageMutObserver) {
+      pageMutObserver = new MutationObserver(() => {
+        if (pageAutoRunning) observeTranslatableElements();
+      });
+      pageMutObserver.observe(document.body || document.documentElement, { childList: true, subtree: true });
+    }
+  }
+
+  function stopAutoPageTranslation(restoreOriginal = true) {
+    pageAutoRunning = false;
+    stopArticleReader();
+    if (pageScrollObserver) { pageScrollObserver.disconnect(); pageScrollObserver = null; }
+    if (pageMutObserver) { pageMutObserver.disconnect(); pageMutObserver = null; }
+    if (restoreOriginal) {
+      const prev = cfg.trDisplayMode;
+      cfg.trDisplayMode = "original";
+      applyDisplayModeToExisting();
+      cfg.trDisplayMode = prev;
+      document.querySelectorAll(".htr-inline-tr").forEach((el) => el.remove());
+      document.querySelectorAll("[data-htr-obs], [data-htr-queued], [data-htr-orig], [data-htr-tr]").forEach((el) => {
+        el.removeAttribute("data-htr-obs");
+        el.removeAttribute("data-htr-queued");
+        el.removeAttribute("data-htr-orig");
+        el.removeAttribute("data-htr-tr");
+      });
+    }
+  }
+
+  function autoDetectAndTranslatePage() {
+    if (!cfg.trEnabled || !cfg.trAutoPage || isHostExcluded()) return;
+    const myNorm = normLang(cfg.trMyLang);
+
+    // 1. Sample visible title + main paragraphs
+    const sampleParts = [document.title || ""];
+    document.querySelectorAll("article h1, article p, main h1, main p, h1, p").forEach((el) => {
+      if (sampleParts.length >= 6) return;
+      const t = (el.innerText || "").trim();
+      if (t.length >= 25 && t.length <= 350) sampleParts.push(t);
+    });
+    const sample = sampleParts.join(" ").trim().slice(0, 400);
+    if (sample.length < 25) return;
+
+    // Fast offline check first
+    const htmlLang = normLang(document.documentElement.lang || "");
+    const scriptLang = normLang(quickScriptDetect(sample));
+    if (scriptLang && scriptLang === myNorm) return; // Already user's native language!
+    if (scriptLang && scriptLang !== myNorm) {
+      pageDetectedLang = scriptLang;
+      startAutoPageTranslation(scriptLang.toUpperCase());
+      return;
+    }
+    if (htmlLang && htmlLang !== myNorm && htmlLang.length === 2) {
+      pageDetectedLang = htmlLang;
+      startAutoPageTranslation(htmlLang.toUpperCase());
+      return;
+    }
+
+    // Confirm via fast language probe
+    safeMsg({ type: "HYPERTR_TRANSLATE", text: sample.slice(0, 220), target_lang: cfg.trMyLang }, (res) => {
+      if (!res?.ok) return;
+      const det = normLang(res.detected_lang);
+      pageDetectedLang = det;
+      if (det && det !== myNorm) {
+        startAutoPageTranslation(res.detected_name || det.toUpperCase());
+      }
+    });
+  }
+
+  // =========================================================================
+  // 2. HIGHLIGHT-TO-TRANSLATE & READ ALOUD POPUP
   // =========================================================================
   let selPop = null;
   let lastSelText = "";
@@ -223,7 +604,7 @@
     selPop.id = "htr-sel-pop";
     selPop.innerHTML = `
       <div class="htr-pop-row">
-        <button class="htr-btn pri" id="htr-sel-go">🌐 Dịch sang ${esc(cfg.trMyLang.toUpperCase())}</button>
+        <button class="htr-btn pri" id="htr-sel-go">🌐 Dịch (${esc(cfg.trMyLang.toUpperCase())})</button>
         <button class="htr-btn" id="htr-sel-spk">🔊 Đọc</button>
         <button class="htr-btn" id="htr-sel-x">×</button>
       </div>
@@ -261,7 +642,7 @@
 
   document.addEventListener("mouseup", (e) => {
     if (!cfg.trEnabled || !cfg.trHighlightPopup) return;
-    if (e.target?.closest?.("#htr-sel-pop, #htr-chat-bar")) return;
+    if (e.target?.closest?.("#htr-sel-pop, #htr-chat-bar, #htr-auto-bar")) return;
     setTimeout(() => {
       const sel = window.getSelection();
       const txt = (sel?.toString() || "").trim();
@@ -269,7 +650,6 @@
         if (selPop) selPop.style.display = "none";
         return;
       }
-      // Don't pop up while selecting inside an editable chat input
       if (document.activeElement?.isContentEditable || ["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName)) return;
       lastSelText = txt;
       lastSelTranslated = "";
@@ -284,66 +664,10 @@
   });
 
   // =========================================================================
-  // 2. FULL PAGE & SOCIAL POSTS INLINE BILINGUAL TRANSLATION
-  // =========================================================================
-  function togglePageTranslation() {
-    if (pageTranslated) {
-      document.querySelectorAll(".htr-inline-tr").forEach((el) => el.remove());
-      document.querySelectorAll("[data-htr-done]").forEach((el) => el.removeAttribute("data-htr-done"));
-      pageTranslated = false;
-      return { translated: false, count: 0 };
-    }
-
-    const selectors = [
-      "article p", "main p", "h1", "h2", "h3",
-      '[data-ad-preview="message"]', '[data-testid="tweetText"]',
-      'yt-formatted-string#content-text', '[data-e2e="browse-video-desc"]', '[data-e2e="comment-level-1"]',
-      "p",
-    ].join(",");
-
-    const nodes = [];
-    const seen = new Set();
-    document.querySelectorAll(selectors).forEach((el) => {
-      if (nodes.length >= 45) return;
-      if (el.hasAttribute("data-htr-done") || el.closest("#htr-sel-pop, #htr-chat-bar, nav, header, footer")) return;
-      const txt = (el.innerText || "").trim();
-      if (txt.length < 14 || txt.length > 900 || seen.has(txt)) return;
-      seen.add(txt);
-      nodes.push({ el, txt });
-    });
-
-    if (!nodes.length) return { translated: false, count: 0 };
-    pageTranslated = true;
-
-    safeMsg(
-      { type: "HYPERTR_BATCH", texts: nodes.map((n) => n.txt), target_lang: cfg.trMyLang },
-      (res) => {
-        if (!res?.ok || !Array.isArray(res.items)) return;
-        res.items.forEach((item, idx) => {
-          const target = nodes[idx];
-          if (!target || !item?.translated) return;
-          if (item.detected_lang === cfg.trMyLang || item.translated.toLowerCase() === target.txt.toLowerCase()) return;
-          target.el.setAttribute("data-htr-done", "1");
-          const div = document.createElement("span");
-          div.className = "htr-inline-tr";
-          div.innerHTML = `${esc(item.translated)} <button class="htr-inline-spk" title="Đọc giọng Neural">🔊</button>`;
-          div.querySelector(".htr-inline-spk").addEventListener("click", (ev) => {
-            ev.preventDefault();
-            ev.stopPropagation();
-            speakText(item.translated, cfg.trMyLang);
-          });
-          target.el.appendChild(div);
-        });
-      }
-    );
-    return { translated: true, count: nodes.length };
-  }
-
-  // =========================================================================
-  // 3. LIVE VIDEO SUBTITLE TRANSLATION & NEURAL VOICE-OVER DUBBING
+  // 3. AUTO-DETECT FOREIGN VIDEO -> BILINGUAL SUBTITLES + LIVE AI VOICE-OVER
   // =========================================================================
   let vidSubBar = null;
-  let vidDubPill = null;
+  let vidDubWrap = null;
 
   function ensureVideoDubUI() {
     if (!vidSubBar) {
@@ -352,19 +676,47 @@
       vidSubBar.innerHTML = `<div class="htr-sub-orig" id="htr-sub-orig"></div><div class="htr-sub-tr" id="htr-sub-tr"></div>`;
       document.documentElement.appendChild(vidSubBar);
     }
-    if (!vidDubPill) {
-      vidDubPill = document.createElement("button");
-      vidDubPill.id = "htr-vid-dub-pill";
-      vidDubPill.innerHTML = `<span>🌐</span><span id="htr-vid-dub-lbl">Dịch &amp; Đọc Video</span>`;
-      vidDubPill.addEventListener("click", toggleVideoVoiceOver);
-      document.documentElement.appendChild(vidDubPill);
+    if (!vidDubWrap) {
+      vidDubWrap = document.createElement("div");
+      vidDubWrap.id = "htr-vid-dub-wrap";
+      vidDubWrap.innerHTML = `
+        <button class="htr-btn pri" id="htr-vd-toggle">🌐 Dịch &amp; Đọc Video</button>
+        <button class="htr-btn" id="htr-vd-voice" title="Bật / Tắt giọng đọc lồng tiếng" style="display:none">🔊 Lồng tiếng</button>
+      `;
+      vidDubWrap.querySelector("#htr-vd-toggle").addEventListener("click", () => toggleVideoVoiceOver(true));
+      vidDubWrap.querySelector("#htr-vd-voice").addEventListener("click", () => {
+        videoVoiceOn = !videoVoiceOn;
+        if (!videoVoiceOn) {
+          stopSpeaking();
+          const v = findMainVideo();
+          if (v) v.volume = Math.min(1, origVideoVol || 1);
+        }
+        updateVideoDubUI();
+      });
+      document.documentElement.appendChild(vidDubWrap);
+    }
+  }
+
+  function updateVideoDubUI() {
+    if (!vidDubWrap) return;
+    const tBtn = vidDubWrap.querySelector("#htr-vd-toggle");
+    const vBtn = vidDubWrap.querySelector("#htr-vd-voice");
+    if (videoDubActive) {
+      tBtn.className = "htr-btn ok";
+      tBtn.textContent = `⏹ Đang dịch (${cfg.trMyLang.toUpperCase()})`;
+      vBtn.style.display = "inline-block";
+      vBtn.textContent = videoVoiceOn ? "🔊 Lồng tiếng: BẬT" : "📝 Chỉ phụ đề";
+    } else {
+      tBtn.className = "htr-btn pri";
+      tBtn.textContent = "🌐 Dịch & Đọc Video";
+      vBtn.style.display = "none";
     }
   }
 
   function findMainVideo() {
     const vids = Array.from(document.querySelectorAll("video")).filter((v) => {
       const r = v.getBoundingClientRect();
-      return r.width >= 200 && r.height >= 120;
+      return r.width >= 180 && r.height >= 100;
     });
     vids.sort((a, b) => (!a.paused ? 1 : 0) < (!b.paused ? 1 : 0) ? 1 : -1);
     return vids[0] || null;
@@ -380,41 +732,67 @@
     const v = findMainVideo();
     if (v) v.volume = Math.min(1, origVideoVol || 1);
     if (vidSubBar) vidSubBar.style.display = "none";
-    if (vidDubPill) {
-      vidDubPill.classList.remove("active");
-      vidDubPill.querySelector("#htr-vid-dub-lbl").textContent = "Dịch & Đọc Video";
-    }
+    updateVideoDubUI();
   }
 
-  function toggleVideoVoiceOver() {
+  function startVideoVoiceOver() {
     ensureVideoDubUI();
-    if (videoDubActive) {
-      stopVideoVoiceOver();
-      return;
-    }
     const v = findMainVideo();
     if (!v) return;
     origVideoVol = v.volume || 1.0;
+    videoVoiceOn = cfg.trVideoSpeak !== false;
     videoDubActive = true;
-    vidDubPill.classList.add("active");
-    vidDubPill.querySelector("#htr-vid-dub-lbl").textContent = "⏳ Đang tải phụ đề dịch...";
+    vidDubWrap.style.display = "inline-flex";
+    updateVideoDubUI();
 
-    // Try extracting full timed translated captions from HyperDM backend (YouTube/TikTok/Vimeo/etc.)
     safeMsg({ type: "HYPERTR_VIDEO_CAPTIONS", url: location.href, target_lang: cfg.trMyLang }, (res) => {
       if (!videoDubActive) return;
       if (res?.ok && Array.isArray(res.cues) && res.cues.length > 0) {
         videoCues = res.cues;
-        vidDubPill.querySelector("#htr-vid-dub-lbl").textContent = `🔊 Đang dịch đọc (${cfg.trMyLang.toUpperCase()})`;
       } else {
-        // Fallback: live DOM caption watcher (YouTube CC .ytp-caption-segment / HTML5 textTracks)
         videoCues = [];
-        vidDubPill.querySelector("#htr-vid-dub-lbl").textContent = `🔊 Dịch phụ đề trực tiếp (${cfg.trMyLang.toUpperCase()})`;
-        // Try turning on YouTube CC automatically if available
+        // Enable YouTube native CC automatically if available so live DOM cues flow!
         const ccBtn = document.querySelector(".ytp-subtitles-button[aria-pressed='false']");
         if (ccBtn) ccBtn.click();
       }
       startVideoSyncLoop();
     });
+  }
+
+  function toggleVideoVoiceOver(manual = true) {
+    if (videoDubActive) {
+      stopVideoVoiceOver();
+      if (manual) autoDubTriggeredUrl = location.href; // Don't auto-re-enable on same video after user turned it off
+    } else {
+      startVideoVoiceOver();
+    }
+  }
+
+  function speakVideoSubtitle(v, origText, translatedText) {
+    vidSubBar.style.display = "block";
+    vidSubBar.querySelector("#htr-sub-orig").textContent = origText;
+    vidSubBar.querySelector("#htr-sub-tr").textContent = translatedText;
+    if (videoVoiceOn && !v.paused) {
+      v.volume = Math.min(origVideoVol, 0.2);
+      speakText(translatedText, cfg.trMyLang, () => {
+        if (videoDubActive && v) v.volume = Math.min(1, origVideoVol);
+      });
+    }
+  }
+
+  function readActiveHtml5TrackCue(v) {
+    try {
+      const tracks = v.textTracks || [];
+      for (let i = 0; i < tracks.length; i++) {
+        const tr = tracks[i];
+        if (tr.mode === "disabled") tr.mode = "hidden";
+        if (tr.activeCues && tr.activeCues.length > 0) {
+          const txt = Array.from(tr.activeCues).map((c) => c.text || "").join(" ").replace(/<[^>]+>/g, "").trim();
+          if (txt) return txt;
+        }
+      }
+    } catch {}
+    return "";
   }
 
   function startVideoSyncLoop() {
@@ -424,46 +802,76 @@
       const v = findMainVideo();
       if (!v) return;
 
-      // Mode A: Timed cues from HyperDM backend
+      // Mode A: Timed cues fetched from HyperDM backend
       if (videoCues.length > 0) {
         const t = v.currentTime;
         const idx = videoCues.findIndex((c) => t >= c.start - 0.15 && t <= c.end + 0.35);
-        if (idx >= 0) {
-          const cue = videoCues[idx];
-          vidSubBar.style.display = "block";
-          vidSubBar.querySelector("#htr-sub-orig").textContent = cue.orig;
-          vidSubBar.querySelector("#htr-sub-tr").textContent = cue.translated;
-          if (idx !== lastSpokenCueIdx && !v.paused) {
-            lastSpokenCueIdx = idx;
-            v.volume = Math.min(origVideoVol, 0.2);
-            speakText(cue.translated, cfg.trMyLang, () => {
-              if (videoDubActive && v) v.volume = Math.min(1, origVideoVol);
-            });
-          }
+        if (idx >= 0 && idx !== lastSpokenCueIdx) {
+          lastSpokenCueIdx = idx;
+          speakVideoSubtitle(v, videoCues[idx].orig, videoCues[idx].translated);
         }
         return;
       }
 
-      // Mode B: Live YouTube CC DOM segments fallback
-      const segs = Array.from(document.querySelectorAll(".ytp-caption-segment"));
-      const liveTxt = segs.map((s) => s.textContent.trim()).filter(Boolean).join(" ").trim();
-      if (liveTxt && liveTxt !== lastSpokenLiveText && liveTxt.length >= 4) {
+      // Mode B: Native HTML5 <track> cues OR Live YouTube/VideoJS/JWPlayer caption DOM
+      let liveTxt = readActiveHtml5TrackCue(v);
+      if (!liveTxt) {
+        const segs = Array.from(document.querySelectorAll(".ytp-caption-segment, .vjs-text-track-cue, .jw-text-track-cue"));
+        liveTxt = segs.map((s) => s.textContent.trim()).filter(Boolean).join(" ").trim();
+      }
+      if (liveTxt && liveTxt !== lastSpokenLiveText && liveTxt.length >= 3) {
         lastSpokenLiveText = liveTxt;
+        const qLang = normLang(quickScriptDetect(liveTxt));
+        if (qLang && qLang === normLang(cfg.trMyLang)) {
+          speakVideoSubtitle(v, "", liveTxt);
+          return;
+        }
         safeMsg({ type: "HYPERTR_TRANSLATE", text: liveTxt, target_lang: cfg.trMyLang }, (res) => {
           if (!videoDubActive || !res?.ok) return;
-          vidSubBar.style.display = "block";
-          vidSubBar.querySelector("#htr-sub-orig").textContent = liveTxt;
-          vidSubBar.querySelector("#htr-sub-tr").textContent = res.translated;
-          if (!v.paused) {
-            v.volume = Math.min(origVideoVol, 0.2);
-            speakText(res.translated, cfg.trMyLang, () => {
-              if (videoDubActive && v) v.volume = Math.min(1, origVideoVol);
-            });
-          }
+          speakVideoSubtitle(v, liveTxt, res.translated);
         });
       }
-    }, 300);
+    }, 280);
   }
+
+  // AUTO-ACTIVATE video translation + voice-over when a foreign video starts playing!
+  document.addEventListener(
+    "play",
+    (e) => {
+      if (!cfg.trEnabled || !cfg.trAutoVideo || isHostExcluded()) return;
+      const v = e.target;
+      if (!v || v.tagName !== "VIDEO") return;
+      const r = v.getBoundingClientRect();
+      if (r.width < 180 || r.height < 100) return;
+      if (videoDubActive || autoDubTriggeredUrl === location.href) return;
+
+      // Check video title / caption text to see if it's foreign language
+      const titleSample = (
+        document.querySelector("h1.ytd-watch-metadata, h1, [data-e2e='browse-video-desc']")?.textContent ||
+        document.title ||
+        ""
+      ).replace(/\s*-\s*YouTube$/, "").trim();
+      if (titleSample.length < 4) return;
+
+      const myNorm = normLang(cfg.trMyLang);
+      const qLang = normLang(quickScriptDetect(titleSample));
+      if (qLang && qLang === myNorm) return; // Already user's native language!
+
+      autoDubTriggeredUrl = location.href;
+      if (qLang && qLang !== myNorm) {
+        startVideoVoiceOver();
+        return;
+      }
+      safeMsg({ type: "HYPERTR_TRANSLATE", text: titleSample.slice(0, 140), target_lang: cfg.trMyLang }, (res) => {
+        if (!res?.ok) return;
+        const det = normLang(res.detected_lang);
+        if (det && det !== myNorm && !videoDubActive) {
+          startVideoVoiceOver();
+        }
+      });
+    },
+    true
+  );
 
   // =========================================================================
   // 4. SMART BILINGUAL AUTO-CHAT TRANSLATOR (Messenger, Zalo, WhatsApp, Telegram, Discord, IG/X)
@@ -525,7 +933,6 @@
     for (let i = start; i < nodes.length; i++) {
       const el = nodes[i];
       if (el.closest('[contenteditable="true"]')) continue;
-      // Ignore our own injected translation spans
       const clone = el.cloneNode(true);
       clone.querySelectorAll(".htr-inline-tr").forEach((x) => x.remove());
       const txt = (clone.textContent || "").trim();
@@ -559,8 +966,7 @@
       res.items.forEach((item, idx) => {
         const t = targets[idx];
         if (!t || !item?.translated) return;
-        if (item.detected_lang && item.detected_lang !== cfg.trMyLang) {
-          // Automatically learn the foreigner's native language!
+        if (item.detected_lang && normLang(item.detected_lang) !== normLang(cfg.trMyLang)) {
           detectedPeerLang = item.detected_lang;
           detectedPeerLangName = item.detected_lang.toUpperCase();
           if (item.translated.toLowerCase() !== t.txt.toLowerCase()) {
@@ -596,7 +1002,6 @@
       el.dispatchEvent(new Event("input", { bubbles: true }));
       return;
     }
-    // React / Lexical / DraftJS / WhatsApp / Messenger contenteditable safe replacement
     try {
       const sel = window.getSelection();
       const range = document.createRange();
@@ -663,90 +1068,109 @@
   }
 
   if (IS_CHAT_SITE) {
-    document.addEventListener(
-      "focusin",
-      (e) => {
-        if (!cfg.trEnabled || !cfg.trAutoChat) return;
-        const el = e.target;
-        const isEditable =
-          el?.isContentEditable ||
-          (el?.tagName === "TEXTAREA") ||
-          (el?.tagName === "INPUT" && (el.type === "text" || el.type === "search"));
-        if (!isEditable || el.closest("#htr-chat-bar")) return;
-        activeInputEl = el;
-      },
-      true
-    );
+    document.addEventListener("focusin", (e) => {
+      if (!cfg.trEnabled || !cfg.trAutoChat) return;
+      const el = e.target;
+      const isEd = el?.isContentEditable || el?.tagName === "TEXTAREA" || (el?.tagName === "INPUT" && (el.type === "text" || el.type === "search"));
+      if (!isEd || el.closest("#htr-chat-bar")) return;
+      activeInputEl = el;
+    }, true);
 
-    document.addEventListener(
-      "input",
-      (e) => {
-        if (!cfg.trEnabled || !cfg.trAutoChat) return;
-        const el = e.target;
-        if (!el || (!el.isContentEditable && el.tagName !== "TEXTAREA")) return;
-        if (el.closest("#htr-chat-bar")) return;
-        activeInputEl = el;
-        clearTimeout(chatDebounce);
-        chatDebounce = setTimeout(triggerSmartChatTranslate, 420);
-      },
-      true
-    );
+    document.addEventListener("input", (e) => {
+      if (!cfg.trEnabled || !cfg.trAutoChat) return;
+      const el = e.target;
+      if (!el || (!el.isContentEditable && el.tagName !== "TEXTAREA")) return;
+      if (el.closest("#htr-chat-bar")) return;
+      activeInputEl = el;
+      clearTimeout(chatDebounce);
+      chatDebounce = setTimeout(triggerSmartChatTranslate, 420);
+    }, true);
 
-    // Hotkey Alt+T immediately replaces your typed message with the auto-matched foreign translation!
-    document.addEventListener(
-      "keydown",
-      (e) => {
-        if (e.altKey && (e.key === "t" || e.key === "T") && activeInputEl) {
-          e.preventDefault();
-          if (lastChatTranslated) applyTranslatedToChatInput();
-          else triggerSmartChatTranslate();
-        }
-      },
-      true
-    );
+    document.addEventListener("keydown", (e) => {
+      if (e.altKey && (e.key === "t" || e.key === "T") && activeInputEl) {
+        e.preventDefault();
+        if (lastChatTranslated) applyTranslatedToChatInput();
+        else triggerSmartChatTranslate();
+      }
+    }, true);
 
-    incomingScanTimer = setInterval(scanIncomingChatBubbles, 2500);
+    setInterval(scanIncomingChatBubbles, 2500);
   }
 
-  // Show Video Dubbing pill whenever a large <video> exists on the page
+  // Keep video dub pill & SPA navigation synced
+  let lastPageUrl = location.href;
   setInterval(() => {
     if (!cfg.trEnabled) return;
+    if (location.href !== lastPageUrl) {
+      lastPageUrl = location.href;
+      stopVideoVoiceOver();
+      autoDubTriggeredUrl = "";
+      if (pageAutoRunning) {
+        observeTranslatableElements();
+      } else {
+        setTimeout(autoDetectAndTranslatePage, 900);
+      }
+    }
     const v = findMainVideo();
     if (v) {
       ensureVideoDubUI();
-      vidDubPill.style.display = "inline-flex";
-    } else if (vidDubPill && !videoDubActive) {
-      vidDubPill.style.display = "none";
+      vidDubWrap.style.display = "inline-flex";
+      updateVideoDubUI();
+    } else if (vidDubWrap && !videoDubActive) {
+      vidDubWrap.style.display = "none";
     }
-  }, 2400);
+  }, 2000);
 
-  // Listen for Popup triggers (Translate Page / Toggle Video Dubbing)
+  // Popup RPC handlers
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg.type === "HYPERTR_TOGGLE_PAGE") {
-      const res = togglePageTranslation();
-      sendResponse({ ok: true, ...res });
+      if (pageAutoRunning) {
+        stopAutoPageTranslation(true);
+        if (autoBar) autoBar.style.display = "none";
+        sendResponse({ ok: true, translated: false });
+      } else {
+        startAutoPageTranslation("");
+        sendResponse({ ok: true, translated: true });
+      }
+      return;
+    }
+    if (msg.type === "HYPERTR_READ_ARTICLE") {
+      if (!pageAutoRunning) startAutoPageTranslation("");
+      setTimeout(toggleArticleReader, 400);
+      sendResponse({ ok: true, reading: !articleReading });
       return;
     }
     if (msg.type === "HYPERTR_TOGGLE_VIDEO_DUB") {
-      toggleVideoVoiceOver();
+      toggleVideoVoiceOver(true);
       sendResponse({ ok: true, active: videoDubActive });
       return;
     }
   });
 
-  function loadCfg() {
+  function loadCfg(isInit = false) {
     try {
       chrome.storage.sync.get(cfg, (res) => {
         if (chrome.runtime.lastError) return;
         cfg = { ...cfg, ...res };
+        if (isInit) {
+          setTimeout(autoDetectAndTranslatePage, 750);
+        } else if (!cfg.trAutoPage && pageAutoRunning) {
+          stopAutoPageTranslation(true);
+          if (autoBar) autoBar.style.display = "none";
+        } else if (cfg.trAutoPage && !pageAutoRunning) {
+          autoDetectAndTranslatePage();
+        } else if (pageAutoRunning) {
+          applyDisplayModeToExisting();
+          updateAutoBarUI();
+        }
       });
     } catch {}
   }
 
   chrome.storage.onChanged.addListener((c, area) => {
-    if (area === "sync") loadCfg();
+    if (area === "sync") loadCfg(false);
   });
 
   injectStyles();
-  loadCfg();
+  loadCfg(true);
 })();

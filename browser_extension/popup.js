@@ -60,6 +60,9 @@ function loadSettings() {
       autoReloadExtension: true,
       trMyLang: "vi",
       trVoiceGender: "female",
+      trAutoPage: true,
+      trAutoVideo: true,
+      trDisplayMode: "bilingual",
       trAutoChat: true,
     },
     (cfg) => {
@@ -71,6 +74,9 @@ function loadSettings() {
       $("opt-autoreload").checked = cfg.autoReloadExtension;
       if ($("opt-tr-lang")) $("opt-tr-lang").value = cfg.trMyLang || "vi";
       if ($("opt-tr-gender")) $("opt-tr-gender").value = cfg.trVoiceGender || "female";
+      if ($("opt-tr-autopage")) $("opt-tr-autopage").checked = cfg.trAutoPage !== false;
+      if ($("opt-tr-autovideo")) $("opt-tr-autovideo").checked = cfg.trAutoVideo !== false;
+      if ($("opt-tr-mode")) $("opt-tr-mode").value = cfg.trDisplayMode || "bilingual";
       if ($("opt-tr-chat")) $("opt-tr-chat").checked = cfg.trAutoChat !== false;
     }
   );
@@ -562,7 +568,22 @@ $("opt-tr-lang")?.addEventListener("change", (e) => {
   chrome.storage.sync.set({ trMyLang: e.target.value }, () => setMsg(`🌐 Đã chọn ngôn ngữ dịch của bạn: ${e.target.value.toUpperCase()}`));
 });
 $("opt-tr-gender")?.addEventListener("change", (e) => {
-  chrome.storage.sync.set({ trVoiceGender: e.target.value }, () => setMsg("🔊 Đã đổi giọng đọc Neural AI!"));
+  chrome.storage.sync.set({ trVoiceGender: e.target.value }, () => setMsg("🔊 Đã đổi giọng đọc AI!"));
+});
+$("opt-tr-autopage")?.addEventListener("change", (e) => {
+  chrome.storage.sync.set({ trAutoPage: e.target.checked }, () =>
+    setMsg(e.target.checked ? "🌍 Đã bật tự động phát hiện & dịch web/báo nước ngoài!" : "Đã tắt tự động dịch trang web.")
+  );
+});
+$("opt-tr-autovideo")?.addEventListener("change", (e) => {
+  chrome.storage.sync.set({ trAutoVideo: e.target.checked }, () =>
+    setMsg(e.target.checked ? "🎬 Đã bật tự dịch phụ đề & lồng tiếng khi xem Video!" : "Đã tắt tự động lồng tiếng Video.")
+  );
+});
+$("opt-tr-mode")?.addEventListener("change", (e) => {
+  chrome.storage.sync.set({ trDisplayMode: e.target.value }, () =>
+    setMsg(`👁️ Đã đổi kiểu hiển thị bản dịch: ${e.target.options[e.target.selectedIndex]?.text || e.target.value}`)
+  );
 });
 $("opt-tr-chat")?.addEventListener("change", (e) => {
   chrome.storage.sync.set({ trAutoChat: e.target.checked }, () => setMsg(e.target.checked ? "💬 Đã bật tự dịch 2 chiều khi Chat!" : "Đã tắt tự dịch Chat."));
@@ -571,7 +592,14 @@ $("btn-tr-page")?.addEventListener("click", () => {
   if (!currentTabId) return;
   chrome.tabs.sendMessage(currentTabId, { type: "HYPERTR_TOGGLE_PAGE" }, (res) => {
     if (chrome.runtime.lastError || !res?.ok) setMsg("Hãy tải lại trang (F5) rồi thử lại.", true);
-    else setMsg(res.translated ? `🌐 Đang dịch ${res.count} đoạn nội dung trên trang!` : "Đã trả về ngôn ngữ gốc.");
+    else setMsg(res.translated ? "🌐 Đã bật dịch tự động trang hiện tại (cuộn đâu dịch đó)!" : "Đã trả về ngôn ngữ gốc.");
+  });
+});
+$("btn-tr-read-article")?.addEventListener("click", () => {
+  if (!currentTabId) return;
+  chrome.tabs.sendMessage(currentTabId, { type: "HYPERTR_READ_ARTICLE" }, (res) => {
+    if (chrome.runtime.lastError || !res?.ok) setMsg("Hãy tải lại trang (F5) rồi thử lại.", true);
+    else setMsg(res.reading ? "🔊 Đang đọc thành tiếng từng đoạn bài báo đã dịch!" : "⏹ Đã dừng đọc bài báo.");
   });
 });
 $("btn-tr-video")?.addEventListener("click", () => {
