@@ -10,7 +10,7 @@ from typing import Optional, Set
 
 from fastapi import Body, FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from .config import APP_NAME, APP_VERSION, BASE_DIR, get_ffmpeg_path
@@ -36,6 +36,16 @@ from .models import (
     TextSaveRequest,
 )
 from .test_suite import run_all_tests
+from .toolkit import (
+    HAS_OPENCV,
+    VIETQR_BANKS,
+    build_batch_zip,
+    compress_image,
+    decode_data_url_or_b64,
+    generate_qr_code,
+    remove_ai_labels,
+    save_output_to_dir,
+)
 
 app = FastAPI(title=APP_NAME, version=APP_VERSION)
 app.add_middleware(
@@ -458,6 +468,141 @@ async def browse_local_file():
 
     selected = await loop.run_in_executor(None, _pick)
     return {"filepath": selected}
+
+
+# --- Image & QR Toolkit API (Remove AI Labels, Universal QR Studio, Smart Compressor) ---
+@app.get("/api/toolkit/info")
+async def toolkit_info():
+    return {
+        "has_opencv": HAS_OPENCV,
+        "vietqr_banks": VIETQR_BANKS,
+        "download_dir": manager.get_settings().download_dir,
+    }
+
+
+@app.post("/api/toolkit/remove-ai")
+async def toolkit_remove_ai(payload: dict = Body(...)):
+    """Batch or single AI metadata/C2PA/EXIF/XMP/PNG-prompt stripper (+ optional compress & corner inpaint)."""
+    items = payload.get("items") or []
+    if not items:
+        raise HTTPException(status_code=400, detail="Chưa có ảnh nào được gửi lên.")
+    loop = asyncio.get_running_loop()
+
+    def _run():
+        results = []
+        for it in items:
+            raw = decode_data_url_or_b64(it.get("data_url") or "")
+            if not raw:
+                continue
+            res = remove_ai_labels(
+                data=raw,
+                filename=it.get("filename") or "image.png",
+                compress_also=bool(payload.get("compress_also", False)),
+                output_format=str(payload.get("output_format") or "keep"),
+                quality=int(payload.get("quality") or 82),
+                max_edge=int(payload.get("max_edge") or 0),
+                erase_corner_logo=bool(payload.get("erase_corner_logo", False)),
+                corner_pos=str(payload.get("corner_pos") or "bottom-right"),
+                corner_size_pct=int(payload.get("corner_size_pct") or 8),
+            )
+            results.append(res)
+        return results
+
+    try:
+        out = await loop.run_in_executor(None, _run)
+        return {"results": out, "count": len(out)}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/toolkit/qr/generate")
+async def toolkit_qr_generate(payload: dict = Body(...)):
+    loop = asyncio.get_running_loop()
+
+    def _run():
+        logo_bytes = decode_data_url_or_b64(payload.get("logo_data_url") or "") or None
+        return generate_qr_code(
+            qr_type=str(payload.get("qr_type") or "url"),
+            fields=payload.get("fields") or {},
+            fg_color=str(payload.get("fg_color") or "#0f172a"),
+            bg_color=str(payload.get("bg_color") or "#ffffff"),
+            transparent_bg=bool(payload.get("transparent_bg", False)),
+            dot_style=str(payload.get("dot_style") or "square"),
+            ecc=str(payload.get("ecc") or "M"),
+            margin=int(payload.get("margin") if payload.get("margin") is not None else 2),
+            size=int(payload.get("size") or 1024),
+            logo_bytes=logo_bytes,
+        )
+
+    try:
+        return await loop.run_in_executor(None, _run)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/toolkit/compress")
+async def toolkit_compress(payload: dict = Body(...)):
+    items = payload.get("items") or []
+    if not items:
+        raise HTTPException(status_code=400, detail="Chưa có ảnh nào để nén.")
+    loop = asyncio.get_running_loop()
+
+    def _run():
+        results = []
+        max_kb_raw = payload.get("max_kb")
+        max_kb = int(max_kb_raw) if (max_kb_raw not in (None, "", 0, "0")) else None
+        for it in items:
+            raw = decode_data_url_or_b64(it.get("data_url") or "")
+            if not raw:
+                continue
+            res = compress_image(
+                data=raw,
+                filename=it.get("filename") or "image.jpg",
+                output_format=str(payload.get("output_format") or "webp"),
+                quality=int(payload.get("quality") or 80),
+                max_edge=int(payload.get("max_edge") or 0),
+                max_kb=max_kb,
+            )
+            results.append(res)
+        return results
+
+    try:
+        out = await loop.run_in_executor(None, _run)
+        return {"results": out, "count": len(out)}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/toolkit/zip")
+async def toolkit_zip(payload: dict = Body(...)):
+    items = payload.get("items") or []
+    zip_name = str(payload.get("zip_name") or "HyperDM-Images.zip")
+    if not items:
+        raise HTTPException(status_code=400, detail="Không có tệp nào để nén ZIP.")
+    loop = asyncio.get_running_loop()
+    data = await loop.run_in_executor(None, build_batch_zip, items)
+    return Response(
+        content=data,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{zip_name}"'},
+    )
+
+
+@app.post("/api/toolkit/save")
+async def toolkit_save_to_folder(payload: dict = Body(...)):
+    """Save 1 or many processed toolkit outputs directly into HyperDM's download directory."""
+    items = payload.get("items") or []
+    if not items:
+        raise HTTPException(status_code=400, detail="Không có tệp nào để lưu.")
+    save_dir = manager.get_settings().download_dir
+    saved_paths = []
+    for it in items:
+        raw = decode_data_url_or_b64(it.get("data_url") or "")
+        if not raw:
+            continue
+        p = save_output_to_dir(save_dir, it.get("filename") or "hyperdm_output.png", raw)
+        saved_paths.append(p)
+    return {"ok": True, "count": len(saved_paths), "paths": saved_paths, "save_dir": save_dir}
 
 
 # --- Automated Format & Feature Test Runner ---

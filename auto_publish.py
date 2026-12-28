@@ -55,6 +55,7 @@ def step_js_syntax() -> None:
         "browser_extension/content.js",
         "browser_extension/popup.js",
         "frontend/app.js",
+        "frontend/toolkit.js",
     ]
     for jf in js_files:
         run_cmd(["node", "--check", jf])
@@ -73,7 +74,7 @@ def step_sync_extension() -> dict:
 
 
 def step_full_test_suite() -> None:
-    print("4/5 Chạy bộ kiểm thử tự động 8 hạng mục (HTTP đa luồng, MXH, Video/Audio/Ảnh/Text/ZIP, Extension)...")
+    print("4/5 Chạy bộ kiểm thử tự động 9 hạng mục (HTTP đa luồng, MXH, Video/Audio/Ảnh/Text/ZIP, Ảnh & QR, Extension)...")
     from backend.test_suite import run_all_tests
 
     report = asyncio.run(run_all_tests())
