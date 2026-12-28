@@ -1,3 +1,7 @@
+try {
+  importScripts("safeguard.js");
+} catch {}
+
 const DEFAULT_CFG = {
   port: 8765,
   showFloatingPill: true,
@@ -11,7 +15,59 @@ const DEFAULT_CFG = {
   adblockSocial: true,
   adblockWhitelist: [],
   adblockCustomDomains: [],
+  safeguardEnabled: true,
+  safeguardSocialLinks: true,
+  safeguardTrustedHosts: [],
 };
+
+// Temporary "Private Door" ("Cửa mở riêng") allowances: hostname -> expiry timestamp (ms)
+const tempDoorAllow = new Map();
+
+function isHostDoorAllowed(host, cfg) {
+  const h = normalizeHost(host);
+  if (!h) return false;
+  const exp = tempDoorAllow.get(h);
+  if (exp && Date.now() < exp) return true;
+  if (exp && Date.now() >= exp) tempDoorAllow.delete(h);
+  const trusted = Array.isArray(cfg?.safeguardTrustedHosts) ? cfg.safeguardTrustedHosts : [];
+  return trusted.some((d) => {
+    const c = normalizeHost(d);
+    return c && (h === c || h.endsWith("." + c));
+  });
+}
+
+async function recordThreatBlocked(delta = 1) {
+  const n = Math.max(1, Number(delta) || 1);
+  try {
+    const cur = await chrome.storage.local.get({ totalThreatsBlocked: 0 });
+    await chrome.storage.local.set({ totalThreatsBlocked: (cur.totalThreatsBlocked || 0) + n });
+  } catch {}
+}
+
+async function checkAndBlockTabNavigation(tabId, rawUrl) {
+  if (!tabId || !rawUrl || !rawUrl.startsWith("http")) return;
+  if (!globalThis.HyperSafeGuard) return;
+  try {
+    const cfg = await getConfig();
+    if (cfg.safeguardEnabled === false) return;
+    const verdict = globalThis.HyperSafeGuard.inspectUrl(rawUrl, {
+      customBlocked: cfg.adblockCustomDomains || [],
+    });
+    if (verdict.level !== "danger") return;
+    if (isHostDoorAllowed(verdict.host, cfg)) return;
+
+    await recordThreatBlocked(1);
+    const params = new URLSearchParams({
+      url: verdict.finalUrl || rawUrl,
+      host: verdict.host || "",
+      score: String(verdict.score || 80),
+      brand: verdict.matchedBrand || "",
+      reasons: JSON.stringify(verdict.reasons || []),
+    });
+    const blockedUrl = chrome.runtime.getURL(`blocked.html?${params.toString()}`);
+    chrome.tabs.update(tabId, { url: blockedUrl }, () => { void chrome.runtime.lastError; });
+  } catch {}
+}
 
 // =========================================================================
 // HYPERSHIELD ADBLOCKER — MV3 DECLARATIVE NET REQUEST ENGINE & LIVE STATS
@@ -173,9 +229,12 @@ if (chrome.tabs?.onRemoved) {
 }
 if (chrome.tabs?.onUpdated) {
   chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+    if (changeInfo.url) {
+      tabSniffedMedia.delete(tabId);
+      checkAndBlockTabNavigation(tabId, changeInfo.url);
+    }
     if (changeInfo.status === "loading") {
       tabBlockedMap.set(tabId, 0);
-      if (changeInfo.url) tabSniffedMedia.delete(tabId);
     }
   });
 }
@@ -578,6 +637,82 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     setTimeout(() => {
       try { chrome.runtime.reload(); } catch {}
     }, 150);
+    return false;
+  }
+
+  if (msg.type === "SAFEGUARD_INSPECT_URL") {
+    getConfig()
+      .then((cfg) => {
+        const verdict = globalThis.HyperSafeGuard
+          ? globalThis.HyperSafeGuard.inspectUrl(msg.url || "", { customBlocked: cfg.adblockCustomDomains || [], fromSocial: !!msg.fromSocial })
+          : { level: "safe", score: 0, reasons: [] };
+        const doorOpen = isHostDoorAllowed(verdict.host, cfg);
+        sendResponse({ ok: true, verdict, doorOpen });
+      })
+      .catch(() => sendResponse({ ok: false }));
+    return true;
+  }
+
+  if (msg.type === "SAFEGUARD_OPEN_DOOR") {
+    (async () => {
+      const cfg = await getConfig();
+      const host = normalizeHost(msg.host || msg.url || "");
+      if (!host) return sendResponse({ ok: false });
+      if (msg.permanent) {
+        const cur = (Array.isArray(cfg.safeguardTrustedHosts) ? cfg.safeguardTrustedHosts : []).map(normalizeHost).filter(Boolean);
+        const next = Array.from(new Set([...cur, host]));
+        await chrome.storage.sync.set({ safeguardTrustedHosts: next });
+      } else {
+        tempDoorAllow.set(host, Date.now() + 15 * 60 * 1000); // 15 minutes private door
+      }
+      sendResponse({ ok: true, host, permanent: !!msg.permanent });
+    })();
+    return true;
+  }
+
+  if (msg.type === "SAFEGUARD_REVOKE_DOOR") {
+    (async () => {
+      const cfg = await getConfig();
+      const host = normalizeHost(msg.host || "");
+      if (!host) return sendResponse({ ok: false });
+      tempDoorAllow.delete(host);
+      const cur = (Array.isArray(cfg.safeguardTrustedHosts) ? cfg.safeguardTrustedHosts : []).map(normalizeHost).filter(Boolean);
+      const next = cur.filter((d) => d !== host);
+      await chrome.storage.sync.set({ safeguardTrustedHosts: next });
+      sendResponse({ ok: true, trustedHosts: next });
+    })();
+    return true;
+  }
+
+  if (msg.type === "SAFEGUARD_GET_STATUS") {
+    (async () => {
+      const cfg = await getConfig();
+      const loc = await chrome.storage.local.get({ totalThreatsBlocked: 0 });
+      const activeTemp = [];
+      const now = Date.now();
+      for (const [h, exp] of tempDoorAllow.entries()) {
+        if (exp > now) activeTemp.push({ host: h, minutesLeft: Math.max(1, Math.ceil((exp - now) / 60000)) });
+        else tempDoorAllow.delete(h);
+      }
+      const verdict = msg.url && globalThis.HyperSafeGuard
+        ? globalThis.HyperSafeGuard.inspectUrl(msg.url, { customBlocked: cfg.adblockCustomDomains || [] })
+        : null;
+      sendResponse({
+        ok: true,
+        safeguardEnabled: cfg.safeguardEnabled !== false,
+        safeguardSocialLinks: cfg.safeguardSocialLinks !== false,
+        totalThreatsBlocked: loc.totalThreatsBlocked || 0,
+        trustedHosts: Array.isArray(cfg.safeguardTrustedHosts) ? cfg.safeguardTrustedHosts : [],
+        tempDoors: activeTemp,
+        pageVerdict: verdict,
+      });
+    })();
+    return true;
+  }
+
+  if (msg.type === "SAFEGUARD_THREAT_DELTA") {
+    recordThreatBlocked(msg.count || 1);
+    sendResponse({ ok: true });
     return false;
   }
 

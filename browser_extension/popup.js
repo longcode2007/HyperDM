@@ -254,6 +254,7 @@ async function scanActiveTab() {
   currentTabId = tab.id;
   currentTabUrl = tab.url || "";
   loadShieldStats();
+  loadSafeGuardStats();
 
   const fallbackInfo = F.classifyUrl(currentTabUrl);
   renderPagePresets({
@@ -415,6 +416,7 @@ function loadShieldStats() {
 $("opt-adblock")?.addEventListener("change", (e) => {
   chrome.storage.sync.set({ adblockEnabled: e.target.checked }, () => {
     loadShieldStats();
+  loadSafeGuardStats();
     setMsg(e.target.checked ? "🛡️ Đã bật chặn quảng cáo HyperShield!" : "Đã tạm tắt chặn quảng cáo HyperShield.");
   });
 });
@@ -422,6 +424,7 @@ $("opt-adblock")?.addEventListener("change", (e) => {
 $("opt-adblock-social")?.addEventListener("change", (e) => {
   chrome.storage.sync.set({ adblockSocial: e.target.checked }, () => {
     loadShieldStats();
+  loadSafeGuardStats();
     setMsg(e.target.checked ? "🛡️ Đã bật ẩn bài tài trợ & quảng cáo MXH!" : "Đã tắt ẩn bài tài trợ MXH.");
   });
 });
@@ -431,6 +434,7 @@ $("btn-shield-site")?.addEventListener("click", () => {
   chrome.runtime.sendMessage({ type: "HYPERSHIELD_TOGGLE_SITE", host: currentHost }, (res) => {
     if (res?.ok) {
       loadShieldStats();
+  loadSafeGuardStats();
       setMsg(res.isWhitelisted ? `⏸ Đã tạm dừng chặn QC trên ${currentHost}.` : `🛡️ Đã bật lại chặn QC trên ${currentHost}!`);
     }
   });
@@ -447,6 +451,103 @@ $("btn-shield-add-dom")?.addEventListener("click", () => {
       setMsg(`🛡️ Đã thêm ${dom} vào danh sách chặn quảng cáo!`);
     } else {
       setMsg(res?.error || "Tên miền không hợp lệ.", true);
+    }
+  });
+});
+
+function renderSafeGuardDoors(trusted, tempDoors) {
+  const box = $("sg-doors-list");
+  if (!box) return;
+  const chips = [];
+  (tempDoors || []).forEach((t) => {
+    chips.push(`<span class="shield-chip" style="border-color:rgba(245,158,11,0.45);color:#fcd34d">🔓 ${escapeHtml(t.host)} (${t.minutesLeft}p) <button data-rev-door="${escapeHtml(t.host)}" title="Đóng cửa riêng">×</button></span>`);
+  });
+  (trusted || []).forEach((h) => {
+    chips.push(`<span class="shield-chip" style="border-color:rgba(56,189,248,0.45)">⭐ ${escapeHtml(h)} <button data-rev-door="${escapeHtml(h)}" title="Gỡ tin cậy">×</button></span>`);
+  });
+  box.innerHTML = chips.length
+    ? chips.join("")
+    : `<span style="font-size:10.5px;color:#64748b">Chưa mở cửa riêng cho tên miền nào (bảo vệ tối đa).</span>`;
+  box.querySelectorAll("[data-rev-door]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      chrome.runtime.sendMessage({ type: "SAFEGUARD_REVOKE_DOOR", host: btn.dataset.revDoor }, () => {
+        loadSafeGuardStats();
+        setMsg(`🔒 Đã đóng cửa riêng cho ${btn.dataset.revDoor}.`);
+      });
+    });
+  });
+}
+
+function loadSafeGuardStats() {
+  chrome.runtime.sendMessage({ type: "SAFEGUARD_GET_STATUS", url: currentTabUrl }, (res) => {
+    if (!res?.ok) return;
+    $("opt-safeguard").checked = !!res.safeguardEnabled;
+    $("sg-threat-count").textContent = String(res.totalThreatsBlocked || 0);
+    renderSafeGuardDoors(res.trustedHosts || [], res.tempDoors || []);
+
+    const vEl = $("sg-page-verdict");
+    const v = res.pageVerdict;
+    if (!v || !v.host) {
+      vEl.textContent = "🛡️ SafeGuard đang sẵn sàng bảo vệ";
+      vEl.style.color = "#94a3b8";
+      vEl.style.background = "rgba(148,163,184,0.1)";
+      vEl.style.borderColor = "rgba(148,163,184,0.25)";
+    } else if (v.level === "danger") {
+      vEl.textContent = `⛔ NGUY HIỂM (${v.score}/100): ${v.reasons[0] || "Nguồn giả mạo/độc hại"}`;
+      vEl.style.color = "#fca5a5";
+      vEl.style.background = "rgba(239,68,68,0.16)";
+      vEl.style.borderColor = "rgba(239,68,68,0.45)";
+    } else if (v.level === "warn") {
+      vEl.textContent = `⚠️ CẢNH BÁO (${v.score}/100): ${v.reasons[0] || "Nguồn lạ cần cẩn trọng"}`;
+      vEl.style.color = "#fcd34d";
+      vEl.style.background = "rgba(245,158,11,0.14)";
+      vEl.style.borderColor = "rgba(245,158,11,0.4)";
+    } else if (v.level === "official") {
+      vEl.textContent = `⭐ Trang chính thống đã xác thực (${v.host})`;
+      vEl.style.color = "#34d399";
+      vEl.style.background = "rgba(16,185,129,0.12)";
+      vEl.style.borderColor = "rgba(16,185,129,0.32)";
+    } else {
+      vEl.textContent = `✅ Chưa thấy dấu hiệu giả mạo (${v.host})`;
+      vEl.style.color = "#34d399";
+      vEl.style.background = "rgba(16,185,129,0.1)";
+      vEl.style.borderColor = "rgba(16,185,129,0.28)";
+    }
+  });
+}
+
+$("opt-safeguard")?.addEventListener("change", (e) => {
+  const on = e.target.checked;
+  chrome.storage.sync.set({ safeguardEnabled: on, safeguardSocialLinks: on }, () => {
+    loadSafeGuardStats();
+    setMsg(on ? "🛡️ Đã bật chống trang giả mạo & chặn link xấu MXH!" : "Đã tắt SafeGuard chống giả mạo.");
+  });
+});
+
+$("btn-sg-check")?.addEventListener("click", () => {
+  const raw = ($("sg-check-input").value || "").trim();
+  const out = $("sg-check-out");
+  if (!raw) return;
+  chrome.runtime.sendMessage({ type: "SAFEGUARD_INSPECT_URL", url: raw, fromSocial: true }, (res) => {
+    if (!res?.ok || !res.verdict) return;
+    const v = res.verdict;
+    out.style.display = "block";
+    if (v.level === "danger") {
+      out.style.borderColor = "rgba(239,68,68,0.5)";
+      out.style.color = "#fca5a5";
+      out.innerHTML = `<strong>⛔ NGUY HIỂM (${v.score}/100) — Đích thật: ${escapeHtml(v.host)}</strong><br/>• ${v.reasons.map(escapeHtml).join("<br/>• ")}`;
+    } else if (v.level === "warn") {
+      out.style.borderColor = "rgba(245,158,11,0.45)";
+      out.style.color = "#fcd34d";
+      out.innerHTML = `<strong>⚠️ NGHI NGỜ (${v.score}/100) — ${escapeHtml(v.host)}</strong><br/>• ${v.reasons.map(escapeHtml).join("<br/>• ")}`;
+    } else if (v.level === "official") {
+      out.style.borderColor = "rgba(16,185,129,0.45)";
+      out.style.color = "#34d399";
+      out.innerHTML = `<strong>⭐ CHÍNH THỐNG AN TOÀN (${escapeHtml(v.host)})</strong>`;
+    } else {
+      out.style.borderColor = "rgba(16,185,129,0.35)";
+      out.style.color = "#34d399";
+      out.innerHTML = `<strong>✅ Không thấy dấu hiệu giả mạo (${escapeHtml(v.host || raw)})</strong>`;
     }
   });
 });

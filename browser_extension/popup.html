@@ -129,7 +129,7 @@
   <div class="header">
     <div class="brand">
       <div class="bolt">⚡</div>
-      <span id="brand-ver">HyperDM v2.5</span>
+      <span id="brand-ver">HyperDM v2.6</span>
     </div>
     <div style="display:flex;align-items:center;gap:5px">
       <button class="mini-btn primary" id="btn-open-desktop" title="Mở ứng dụng Desktop HyperDM.exe">Mở App</button>
@@ -149,19 +149,36 @@
     </div>
     <div class="shield-stats">
       <span>Trang này: <strong id="shield-tab-count">0</strong></span>
-      <span>Tổng đã chặn: <strong id="shield-total-count">0</strong></span>
-      <span style="color:#38bdf8">Web + MXH</span>
+      <span>QC đã chặn: <strong id="shield-total-count">0</strong></span>
+      <span>Giả mạo chặn: <strong id="sg-threat-count" style="color:#f87171">0</strong></span>
+    </div>
+    <div id="sg-page-verdict" style="margin-top:6px;font-size:11px;padding:4px 7px;border-radius:6px;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.3);color:#34d399">
+      ✅ Đang kiểm tra độ an toàn trang...
     </div>
     <div class="shield-row">
-      <button id="btn-shield-site" title="Bật/tắt chặn quảng cáo riêng cho trang hiện tại">⏸ Tạm dừng trang này</button>
+      <button id="btn-shield-site" title="Bật/tắt chặn quảng cáo riêng cho trang hiện tại">⏸ Tạm dừng QC trang này</button>
       <label style="display:flex;align-items:center;gap:5px;font-size:11px;color:#cbd5e1;cursor:pointer">
         <input type="checkbox" id="opt-adblock-social" checked />
         <span>Ẩn QC MXH</span>
       </label>
     </div>
+    <div class="shield-row" style="margin-top:5px">
+      <label style="display:flex;align-items:center;gap:5px;font-size:11px;color:#cbd5e1;cursor:pointer;flex:1">
+        <input type="checkbox" id="opt-safeguard" checked />
+        <span>🛡️ Chặn trang giả mạo &amp; link độc hại MXH</span>
+      </label>
+    </div>
     <details style="margin-top:6px;font-size:11px;color:#94a3b8">
-      <summary style="cursor:pointer;font-weight:600">Chặn thêm tên miền tùy chỉnh</summary>
+      <summary style="cursor:pointer;font-weight:600">🔍 Kiểm tra link nghi ngờ • Cửa mở riêng • Chặn tên miền</summary>
       <div class="shield-custom">
+        <div class="shield-custom-row">
+          <input type="text" id="sg-check-input" placeholder="Dán link nghi giả mạo từ Zalo/FB để kiểm tra..." />
+          <button class="mini-btn primary" id="btn-sg-check">Kiểm tra</button>
+        </div>
+        <div id="sg-check-out" style="display:none;font-size:11px;padding:6px;border-radius:6px;background:#0b101a;border:1px solid #243249;line-height:1.45"></div>
+        <div style="font-size:10.5px;color:#cbd5e1;font-weight:600;margin-top:2px">🔑 Cửa mở riêng (tên miền đã cho phép):</div>
+        <div class="shield-chips" id="sg-doors-list"></div>
+        <div style="font-size:10.5px;color:#cbd5e1;font-weight:600;margin-top:2px">⛔ Chặn thêm tên miền tùy chỉnh:</div>
         <div class="shield-custom-row">
           <input type="text" id="shield-custom-input" placeholder="VD: ads.example.com" />
           <button class="mini-btn primary" id="btn-shield-add-dom">+ Chặn</button>

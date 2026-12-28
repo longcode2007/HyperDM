@@ -472,7 +472,10 @@ def _test_extension_sync() -> str:
         "background.js",
         "content.js",
         "content.css",
+        "safeguard.js",
         "adblock.js",
+        "blocked.html",
+        "blocked.js",
         "page_sniffer.js",
         "rules_adblock.json",
         "popup.html",
@@ -488,7 +491,22 @@ def _test_extension_sync() -> str:
     ids = [r["id"] for r in rules]
     assert len(ids) == len(set(ids)) and all(isinstance(i, int) and i >= 1 for i in ids), "Rule ID trùng lặp"
     assert "declarativeNetRequest" in (manifest.get("permissions") or [])
-    return f"Manifest V3 hợp lệ (v{manifest.get('version')}), đủ {len(required_files)} tệp + HyperShield ({len(rules)} quy tắc chặn mạng)"
+    # Verify SafeGuard anti-phishing heuristics via Node.js
+    sg_abs = str((ext_dir / "safeguard.js").resolve()).replace("\\", "/")
+    sg_test_js = (
+        f"require('{sg_abs}');"
+        "const S=globalThis.HyperSafeGuard;"
+        "const a=S.inspectUrl('https://vietcombank.com.vn/');"
+        "const b=S.inspectUrl('https://vietcombank-xacthuc-otp.xyz/login');"
+        "const c=S.inspectUrl('https://l.facebook.com/l.php?u=https%3A%2F%2Fkubet88.vip%2Fplay',{fromSocial:true});"
+        "const d=S.inspectUrl('https://faceb00k.com/login');"
+        "if(a.level!=='official') throw new Error('Official failed');"
+        "if(b.level!=='danger') throw new Error('Bank spoof missed');"
+        "if(c.level!=='danger') throw new Error('Social gambling redirect missed');"
+        "if(d.level!=='danger') throw new Error('Typosquat missed');"
+    )
+    _run_cmd(["node", "-e", sg_test_js])
+    return f"Manifest V3 hợp lệ (v{manifest.get('version')}), đủ {len(required_files)} tệp + HyperShield ({len(rules)} quy tắc + SafeGuard chống giả mạo OK)"
 
 
 from .toolkit import (

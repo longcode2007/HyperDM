@@ -17,8 +17,19 @@
     adblockEnabled: true,
     adblockSocial: true,
     adblockWhitelist: [],
+    safeguardEnabled: true,
+    safeguardSocialLinks: true,
+    safeguardTrustedHosts: [],
+    adblockCustomDomains: [],
   };
   let isActive = false;
+  const SOCIAL_GUARD_HOSTS = [
+    "facebook.com", "messenger.com", "tiktok.com", "youtube.com",
+    "x.com", "twitter.com", "instagram.com", "threads.net", "threads.com",
+    "reddit.com", "pinterest.com", "zalo.me", "chat.zalo.me",
+  ];
+  const IS_SOCIAL_HOST = SOCIAL_GUARD_HOSTS.some((d) => HOST === d || HOST.endsWith("." + d));
+  const localTempAllowed = new Set();
   let observer = null;
   let ytInterval = null;
   let pendingDelta = 0;
@@ -69,6 +80,59 @@
       margin: 0 !important;
       padding: 0 !important;
       overflow: hidden !important;
+    }
+    a[data-sg-danger="1"] {
+      outline: 1.5px solid #ef4444 !important;
+      border-radius: 5px !important;
+      background: rgba(239, 68, 68, 0.14) !important;
+      padding: 1px 4px !important;
+    }
+    .hsg-pill {
+      display: inline-flex !important;
+      align-items: center !important;
+      gap: 3px !important;
+      font-family: "Segoe UI", system-ui, sans-serif !important;
+      font-size: 10.5px !important;
+      font-weight: 700 !important;
+      padding: 1px 6px !important;
+      margin-left: 5px !important;
+      border-radius: 999px !important;
+      vertical-align: middle !important;
+      line-height: 1.4 !important;
+      text-decoration: none !important;
+    }
+    .hsg-pill-danger { background: #dc2626 !important; color: #fff !important; }
+    .hsg-pill-warn { background: #d97706 !important; color: #fff !important; }
+    #hsg-social-modal {
+      position: fixed; inset: 0; z-index: 2147483647;
+      background: rgba(5, 9, 18, 0.82); backdrop-filter: blur(4px);
+      display: flex; align-items: center; justify-content: center; padding: 18px;
+      font-family: "Segoe UI", system-ui, sans-serif;
+    }
+    .hsg-box {
+      width: 100%; max-width: 520px; background: #111827; color: #f1f5f9;
+      border: 1.5px solid rgba(239, 68, 68, 0.6); border-radius: 14px; padding: 20px;
+      box-shadow: 0 22px 55px rgba(0, 0, 0, 0.7);
+    }
+    .hsg-box h3 { font-size: 17px; color: #fca5a5; margin: 0 0 8px; }
+    .hsg-box p { font-size: 12.8px; color: #cbd5e1; margin: 0 0 10px; line-height: 1.45; }
+    .hsg-url {
+      background: #0b101a; border: 1px solid #263248; border-radius: 8px; padding: 8px 10px;
+      font-family: Consolas, monospace; font-size: 11.5px; color: #f87171; word-break: break-all; margin-bottom: 10px;
+    }
+    .hsg-list { margin: 0 0 14px; padding-left: 18px; font-size: 12.5px; color: #e2e8f0; }
+    .hsg-list li { margin-bottom: 4px; }
+    .hsg-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+    .hsg-btn-safe {
+      flex: 1; background: #10b981; color: #fff; border: none; padding: 9px 14px;
+      border-radius: 8px; font-weight: 700; font-size: 13px; cursor: pointer;
+    }
+    .hsg-door { margin-top: 12px; border-top: 1px dashed #263248; padding-top: 10px; font-size: 12px; color: #94a3b8; }
+    .hsg-door summary { cursor: pointer; font-weight: 600; }
+    .hsg-door-btns { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+    .hsg-btn-warn {
+      background: rgba(245, 158, 11, 0.16); border: 1px solid rgba(245, 158, 11, 0.5);
+      color: #fcd34d; padding: 6px 10px; border-radius: 7px; font-size: 12px; font-weight: 600; cursor: pointer;
     }
   `;
 
@@ -273,13 +337,137 @@
     }
   }
 
+  // --- SOCIAL MEDIA ANTI-PHISHING / MALICIOUS LINK GUARD ---
+  function isDoorTrustedLocal(host) {
+    if (!host) return false;
+    const h = host.toLowerCase().replace(/^www\./, "");
+    if (localTempAllowed.has(h)) return true;
+    const list = Array.isArray(state.safeguardTrustedHosts) ? state.safeguardTrustedHosts : [];
+    return list.some((d) => {
+      const c = String(d || "").toLowerCase().replace(/^www\./, "").trim();
+      return c && (h === c || h.endsWith("." + c));
+    });
+  }
+
+  function showSocialBlockModal(verdict) {
+    const old = document.getElementById("hsg-social-modal");
+    if (old) old.remove();
+    const esc = (s) => String(s || "").replace(/[<>&"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;" }[c]));
+    const modal = document.createElement("div");
+    modal.id = "hsg-social-modal";
+    modal.innerHTML = `
+      <div class="hsg-box">
+        <h3>⛔ HyperShield đã chặn liên kết giả mạo / độc hại trên MXH!</h3>
+        <p>${verdict.matchedBrand ? `Liên kết này nghi <strong>giả mạo "${esc(verdict.matchedBrand)}"</strong> trên tên miền không chính thống.` : "Liên kết ngoài này chứa dấu hiệu lừa đảo hoặc mã độc."}</p>
+        <div class="hsg-url">${esc(verdict.finalUrl || verdict.url)}</div>
+        <ul class="hsg-list">${(verdict.reasons || []).map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
+        <div class="hsg-btns">
+          <button class="hsg-btn-safe" id="hsg-btn-stay">🛡️ Giữ an toàn (Không mở)</button>
+        </div>
+        <details class="hsg-door">
+          <summary>🔑 Cửa mở riêng (Chỉ mở nếu bạn thật sự cần)</summary>
+          <div class="hsg-door-btns">
+            <button class="hsg-btn-warn" id="hsg-btn-once">🔓 Mở tạm 1 lần (15 phút)</button>
+            <button class="hsg-btn-warn" id="hsg-btn-trust">⭐ Tin cậy tên miền này</button>
+          </div>
+        </details>
+      </div>
+    `;
+    modal.querySelector("#hsg-btn-stay").addEventListener("click", () => modal.remove());
+    modal.addEventListener("click", (e) => { if (e.target === modal) modal.remove(); });
+    const proceed = (permanent) => {
+      localTempAllowed.add(verdict.host);
+      try {
+        chrome.runtime.sendMessage(
+          { type: "SAFEGUARD_OPEN_DOOR", url: verdict.finalUrl, host: verdict.host, permanent },
+          () => {
+            modal.remove();
+            window.open(verdict.finalUrl, "_blank", "noopener");
+          }
+        );
+      } catch {
+        modal.remove();
+        window.open(verdict.finalUrl, "_blank", "noopener");
+      }
+    };
+    modal.querySelector("#hsg-btn-once").addEventListener("click", () => proceed(false));
+    modal.querySelector("#hsg-btn-trust").addEventListener("click", () => proceed(true));
+    document.documentElement.appendChild(modal);
+  }
+
+  function scanSocialLinksForThreats() {
+    if (!IS_SOCIAL_HOST || !state.safeguardEnabled || !state.safeguardSocialLinks || !globalThis.HyperSafeGuard) return;
+    const links = document.querySelectorAll("a[href]:not([data-sg-checked])");
+    const limit = Math.min(links.length, 120);
+    for (let i = 0; i < limit; i++) {
+      const a = links[i];
+      a.setAttribute("data-sg-checked", "1");
+      const rawHref = a.href;
+      if (!rawHref || !rawHref.startsWith("http")) continue;
+      const verdict = globalThis.HyperSafeGuard.inspectUrl(rawHref, {
+        fromSocial: true,
+        customBlocked: state.adblockCustomDomains || [],
+      });
+      if (verdict.level !== "danger" && verdict.level !== "warn") continue;
+      if (isDoorTrustedLocal(verdict.host)) continue;
+
+      if (verdict.level === "danger") {
+        a.setAttribute("data-sg-danger", "1");
+        a.title = `⛔ HyperShield: ${verdict.reasons.join(" | ")}`;
+        if (!a.querySelector(".hsg-pill")) {
+          const pill = document.createElement("span");
+          pill.className = "hsg-pill hsg-pill-danger";
+          pill.textContent = verdict.matchedBrand ? `⛔ Giả mạo ${verdict.matchedBrand}` : "⛔ Nguồn độc hại";
+          a.appendChild(pill);
+        }
+        try {
+          if (chrome?.runtime?.id) {
+            chrome.runtime.sendMessage({ type: "SAFEGUARD_THREAT_DELTA", count: 1 }, () => { void chrome.runtime.lastError; });
+          }
+        } catch {}
+      } else if (verdict.level === "warn" && !a.querySelector(".hsg-pill")) {
+        const pill = document.createElement("span");
+        pill.className = "hsg-pill hsg-pill-warn";
+        pill.textContent = "⚠️ Nguồn lạ";
+        pill.title = verdict.reasons.join(" | ");
+        a.appendChild(pill);
+      }
+    }
+  }
+
+  // Click interceptor on Social Media: blocks malicious links BEFORE browser navigates!
+  if (IS_SOCIAL_HOST) {
+    document.addEventListener(
+      "click",
+      (e) => {
+        if (!state.safeguardEnabled || !state.safeguardSocialLinks || !globalThis.HyperSafeGuard) return;
+        const a = e.target?.closest?.("a[href]");
+        if (!a || !a.href || !a.href.startsWith("http")) return;
+        const verdict = globalThis.HyperSafeGuard.inspectUrl(a.href, {
+          fromSocial: true,
+          customBlocked: state.adblockCustomDomains || [],
+        });
+        if (verdict.level === "danger" && !isDoorTrustedLocal(verdict.host)) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          showSocialBlockModal(verdict);
+        }
+      },
+      true
+    );
+  }
+
   let scanTimer = null;
   function scheduleScan() {
-    if (!isActive || scanTimer) return;
+    if ((!isActive && !state.safeguardEnabled) || scanTimer) return;
     scanTimer = setTimeout(() => {
       scanTimer = null;
-      scanSocialSponsored();
-      handleYouTubePlayerAds();
+      if (isActive) {
+        scanSocialSponsored();
+        handleYouTubePlayerAds();
+      }
+      scanSocialLinksForThreats();
     }, 320);
   }
 
@@ -315,12 +503,30 @@
     const shouldRun = Boolean(state.adblockEnabled && !isHostWhitelisted(state.adblockWhitelist));
     if (shouldRun) startBlocking();
     else stopBlocking();
+
+    // Even if AdBlock is paused on a social site, SafeGuard link protection still runs when enabled!
+    if (state.safeguardEnabled && IS_SOCIAL_HOST) {
+      injectStyle();
+      if (!observer) {
+        observer = new MutationObserver(() => scheduleScan());
+        observer.observe(document.documentElement, { childList: true, subtree: true });
+      }
+      scheduleScan();
+    }
   }
 
   function loadInitialConfig() {
     try {
       chrome.storage.sync.get(
-        { adblockEnabled: true, adblockSocial: true, adblockWhitelist: [] },
+        {
+          adblockEnabled: true,
+          adblockSocial: true,
+          adblockWhitelist: [],
+          safeguardEnabled: true,
+          safeguardSocialLinks: true,
+          safeguardTrustedHosts: [],
+          adblockCustomDomains: [],
+        },
         (res) => {
           if (chrome.runtime.lastError) return;
           applyConfig(res);
@@ -332,7 +538,15 @@
   try {
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== "sync") return;
-      if (changes.adblockEnabled || changes.adblockSocial || changes.adblockWhitelist) {
+      if (
+        changes.adblockEnabled ||
+        changes.adblockSocial ||
+        changes.adblockWhitelist ||
+        changes.safeguardEnabled ||
+        changes.safeguardSocialLinks ||
+        changes.safeguardTrustedHosts ||
+        changes.adblockCustomDomains
+      ) {
         loadInitialConfig();
       }
     });
