@@ -54,6 +54,7 @@ def step_js_syntax() -> None:
         "browser_extension/formats.js",
         "browser_extension/background.js",
         "browser_extension/content.js",
+        "browser_extension/translator.js",
         "browser_extension/safeguard.js",
         "browser_extension/adblock.js",
         "browser_extension/blocked.js",
@@ -79,7 +80,7 @@ def step_sync_extension() -> dict:
 
 
 def step_full_test_suite() -> None:
-    print("4/5 Chạy bộ kiểm thử tự động 10 hạng mục (HTTP đa luồng, MXH, Video/Audio/Ảnh/Text/ZIP, Ảnh & QR, Chống nhìn trộm, Extension)...")
+    print("4/5 Chạy bộ kiểm thử tự động 11 hạng mục (HTTP đa luồng, MXH, Video/Audio/Ảnh/Text/ZIP, Ảnh & QR, Chống nhìn trộm, Dịch & Giọng AI, Extension)...")
     from backend.test_suite import run_all_tests
 
     report = asyncio.run(run_all_tests())

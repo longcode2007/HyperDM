@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "HyperDM — Tải Siêu Tốc MXH, Chặn QC & Chống Lừa Đảo",
-  "version": "2.6.0",
-  "description": "Extension sạch đồng bộ HyperDM.exe: bắt mọi video ngang/dọc/HLS chuẩn IDM, chặn quảng cáo HyperShield & chống trang giả mạo/độc hại (chặn triệt để link xấu trên MXH kèm Cửa mở riêng).",
+  "name": "HyperDM — Tải Siêu Tốc, Chặn QC, Chống Lừa Đảo & Dịch Đa Ngôn Ngữ",
+  "version": "2.7.0",
+  "description": "Extension sạch đồng bộ HyperDM.exe: tải video MXH ngang/dọc chuẩn IDM, chặn quảng cáo & trang giả mạo, tự động dịch & đọc giọng Neural video/web và tự dịch 2 chiều khi chat đa quốc gia.",
   "permissions": [
     "contextMenus",
     "storage",
@@ -65,7 +65,7 @@
     },
     {
       "matches": ["http://*/*", "https://*/*"],
-      "js": ["formats.js", "content.js"],
+      "js": ["formats.js", "content.js", "translator.js"],
       "css": ["content.css"],
       "all_frames": true,
       "run_at": "document_idle"

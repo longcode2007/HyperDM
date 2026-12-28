@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>HyperDM — Trình Quản Lý Tải Xuống Siêu Tốc &amp; Chỉnh Sửa</title>
-  <link rel="stylesheet" href="/static/styles.css?v=181" />
+  <link rel="stylesheet" href="/static/styles.css?v=190" />
 </head>
 <body>
   <div class="app-shell">
@@ -112,6 +112,10 @@
         <button class="nav-item toolkit-nav-item" data-toolkit-tab="guard">
           <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></span>
           <span>Chống nhìn trộm</span>
+        </button>
+        <button class="nav-item toolkit-nav-item" data-toolkit-tab="translate">
+          <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z"/></svg></span>
+          <span>Dịch &amp; Lồng tiếng AI</span>
         </button>
       </nav>
 
@@ -240,6 +244,10 @@
               <button class="tk-seg-tab" data-tk-tab="guard">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
                 <span>Chống nhìn trộm</span>
+              </button>
+              <button class="tk-seg-tab" data-tk-tab="translate">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z"/></svg>
+                <span>Dịch &amp; Lồng tiếng</span>
               </button>
             </div>
           </div>
@@ -1004,6 +1012,80 @@
             </div>
           </div>
         </div>
+
+        <!-- ================================================================
+             WORKSPACE 5: HYPERTRANSLATE — 100+ LANGS, NEURAL TTS & VIDEO DUBBING
+             ================================================================ -->
+        <div class="tk-ws-pane hidden" id="tk-pane-translate">
+          <div class="tk-studio-grid" style="grid-template-columns:1fr 1fr">
+            <!-- Left: Universal Text Translator & Neural Voice Studio -->
+            <div class="tk-rail">
+              <div class="tk-card" style="flex:1">
+                <div class="tk-card-head">
+                  <span class="tk-card-title">🌐 Dịch văn bản &amp; Đọc giọng AI chuẩn bản xứ</span>
+                  <span class="tk-tag" id="tr-detected-pill">Tự nhận diện</span>
+                </div>
+                <div class="grid-3">
+                  <label class="field">
+                    <span>Ngôn ngữ gốc</span>
+                    <select id="tr-src-lang"><option value="auto" selected>Tự nhận diện</option></select>
+                  </label>
+                  <label class="field">
+                    <span>Dịch sang</span>
+                    <select id="tr-tgt-lang"></select>
+                  </label>
+                  <label class="field">
+                    <span>Giọng đọc Neural</span>
+                    <select id="tr-gender">
+                      <option value="female" selected>Giọng Nữ bản xứ</option>
+                      <option value="male">Giọng Nam bản xứ</option>
+                    </select>
+                  </label>
+                </div>
+                <label class="field">
+                  <span>Nội dung gốc (bất kỳ ngôn ngữ nào trên thế giới)</span>
+                  <textarea id="tr-input" rows="4" placeholder="Nhập hoặc dán đoạn văn bản, tin nhắn từ người nước ngoài..."></textarea>
+                </label>
+                <div style="display:flex;gap:8px;flex-wrap:wrap">
+                  <button class="btn btn-primary" id="tr-btn-go" style="flex:1;justify-content:center">🌐 Dịch ngay</button>
+                  <button class="btn" id="tr-btn-speak">🔊 Đọc giọng bản xứ</button>
+                  <button class="btn" id="tr-btn-dl-mp3">⬇️ Tải MP3 giọng đọc</button>
+                </div>
+                <label class="field" style="flex:1">
+                  <span>Kết quả dịch</span>
+                  <textarea id="tr-output" rows="4" readonly placeholder="Bản dịch chính xác sẽ hiện ở đây..."></textarea>
+                </label>
+                <audio id="tr-audio-player" controls class="hidden" style="width:100%;height:34px"></audio>
+              </div>
+            </div>
+
+            <!-- Right: Video Subtitle Translation & Auto-Dubbing MP4 -->
+            <div class="tk-rail">
+              <div class="tk-card">
+                <div class="tk-card-title">🎬 Dịch phụ đề &amp; Xuất Video Lồng Tiếng MP4 (YouTube / MXH)</div>
+                <div class="tk-hint">Dán link video bất kỳ có phụ đề — HyperDM tự dịch toàn bộ phụ đề sang ngôn ngữ quốc gia bạn chọn, cho nghe thử hoặc <strong>ghép thẳng giọng Neural AI lồng tiếng vào tệp MP4</strong>!</div>
+                <label class="field">
+                  <span>Đường dẫn Video (YouTube, TikTok, Vimeo, Facebook...)</span>
+                  <input type="url" id="tr-vid-url" placeholder="https://www.youtube.com/watch?v=..." />
+                </label>
+                <div style="display:flex;gap:8px;flex-wrap:wrap">
+                  <button class="btn" id="tr-btn-captions" style="flex:1;justify-content:center">📝 Trích &amp; Dịch phụ đề</button>
+                  <button class="btn btn-primary" id="tr-btn-dub" style="flex:1;justify-content:center">🎙️ Xuất Video Lồng Tiếng MP4</button>
+                </div>
+                <div class="tk-hint" id="tr-vid-status"></div>
+              </div>
+
+              <div class="tk-card tk-queue-card" style="min-height:200px">
+                <div class="tk-card-head">
+                  <span class="tk-card-title" id="tr-cues-title">Danh sách phụ đề song ngữ (0 dòng)</span>
+                </div>
+                <div class="tk-queue-list" id="tr-cues-list" style="max-height:360px">
+                  <div class="tk-queue-empty">Trích phụ đề video để xem song ngữ &amp; bấm 🔊 nghe từng câu bằng giọng bản xứ.</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
       </section>
 
       <!-- Status Bar -->
@@ -1638,7 +1720,7 @@
   </div>
 
   <div class="toast-container" id="toasts"></div>
-  <script src="/static/app.js?v=181"></script>
-  <script src="/static/toolkit.js?v=181"></script>
+  <script src="/static/app.js?v=190"></script>
+  <script src="/static/toolkit.js?v=190"></script>
 </body>
 </html>

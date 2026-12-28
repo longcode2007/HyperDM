@@ -18,7 +18,35 @@ const DEFAULT_CFG = {
   safeguardEnabled: true,
   safeguardSocialLinks: true,
   safeguardTrustedHosts: [],
+  trEnabled: true,
+  trMyLang: "vi",
+  trVoiceGender: "female",
+  trAutoChat: true,
+  trHighlightPopup: true,
 };
+
+// Direct fallback translation when HyperDM desktop app isn't running
+async function directFallbackTranslate(text, targetLang = "vi", sourceLang = "auto") {
+  try {
+    const c5 = `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=${encodeURIComponent(sourceLang || "auto")}&tl=${encodeURIComponent(targetLang || "vi")}&q=${encodeURIComponent(text)}`;
+    const r = await fetch(c5);
+    if (r.ok) {
+      const data = await r.json();
+      if (Array.isArray(data) && Array.isArray(data[0])) {
+        const translated = String(data[0][0] || text);
+        const detected = typeof data[0][1] === "string" ? data[0][1] : "en";
+        return { ok: true, original: text, translated, detected_lang: detected, detected_name: detected.toUpperCase(), target_lang: targetLang, target_name: targetLang.toUpperCase() };
+      }
+    }
+  } catch {}
+  const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sourceLang || "auto")}&tl=${encodeURIComponent(targetLang || "vi")}&dt=t&q=${encodeURIComponent(text)}`;
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const data = await r.json();
+  const translated = (data[0] || []).map((s) => (Array.isArray(s) ? s[0] || "" : "")).join("");
+  const detected = typeof data[2] === "string" ? data[2] : "en";
+  return { ok: true, original: text, translated: translated || text, detected_lang: detected, detected_name: detected.toUpperCase(), target_lang: targetLang, target_name: targetLang.toUpperCase() };
+}
 
 // Temporary "Private Door" ("Cửa mở riêng") allowances: hostname -> expiry timestamp (ms)
 const tempDoorAllow = new Map();
@@ -638,6 +666,105 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       try { chrome.runtime.reload(); } catch {}
     }, 150);
     return false;
+  }
+
+  if (msg.type === "HYPERTR_TRANSLATE") {
+    getConfig()
+      .then(async (cfg) => {
+        try {
+          const r = await fetch(`${baseUrl(cfg.port)}/api/translate/text`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text: msg.text, target_lang: msg.target_lang || cfg.trMyLang, source_lang: msg.source_lang || "auto" }),
+          });
+          if (r.ok) return sendResponse({ ok: true, ...(await r.json()) });
+        } catch {}
+        sendResponse(await directFallbackTranslate(msg.text || "", msg.target_lang || cfg.trMyLang, msg.source_lang || "auto"));
+      })
+      .catch((e) => sendResponse({ ok: false, error: e.message }));
+    return true;
+  }
+
+  if (msg.type === "HYPERTR_BATCH") {
+    getConfig()
+      .then(async (cfg) => {
+        try {
+          const r = await fetch(`${baseUrl(cfg.port)}/api/translate/batch`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ texts: msg.texts || [], target_lang: msg.target_lang || cfg.trMyLang }),
+          });
+          if (r.ok) return sendResponse({ ok: true, ...(await r.json()) });
+        } catch {}
+        const items = [];
+        for (const t of (msg.texts || []).slice(0, 20)) {
+          try { items.push(await directFallbackTranslate(t, msg.target_lang || cfg.trMyLang)); }
+          catch { items.push({ original: t, translated: t, detected_lang: "en" }); }
+        }
+        sendResponse({ ok: true, items });
+      })
+      .catch((e) => sendResponse({ ok: false, error: e.message }));
+    return true;
+  }
+
+  if (msg.type === "HYPERTR_CHAT") {
+    getConfig()
+      .then(async (cfg) => {
+        try {
+          const r = await fetch(`${baseUrl(cfg.port)}/api/translate/chat`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              my_text: msg.my_text || "",
+              peer_messages: msg.peer_messages || [],
+              my_lang: msg.my_lang || cfg.trMyLang,
+              override_target: msg.override_target || "auto",
+            }),
+          });
+          if (r.ok) return sendResponse({ ok: true, ...(await r.json()) });
+        } catch {}
+        // Direct fallback if desktop app closed
+        let peerLang = msg.override_target && msg.override_target !== "auto" ? msg.override_target : "";
+        if (!peerLang && (msg.peer_messages || []).length) {
+          const p = await directFallbackTranslate((msg.peer_messages || []).slice(-3).join(" "), cfg.trMyLang);
+          peerLang = p.detected_lang || "en";
+        }
+        if (!peerLang) peerLang = "en";
+        const tr = await directFallbackTranslate(msg.my_text || "", peerLang);
+        sendResponse({ ok: true, peer_lang: peerLang, peer_lang_name: peerLang.toUpperCase(), translated: tr.translated, already_matched: tr.detected_lang === peerLang });
+      })
+      .catch((e) => sendResponse({ ok: false, error: e.message }));
+    return true;
+  }
+
+  if (msg.type === "HYPERTR_TTS") {
+    getConfig()
+      .then(async (cfg) => {
+        const r = await fetch(`${baseUrl(cfg.port)}/api/translate/tts`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: msg.text || "", lang: msg.lang || cfg.trMyLang, gender: msg.gender || cfg.trVoiceGender }),
+        });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        sendResponse({ ok: true, ...(await r.json()) });
+      })
+      .catch(() => sendResponse({ ok: false }));
+    return true;
+  }
+
+  if (msg.type === "HYPERTR_VIDEO_CAPTIONS") {
+    getConfig()
+      .then(async (cfg) => {
+        const r = await fetch(`${baseUrl(cfg.port)}/api/translate/video-captions`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url: msg.url || "", target_lang: msg.target_lang || cfg.trMyLang }),
+        });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        sendResponse({ ok: true, ...(await r.json()) });
+      })
+      .catch((e) => sendResponse({ ok: false, error: e.message }));
+    return true;
   }
 
   if (msg.type === "SAFEGUARD_INSPECT_URL") {

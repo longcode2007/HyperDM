@@ -26,6 +26,15 @@ from .github_updater import apply_github_update, check_github_update, request_se
 from .manager import DownloadManager
 from .privacy_guard import INTRUDER_DIR, PrivacyGuardManager
 from .sync_manager import SyncManager
+from .translator import (
+    WORLD_LANGUAGES,
+    create_dubbed_video,
+    extract_and_translate_video_captions,
+    smart_chat_translate,
+    synthesize_tts_mp3,
+    translate_batch,
+    translate_text,
+)
 from .models import (
     AddDownloadRequest,
     AnalyzeRequest,
@@ -760,6 +769,94 @@ async def guard_snapshot(filename: str):
     if not fp.is_file():
         raise HTTPException(status_code=404, detail="Không tìm thấy ảnh cảnh báo.")
     return FileResponse(str(fp), media_type="image/jpeg")
+
+
+# --- HyperTranslate Global API (100+ Languages, Neural TTS, Bilingual Chat, Video Dubbing) ---
+@app.get("/api/translate/languages")
+async def translate_languages():
+    return {"languages": WORLD_LANGUAGES}
+
+
+@app.post("/api/translate/text")
+async def translate_text_api(payload: dict = Body(...)):
+    try:
+        return await translate_text(
+            text=str(payload.get("text") or ""),
+            target_lang=str(payload.get("target_lang") or "vi"),
+            source_lang=str(payload.get("source_lang") or "auto"),
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/translate/batch")
+async def translate_batch_api(payload: dict = Body(...)):
+    try:
+        return await translate_batch(
+            texts=list(payload.get("texts") or []),
+            target_lang=str(payload.get("target_lang") or "vi"),
+            source_lang=str(payload.get("source_lang") or "auto"),
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/translate/chat")
+async def translate_chat_api(payload: dict = Body(...)):
+    try:
+        return await smart_chat_translate(
+            my_text=str(payload.get("my_text") or ""),
+            peer_messages=list(payload.get("peer_messages") or []),
+            my_lang=str(payload.get("my_lang") or "vi"),
+            override_target=str(payload.get("override_target") or "auto"),
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/translate/tts")
+async def translate_tts_api(payload: dict = Body(...)):
+    try:
+        res = await synthesize_tts_mp3(
+            text=str(payload.get("text") or ""),
+            lang=str(payload.get("lang") or "vi"),
+            gender=str(payload.get("gender") or "female"),
+            rate=str(payload.get("rate") or "+0%"),
+        )
+        return {
+            "voice": res["voice"],
+            "lang": res["lang"],
+            "size": res["size"],
+            "mime": res["mime"],
+            "audio_data_url": res["audio_data_url"],
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/translate/video-captions")
+async def translate_video_captions_api(payload: dict = Body(...)):
+    try:
+        return await extract_and_translate_video_captions(
+            url=str(payload.get("url") or "").strip(),
+            target_lang=str(payload.get("target_lang") or "vi"),
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/translate/dub-video")
+async def translate_dub_video_api(payload: dict = Body(...)):
+    try:
+        return await create_dubbed_video(
+            url=str(payload.get("url") or "").strip(),
+            save_dir=manager.get_settings().download_dir,
+            target_lang=str(payload.get("target_lang") or "vi"),
+            gender=str(payload.get("gender") or "female"),
+            max_cues=int(payload.get("max_cues") or 45),
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 # --- Automated Format & Feature Test Runner ---

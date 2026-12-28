@@ -146,7 +146,7 @@
     document.querySelectorAll(".toolkit-nav-item").forEach((b) => {
       b.classList.toggle("active", b.dataset.toolkitTab === tab);
     });
-    ["remove-ai", "qr", "compress", "guard"].forEach((t) => {
+    ["remove-ai", "qr", "compress", "guard", "translate"].forEach((t) => {
       $(`tk-pane-${t}`)?.classList.toggle("hidden", t !== tab);
     });
     if (tab === "qr") {
@@ -155,6 +155,9 @@
     }
     if (tab === "guard") {
       refreshGuardStatus();
+    }
+    if (tab === "translate") {
+      initTranslateLanguages();
     }
   }
 
@@ -1493,6 +1496,156 @@
   guardPollId = setInterval(() => {
     if (tk.open && tk.activeTab === "guard") refreshGuardStatus(true);
   }, 1500);
+
+  // =========================================================================
+  // WORKSPACE 5: HYPERTRANSLATE & VIDEO DUBBING STUDIO
+  // =========================================================================
+  let trLangsLoaded = false;
+  let lastTtsDataUrl = "";
+
+  async function initTranslateLanguages() {
+    if (trLangsLoaded) return;
+    try {
+      const r = await fetch("/api/translate/languages");
+      if (!r.ok) return;
+      const d = await r.json();
+      const langs = d.languages || [];
+      const srcSel = $("tr-src-lang");
+      const tgtSel = $("tr-tgt-lang");
+      srcSel.innerHTML = `<option value="auto" selected>Tự nhận diện (100+ ngôn ngữ)</option>` +
+        langs.map((l) => `<option value="${l.code}">${esc(l.name)} — ${esc(l.native)}</option>`).join("");
+      tgtSel.innerHTML = langs.map((l) => `<option value="${l.code}" ${l.code === "vi" ? "selected" : ""}>${esc(l.name)} — ${esc(l.native)}</option>`).join("");
+      trLangsLoaded = true;
+    } catch {}
+  }
+
+  async function runStudioTranslate() {
+    const text = ($("tr-input").value || "").trim();
+    if (!text) return tkToast("Hãy nhập nội dung cần dịch.", "error");
+    try {
+      const r = await fetch("/api/translate/text", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, source_lang: $("tr-src-lang").value, target_lang: $("tr-tgt-lang").value }),
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.detail || "Lỗi dịch");
+      $("tr-output").value = d.translated;
+      $("tr-detected-pill").textContent = `${d.detected_name} → ${d.target_name}`;
+      $("tr-detected-pill").className = "tk-tag clean";
+      return d;
+    } catch (e) {
+      tkToast(e.message, "error");
+      return null;
+    }
+  }
+
+  async function runStudioSpeak(textOverride = null, langOverride = null) {
+    let text = textOverride || ($("tr-output").value || "").trim();
+    if (!text) {
+      const tr = await runStudioTranslate();
+      if (!tr) return;
+      text = tr.translated;
+    }
+    const lang = langOverride || $("tr-tgt-lang").value || "vi";
+    tkToast("🔊 Đang tổng hợp giọng đọc Neural bản xứ...");
+    try {
+      const r = await fetch("/api/translate/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, lang, gender: $("tr-gender").value }),
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.detail || "Lỗi tạo giọng đọc");
+      lastTtsDataUrl = d.audio_data_url;
+      const ap = $("tr-audio-player");
+      ap.src = d.audio_data_url;
+      ap.classList.remove("hidden");
+      ap.play().catch(() => {});
+      tkToast(`🔊 Đang đọc bằng giọng ${d.voice}`, "success");
+    } catch (e) {
+      tkToast(e.message, "error");
+    }
+  }
+
+  $("tr-btn-go")?.addEventListener("click", runStudioTranslate);
+  $("tr-btn-speak")?.addEventListener("click", () => runStudioSpeak());
+  $("tr-btn-dl-mp3")?.addEventListener("click", async () => {
+    if (!lastTtsDataUrl) await runStudioSpeak();
+    if (lastTtsDataUrl) triggerDownload(lastTtsDataUrl, `HyperTranslate_${$("tr-tgt-lang").value || "vi"}.mp3`);
+  });
+
+  $("tr-btn-captions")?.addEventListener("click", async (e) => {
+    const url = ($("tr-vid-url").value || "").trim();
+    if (!url) return tkToast("Hãy dán đường link video!", "error");
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    $("tr-vid-status").textContent = "⏳ Đang trích xuất & dịch phụ đề video...";
+    try {
+      const r = await fetch("/api/translate/video-captions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url, target_lang: $("tr-tgt-lang").value || "vi" }),
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.detail || "Không trích được phụ đề");
+      $("tr-vid-status").textContent = `✅ Đã dịch ${d.count} dòng phụ đề của "${d.title}" sang ${d.target_name}`;
+      $("tr-cues-title").textContent = `Phụ đề song ngữ (${d.count} dòng)`;
+      const list = $("tr-cues-list");
+      list.innerHTML = (d.cues || [])
+        .map(
+          (c, i) => `
+          <div class="tk-q-item" style="grid-template-columns:1fr auto">
+            <div class="tk-q-meta">
+              <div class="tk-q-sub">${c.start}s → ${c.end}s • ${esc(c.orig)}</div>
+              <div class="tk-q-name" style="white-space:normal">${esc(c.translated)}</div>
+            </div>
+            <button class="btn" style="padding:4px 8px;font-size:11px" data-cue-spk="${i}">🔊</button>
+          </div>`
+        )
+        .join("");
+      list.querySelectorAll("[data-cue-spk]").forEach((b) => {
+        b.addEventListener("click", () => {
+          const cue = d.cues[Number(b.dataset.cueSpk)];
+          if (cue) runStudioSpeak(cue.translated, d.target_lang);
+        });
+      });
+    } catch (err) {
+      $("tr-vid-status").textContent = `❌ ${err.message}`;
+      tkToast(err.message, "error");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $("tr-btn-dub")?.addEventListener("click", async (e) => {
+    const url = ($("tr-vid-url").value || "").trim();
+    if (!url) return tkToast("Hãy dán đường link video cần lồng tiếng!", "error");
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    $("tr-vid-status").textContent = "⏳ Đang tải video, dịch phụ đề, đọc giọng Neural AI & ghép MP4 (có thể mất 15–40 giây)...";
+    try {
+      const r = await fetch("/api/translate/dub-video", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url, target_lang: $("tr-tgt-lang").value || "vi", gender: $("tr-gender").value }),
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.detail || "Lỗi lồng tiếng video");
+      $("tr-vid-status").textContent = `✅ Hoàn tất! Đã lưu "${d.filename}" (${fmtBytes(d.size)}, ${d.cues_dubbed} câu lồng tiếng ${d.target_name})`;
+      tkToast(`🎬 Đã xuất Video Lồng Tiếng: ${d.filename}`, "success");
+      fetch("/api/toolkit/open-folder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filepath: d.filepath }),
+      }).catch(() => {});
+    } catch (err) {
+      $("tr-vid-status").textContent = `❌ ${err.message}`;
+      tkToast(err.message, "error");
+    } finally {
+      btn.disabled = false;
+    }
+  });
 
   // Init default QR fields
   renderQrFields();

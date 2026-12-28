@@ -58,6 +58,9 @@ function loadSettings() {
       organizeByCategory: false,
       sendSocialCookies: true,
       autoReloadExtension: true,
+      trMyLang: "vi",
+      trVoiceGender: "female",
+      trAutoChat: true,
     },
     (cfg) => {
       $("opt-port").value = cfg.port;
@@ -66,6 +69,9 @@ function loadSettings() {
       $("opt-pill").checked = cfg.showFloatingPill;
       $("opt-org").checked = cfg.organizeByCategory;
       $("opt-autoreload").checked = cfg.autoReloadExtension;
+      if ($("opt-tr-lang")) $("opt-tr-lang").value = cfg.trMyLang || "vi";
+      if ($("opt-tr-gender")) $("opt-tr-gender").value = cfg.trVoiceGender || "female";
+      if ($("opt-tr-chat")) $("opt-tr-chat").checked = cfg.trAutoChat !== false;
     }
   );
 }
@@ -549,6 +555,30 @@ $("btn-sg-check")?.addEventListener("click", () => {
       out.style.color = "#34d399";
       out.innerHTML = `<strong>✅ Không thấy dấu hiệu giả mạo (${escapeHtml(v.host || raw)})</strong>`;
     }
+  });
+});
+
+$("opt-tr-lang")?.addEventListener("change", (e) => {
+  chrome.storage.sync.set({ trMyLang: e.target.value }, () => setMsg(`🌐 Đã chọn ngôn ngữ dịch của bạn: ${e.target.value.toUpperCase()}`));
+});
+$("opt-tr-gender")?.addEventListener("change", (e) => {
+  chrome.storage.sync.set({ trVoiceGender: e.target.value }, () => setMsg("🔊 Đã đổi giọng đọc Neural AI!"));
+});
+$("opt-tr-chat")?.addEventListener("change", (e) => {
+  chrome.storage.sync.set({ trAutoChat: e.target.checked }, () => setMsg(e.target.checked ? "💬 Đã bật tự dịch 2 chiều khi Chat!" : "Đã tắt tự dịch Chat."));
+});
+$("btn-tr-page")?.addEventListener("click", () => {
+  if (!currentTabId) return;
+  chrome.tabs.sendMessage(currentTabId, { type: "HYPERTR_TOGGLE_PAGE" }, (res) => {
+    if (chrome.runtime.lastError || !res?.ok) setMsg("Hãy tải lại trang (F5) rồi thử lại.", true);
+    else setMsg(res.translated ? `🌐 Đang dịch ${res.count} đoạn nội dung trên trang!` : "Đã trả về ngôn ngữ gốc.");
+  });
+});
+$("btn-tr-video")?.addEventListener("click", () => {
+  if (!currentTabId) return;
+  chrome.tabs.sendMessage(currentTabId, { type: "HYPERTR_TOGGLE_VIDEO_DUB" }, (res) => {
+    if (chrome.runtime.lastError || !res?.ok) setMsg("Hãy mở trang có video rồi thử lại.", true);
+    else setMsg(res.active ? "🔊 Đã bật Dịch phụ đề & Đọc lồng tiếng trực tiếp!" : "Đã tắt đọc lồng tiếng video.");
   });
 });
 

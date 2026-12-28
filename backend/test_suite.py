@@ -472,6 +472,7 @@ def _test_extension_sync() -> str:
         "background.js",
         "content.js",
         "content.css",
+        "translator.js",
         "safeguard.js",
         "adblock.js",
         "blocked.html",
@@ -638,6 +639,28 @@ def _test_privacy_guard_sync() -> str:
     return f"Win32 Idle={idle:.1f}s | Khớp chủ máy={same_score*100:.1f}% vs Người lạ={diff_score*100:.1f}% | Overlay sẵn sàng"
 
 
+from .translator import smart_chat_translate, synthesize_tts_mp3, translate_text
+
+
+async def _test_hyper_translate() -> str:
+    # 1. Translate English -> Vietnamese
+    r1 = await translate_text("Good morning, how are you today?", target_lang="vi")
+    assert r1["detected_lang"] == "en" and len(r1["translated"]) >= 5
+
+    # 2. Smart Bilingual Chat: peer speaks Japanese -> auto-detects 'ja' & converts Vietnamese reply to Japanese!
+    chat = await smart_chat_translate(
+        my_text="Chào bạn, rất vui được nói chuyện với bạn!",
+        peer_messages=["こんにちは、元気ですか？"],
+        my_lang="vi",
+    )
+    assert chat["peer_lang"] == "ja" and chat["target_lang"] == "ja" and len(chat["translated"]) >= 4
+
+    # 3. Neural / Native TTS MP3 synthesis
+    tts = await synthesize_tts_mp3("Xin chào, đây là giọng đọc HyperDM.", lang="vi", gender="female")
+    assert tts["size"] > 2000 and tts["lang"] == "vi"
+    return f"EN→VI OK | Chat tự nhận diện JA→dịch VI→JA OK | TTS MP3 ({tts['voice']}, {tts['size']:,} B)"
+
+
 TEST_REGISTRY = [
     ("http_multithread", "HTTP Đa luồng & SHA-256", "async", _test_http_multithread),
     ("nonsocial_resilience", "Tải nguồn ngoài MXH (Drive/Dropbox/403/No-Range)", "async", _test_nonsocial_resilience),
@@ -648,6 +671,7 @@ TEST_REGISTRY = [
     ("archive_utils", "Giải nén ZIP an toàn, Mã băm & Đổi tên", "sync", _test_archive_and_utils_sync),
     ("image_qr_toolkit", "Bộ công cụ Ảnh & QR (Xóa nhãn AI, Tạo QR 10 loại, Nén ảnh)", "sync", _test_image_qr_toolkit_sync),
     ("privacy_guard", "HyperGuard Chống nhìn trộm (Idle + Sinh trắc khuôn mặt + Cảnh báo)", "sync", _test_privacy_guard_sync),
+    ("hyper_translate", "HyperTranslate (Dịch 100+ ngôn ngữ, Chat 2 chiều & Giọng đọc Neural TTS)", "async", _test_hyper_translate),
     ("extension_mv3", "Kiểm tra Browser Extension sạch (Manifest V3)", "sync", _test_extension_sync),
 ]
 
