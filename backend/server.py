@@ -32,6 +32,7 @@ from .translator import (
     detect_device_language,
     extract_and_translate_video_captions,
     smart_chat_translate,
+    synthesize_tts_batch,
     synthesize_tts_mp3,
     transcribe_and_translate_audio_chunk,
     translate_batch,
@@ -869,9 +870,10 @@ async def translate_tts_api(payload: dict = Body(...)):
     try:
         res = await synthesize_tts_mp3(
             text=str(payload.get("text") or ""),
-            lang=str(payload.get("lang") or "vi"),
+            lang=str(payload.get("lang") or "device"),
             gender=str(payload.get("gender") or "female"),
-            rate=str(payload.get("rate") or "+0%"),
+            rate=str(payload.get("rate") or "+12%"),
+            engine=str(payload.get("engine") or "auto"),
         )
         return {
             "voice": res["voice"],
@@ -882,6 +884,20 @@ async def translate_tts_api(payload: dict = Body(...)):
             "mime": res["mime"],
             "audio_data_url": res["audio_data_url"],
         }
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/translate/tts-batch")
+async def translate_tts_batch_api(payload: dict = Body(...)):
+    try:
+        return await synthesize_tts_batch(
+            texts=list(payload.get("texts") or []),
+            lang=str(payload.get("lang") or "device"),
+            gender=str(payload.get("gender") or "female"),
+            rate=str(payload.get("rate") or "+12%"),
+            engine=str(payload.get("engine") or "auto"),
+        )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 

@@ -1009,12 +1009,40 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const r = await fetch(`${baseUrl(cfg.port)}/api/translate/tts`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text: msg.text || "", lang: effLang, gender: msg.gender || cfg.trVoiceGender }),
+          body: JSON.stringify({
+            text: msg.text || "",
+            lang: effLang,
+            gender: msg.gender || cfg.trVoiceGender,
+            rate: msg.rate || "+12%",
+            engine: msg.engine || "auto",
+          }),
         });
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         sendResponse({ ok: true, ...(await r.json()) });
       })
       .catch(() => sendResponse({ ok: false }));
+    return true;
+  }
+
+  if (msg.type === "HYPERTR_TTS_BATCH") {
+    getConfig()
+      .then(async (cfg) => {
+        const effLang = await resolveEffectiveTargetLang(msg.lang, cfg);
+        const r = await fetch(`${baseUrl(cfg.port)}/api/translate/tts-batch`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            texts: msg.texts || [],
+            lang: effLang,
+            gender: msg.gender || cfg.trVoiceGender,
+            rate: msg.rate || "+12%",
+            engine: msg.engine || "auto",
+          }),
+        });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        sendResponse({ ok: true, ...(await r.json()) });
+      })
+      .catch(() => sendResponse({ ok: false, items: [] }));
     return true;
   }
 

@@ -47,9 +47,11 @@ _BAD_VOICES: dict[str, float] = {}  # voice_name -> expiry timestamp (skip flaky
 
 # Microsoft Studio Multilingual Neural voices (human-like fluency across 90+ languages + exact WordBoundary!)
 MULTILINGUAL_VOICES = {
-    "female": ["en-US-EmmaMultilingualNeural", "fr-FR-VivienneMultilingualNeural", "en-US-AvaMultilingualNeural"],
+    "female": ["en-US-EmmaMultilingualNeural", "en-US-AvaMultilingualNeural", "fr-FR-VivienneMultilingualNeural"],
     "male": ["en-US-BrianMultilingualNeural", "en-AU-WilliamMultilingualNeural", "en-US-EmmaMultilingualNeural"],
 }
+# Languages whose dedicated single-lang Edge endpoint is severely throttled (20s+); use fast Multilingual Neural directly!
+_PREFER_MULTILINGUAL_FIRST = {"vi"}
 
 # Windows UI Language ID (LCID) -> ISO language code
 _WIN_LCID_MAP: dict[int, str] = {
@@ -658,14 +660,13 @@ async def synthesize_tts_mp3(
     text: str,
     lang: str = "device",
     gender: str = "female",
-    rate: str = "+0%",
+    rate: str = "+12%",
+    engine: str = "auto",
 ) -> dict[str, Any]:
     """
     Generate silky-smooth studio Neural MP3 speech + exact millisecond WordBoundary timings!
-    Cascade:
-      1) Native Microsoft Neural voice (skipped instantly if temporarily flaky)
-      2) Microsoft Studio Multilingual Neural voice (Emma/Brian/Vivienne — ultra-natural across 90+ langs + WordBoundary)
-      3) Google Translate TTS MP3 fallback + estimated proportional word timings
+    - engine="auto": fast Multilingual Neural (Emma/Brian, ~2.5s, natural prosody + WordBoundary) with 4.5s timeout -> instant Google Native fallback (0.5s)
+    - engine="native_fast": instant native-accent Google TTS MP3 (~0.5s) + proportional word timings
     """
     import json as _json
     import time as _time
@@ -679,11 +680,12 @@ async def synthesize_tts_mp3(
     norm_lang = resolve_target_lang(lang)
     native_voice = pick_neural_voice(norm_lang, gender)
     gkey = "male" if (gender or "").lower() == "male" else "female"
-    rate_clean = rate if re.match(r"^[+-]\d{1,2}%$", str(rate or "")) else "+0%"
+    eng_clean = "native_fast" if str(engine or "").lower() == "native_fast" else "auto"
+    rate_clean = rate if re.match(r"^[+-]\d{1,2}%$", str(rate or "")) else "+12%"
 
-    key_hash = hashlib.sha256(f"v2|{norm_lang}|{gkey}|{rate_clean}|{clean}".encode("utf-8")).hexdigest()[:20]
-    cache_fp = TTS_CACHE_DIR / f"tts2_{key_hash}.mp3"
-    meta_fp = TTS_CACHE_DIR / f"tts2_{key_hash}.json"
+    key_hash = hashlib.sha256(f"v3|{eng_clean}|{norm_lang}|{gkey}|{rate_clean}|{clean}".encode("utf-8")).hexdigest()[:20]
+    cache_fp = TTS_CACHE_DIR / f"tts3_{key_hash}.mp3"
+    meta_fp = TTS_CACHE_DIR / f"tts3_{key_hash}.json"
 
     mp3_bytes = b""
     word_timings: list[dict[str, Any]] = []
@@ -699,30 +701,35 @@ async def synthesize_tts_mp3(
             mp3_bytes = b""
 
     if not mp3_bytes:
-        now = _time.time()
-        candidates: list[str] = []
-        if _BAD_VOICES.get(native_voice, 0) < now:
-            candidates.append(native_voice)
-        for mv in MULTILINGUAL_VOICES[gkey]:
-            if mv not in candidates and _BAD_VOICES.get(mv, 0) < now:
-                candidates.append(mv)
+        if eng_clean != "native_fast":
+            now = _time.time()
+            candidates: list[str] = []
+            if norm_lang in _PREFER_MULTILINGUAL_FIRST:
+                for mv in MULTILINGUAL_VOICES[gkey]:
+                    if _BAD_VOICES.get(mv, 0) < now:
+                        candidates.append(mv)
+            else:
+                if _BAD_VOICES.get(native_voice, 0) < now:
+                    candidates.append(native_voice)
+                for mv in MULTILINGUAL_VOICES[gkey]:
+                    if mv not in candidates and _BAD_VOICES.get(mv, 0) < now:
+                        candidates.append(mv)
 
-        for cand in candidates:
-            try:
-                audio_data, w_bounds = await asyncio.wait_for(
-                    _run_edge_tts_with_boundaries(clean, cand, rate_clean),
-                    timeout=9.0,
-                )
-                if audio_data and len(audio_data) > 400:
-                    mp3_bytes = audio_data
-                    word_timings = w_bounds
-                    used_voice = cand
-                    break
-            except Exception:
-                # Mark flaky voice bad for 10 min so subsequent sentences hit the smooth working voice with 0ms delay!
-                _BAD_VOICES[cand] = _time.time() + 600.0
+            for cand in candidates[:2]:
+                try:
+                    audio_data, w_bounds = await asyncio.wait_for(
+                        _run_edge_tts_with_boundaries(clean, cand, rate_clean),
+                        timeout=4.8,
+                    )
+                    if audio_data and len(audio_data) > 400:
+                        mp3_bytes = audio_data
+                        word_timings = w_bounds
+                        used_voice = cand
+                        break
+                except Exception:
+                    _BAD_VOICES[cand] = _time.time() + 300.0
 
-        # Tier 3: Google Translate TTS MP3 fallback (only if Microsoft unreachable)
+        # Instant resilient native-accent Google TTS MP3 fallback (~0.5s!)
         if not mp3_bytes:
             mp3_bytes = await _synthesize_google_tts_mp3(clean, norm_lang)
             used_voice = f"GoogleTTS-{norm_lang}"
@@ -730,8 +737,7 @@ async def synthesize_tts_mp3(
         if not mp3_bytes:
             raise RuntimeError(f"Không tạo được âm thanh giọng đọc ({native_voice}).")
 
-        # Estimate duration & fallback word timings if engine didn't return WordBoundary
-        est_dur_ms = max(600, int(len(mp3_bytes) / 6.0))  # ~48kbps MP3 -> ~6 bytes/ms
+        est_dur_ms = max(600, int(len(mp3_bytes) / 6.0))
         if not word_timings:
             word_timings = _estimate_word_timings(clean, est_dur_ms)
 
@@ -741,8 +747,8 @@ async def synthesize_tts_mp3(
                 _json.dumps({"voice": used_voice, "word_timings": word_timings}, ensure_ascii=False),
                 encoding="utf-8",
             )
-            cached_files = sorted(TTS_CACHE_DIR.glob("tts2_*.mp3"), key=lambda p: p.stat().st_mtime, reverse=True)
-            for old in cached_files[120:]:
+            cached_files = sorted(TTS_CACHE_DIR.glob("tts3_*.mp3"), key=lambda p: p.stat().st_mtime, reverse=True)
+            for old in cached_files[160:]:
                 old.unlink(missing_ok=True)
                 old.with_suffix(".json").unlink(missing_ok=True)
         except Exception:
@@ -759,6 +765,38 @@ async def synthesize_tts_mp3(
         "audio_bytes": mp3_bytes,
         "audio_data_url": f"data:audio/mpeg;base64,{base64.b64encode(mp3_bytes).decode('ascii')}",
     }
+
+
+async def synthesize_tts_batch(
+    texts: list[str],
+    lang: str = "device",
+    gender: str = "female",
+    rate: str = "+12%",
+    engine: str = "auto",
+) -> dict[str, Any]:
+    """Synthesize up to 8 sentences concurrently in parallel so video lookahead buffer NEVER stalls!"""
+    clean_list = [str(t or "").strip() for t in (texts or [])[:8]]
+    sem = asyncio.Semaphore(6)
+
+    async def _one(txt: str) -> Optional[dict[str, Any]]:
+        if not txt:
+            return None
+        async with sem:
+            try:
+                res = await synthesize_tts_mp3(txt, lang=lang, gender=gender, rate=rate, engine=engine)
+                return {
+                    "text": txt,
+                    "voice": res["voice"],
+                    "lang": res["lang"],
+                    "duration_ms": res["duration_ms"],
+                    "word_timings": res["word_timings"],
+                    "audio_data_url": res["audio_data_url"],
+                }
+            except Exception:
+                return None
+
+    items = await asyncio.gather(*(_one(t) for t in clean_list))
+    return {"items": items}
 
 
 def _merge_choppy_cues(cues: list[dict[str, Any]], max_chars: int = 115, max_dur: float = 6.8) -> list[dict[str, Any]]:
@@ -1083,47 +1121,82 @@ async def extract_and_translate_video_captions(
     tgt = resolve_target_lang(target_lang, browser_locale=browser_locale)
     loop = asyncio.get_running_loop()
 
-    def _fetch_sub_sync() -> tuple[str, str, str]:
-        with tempfile.TemporaryDirectory() as tmp:
-            outtmpl = str(Path(tmp) / "vid.%(ext)s")
-            ydl_opts = {
-                "quiet": True,
-                "no_warnings": True,
-                "skip_download": True,
-                "noplaylist": True,
-                "writesubtitles": True,
-                "writeautomaticsub": True,
-                "subtitlesformat": "vtt/srt/best",
-                "subtitleslangs": [tgt, "en", "vi", "zh-Hans", "zh", "ja", "ko", "fr", "de", "es", "ru", "th", "id"],
-                "outtmpl": outtmpl,
-                "nocheckcertificate": True,
-            }
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                info = ydl.extract_info(url, download=True) or {}
-            title = str(info.get("title") or "Video")
-            sub_files = sorted(list(Path(tmp).glob("*.vtt")) + list(Path(tmp).glob("*.srt")))
-            if not sub_files:
-                return title, "auto", ""
-            chosen = sub_files[0]
-            for sf in sub_files:
-                if f".{tgt}." in sf.name.lower():
-                    chosen = sf
+    def _fetch_sub_meta_sync() -> tuple[str, str, str, str]:
+        """Inspect subtitle track URLs in 1 fast metadata call (NO 13-language yt-dlp download spam -> NO HTTP 429!)."""
+        ydl_opts = {
+            "quiet": True,
+            "no_warnings": True,
+            "skip_download": True,
+            "noplaylist": True,
+            "nocheckcertificate": True,
+        }
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(url, download=False) or {}
+        title = str(info.get("title") or "Video")
+        orig_lang = normalize_lang_code(info.get("language") or "")
+        subs = info.get("subtitles") or {}
+        autos = info.get("automatic_captions") or {}
+
+        def _pick_track(track_map: dict[str, Any]) -> tuple[str, str, str]:
+            if not track_map:
+                return "", "", ""
+            # Prefer video's original language, then en, then target, then first non-translated track
+            pref_order = [k for k in [orig_lang, "en", "en-orig", tgt, "zh-Hans", "ja", "ko", "fr", "de", "es", "ru"] if k]
+            chosen_lang = ""
+            for p in pref_order:
+                for k in track_map.keys():
+                    if k.lower() == p.lower() or k.lower().startswith(p.lower() + "-"):
+                        chosen_lang = k
+                        break
+                if chosen_lang:
                     break
-            raw_text = chosen.read_text(encoding="utf-8", errors="ignore")
-            m_lang = re.search(r"\.([a-zA-Z]{2,3}(?:-[a-zA-Z0-9]+)?)\.(?:vtt|srt)$", chosen.name)
-            src_lang = normalize_lang_code(m_lang.group(1)) if m_lang else "auto"
-            return title, src_lang, raw_text
+            if not chosen_lang:
+                chosen_lang = next(iter(track_map.keys()), "")
+            fmts = track_map.get(chosen_lang) or []
+            for ext_pref in ("vtt", "srt", "json3"):
+                for f in fmts:
+                    if f.get("ext") == ext_pref and f.get("url"):
+                        return normalize_lang_code(chosen_lang), ext_pref, str(f["url"])
+            return "", "", ""
+
+        lang_c, ext_c, sub_url = _pick_track(subs)
+        if not sub_url:
+            lang_c, ext_c, sub_url = _pick_track(autos)
+        return title, lang_c or "auto", ext_c, sub_url
 
     title = "Video"
     src_lang = "auto"
     raw_sub = ""
+    cues: list[dict[str, Any]] = []
     if url and url.startswith("http"):
         try:
-            title, src_lang, raw_sub = await loop.run_in_executor(None, _fetch_sub_sync)
+            title, src_lang, sub_ext, sub_url = await loop.run_in_executor(None, _fetch_sub_meta_sync)
+            if sub_url:
+                timeout = aiohttp.ClientTimeout(total=10, connect=5)
+                connector = aiohttp.TCPConnector(ssl=False)
+                headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+                async with aiohttp.ClientSession(timeout=timeout, connector=connector, headers=headers) as session:
+                    async with session.get(sub_url) as resp:
+                        if resp.status == 200:
+                            if sub_ext == "json3":
+                                jdata = await resp.json(content_type=None)
+                                for ev in (jdata.get("events") or []):
+                                    segs = ev.get("segs") or []
+                                    st_ms = ev.get("tStartMs")
+                                    if not segs or st_ms is None:
+                                        continue
+                                    txt = re.sub(r"\s+", " ", "".join(str(s.get("utf8") or "") for s in segs)).strip()
+                                    if not txt or re.match(r"^[\[\(♪♫\s\])]+$", txt):
+                                        continue
+                                    dur_ms = max(400, int(ev.get("dDurationMs") or 1800))
+                                    cues.append({"start": round(st_ms / 1000.0, 2), "end": round((st_ms + dur_ms) / 1000.0, 2), "orig": txt})
+                            else:
+                                raw_sub = await resp.text(errors="ignore")
         except Exception:
             raw_sub = ""
 
-    cues = _parse_vtt_or_srt(raw_sub) if raw_sub else []
+    if not cues and raw_sub:
+        cues = _parse_vtt_or_srt(raw_sub)
     mode = "subtitles"
 
     # Automatic Audio Speech Recognition fallback when video has NO built-in subtitles!
