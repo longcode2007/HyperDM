@@ -34,9 +34,12 @@ def run_cmd(cmd: list[str], check: bool = True) -> subprocess.CompletedProcess:
 
 def step_python_syntax() -> None:
     print("1/5 Kiểm tra cú pháp Python...")
-    py_files = [BASE_DIR / "launch_desktop.py", BASE_DIR / "auto_publish.py"] + sorted(
-        (BASE_DIR / "backend").glob("*.py")
-    )
+    py_files = [
+        BASE_DIR / "launch_desktop.py",
+        BASE_DIR / "auto_publish.py",
+        BASE_DIR / "hyperdm_tray.py",
+        BASE_DIR / "build_exe.py",
+    ] + sorted((BASE_DIR / "backend").glob("*.py"))
     for pf in py_files:
         if pf.exists():
             py_compile.compile(str(pf), doraise=True)

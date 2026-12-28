@@ -818,6 +818,53 @@
     }
   });
 
+  // --- GitHub Auto-Updater Modal ---
+  async function checkUpdaterStatus() {
+    $("updater-info").innerHTML = "Đang kết nối GitHub API...";
+    $("updater-status").classList.add("hidden");
+    try {
+      const u = await api("/api/updater/check");
+      $("updater-info").innerHTML = `
+        <div><span>Phiên bản hiện tại</span><strong>v${escapeHtml(u.app_version)} (${escapeHtml(u.local_short || "local")})</strong></div>
+        <div><span>Bản mới nhất trên GitHub</span><strong>${escapeHtml(u.remote_short || "—")} ${u.has_update ? "🆕 Có bản mới!" : "✅ Mới nhất"}</strong></div>
+        <div class="span-2"><span>Commit mới nhất</span><strong>${escapeHtml(u.remote_message || "—")}</strong></div>
+        <div class="span-2"><span>Trạng thái</span><strong>${u.has_update ? "Có bản cập nhật mới — nhấn Cập nhật ngay để đồng bộ & tự reload!" : "Hệ thống của bạn đang ở bản mới nhất trên GitHub."}</strong></div>
+      `;
+    } catch (err) {
+      $("updater-info").innerHTML = `<div class="span-2" style="color:var(--danger)">${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  $("btn-open-updater").addEventListener("click", () => {
+    openModal("modal-updater");
+    checkUpdaterStatus();
+  });
+  $("btn-updater-check").addEventListener("click", checkUpdaterStatus);
+  $("btn-updater-apply").addEventListener("click", async () => {
+    const btn = $("btn-updater-apply");
+    const st = $("updater-status");
+    btn.disabled = true;
+    st.className = "info-banner";
+    st.textContent = "Đang tải bản cập nhật từ GitHub, đồng bộ Extension & khởi động lại Server...";
+    try {
+      const res = await api("/api/updater/apply", { method: "POST" });
+      st.className = "info-banner success";
+      st.textContent = `✅ ${res.summary}`;
+      toast(res.summary, "success");
+      if (res.updated) setTimeout(() => location.reload(), 2000);
+    } catch (err) {
+      st.className = "info-banner error";
+      st.textContent = `❌ Lỗi cập nhật: ${err.message}`;
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  $("btn-updater-restart").addEventListener("click", async () => {
+    await api("/api/updater/restart", { method: "POST" }).catch(() => {});
+    toast("🔄 Đã gửi lệnh khởi động lại Server...", "info");
+    setTimeout(() => location.reload(), 2200);
+  });
+
   // --- Extension Guide & Live Sync Modal ---
   async function refreshExtensionInfoBox() {
     try {

@@ -22,6 +22,7 @@ from .editor import (
     rename_file,
     save_text_file,
 )
+from .github_updater import apply_github_update, check_github_update, request_server_restart
 from .manager import DownloadManager
 from .sync_manager import SyncManager
 from .models import (
@@ -112,6 +113,40 @@ async def sync_rebuild():
     st = sync_mgr.status(include_catalog=False)
     _broadcast({"event": "system_updated", "data": {"scopes": ["extension", "frontend"], **st}})
     return st
+
+
+@app.get("/api/updater/check")
+async def updater_check():
+    try:
+        return await check_github_update()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/updater/apply")
+async def updater_apply():
+    try:
+        res = await apply_github_update()
+        if res.get("updated"):
+            _broadcast(
+                {
+                    "event": "system_updated",
+                    "data": {
+                        "scopes": ["backend", "frontend", "extension"],
+                        "build_id": res.get("build_id"),
+                        "extension_version": res.get("extension_version"),
+                    },
+                }
+            )
+        return res
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/updater/restart")
+async def updater_restart():
+    request_server_restart()
+    return {"ok": True, "message": "Đã gửi tín hiệu khởi động lại server."}
 
 
 @app.get("/api/downloads")

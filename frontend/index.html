@@ -147,6 +147,10 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19.4 13a2.5 2.5 0 010-2h.6a2 2 0 002-2V7a2 2 0 00-2-2h-3.1a2.5 2.5 0 01-4.8 0H9a2 2 0 00-2 2v2.1a2.5 2.5 0 010 4.8V17a2 2 0 002 2h2.1a2.5 2.5 0 014.8 0H19a2 2 0 002-2v-2a2 2 0 00-1.6-2z"/></svg>
             <span>Extension</span>
           </button>
+          <button class="btn" id="btn-open-updater" title="Kiểm tra & Cập nhật tự động từ GitHub (longcode2007/HyperDM)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>Cập nhật GitHub</span>
+          </button>
         </div>
 
         <div class="toolbar-right">
@@ -622,6 +626,28 @@
       <div class="modal-footer">
         <button class="btn" data-close="modal-tests">Đóng</button>
         <button class="btn btn-primary" id="btn-run-tests">▶ Chạy toàn bộ Test</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: GitHub Auto-Updater & Server Keeper -->
+  <div class="modal-overlay hidden" id="modal-updater">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>⬇️ Cập Nhật Từ GitHub &amp; Duy Trì Server</h3>
+        <button class="modal-close" data-close="modal-updater">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="info-banner">
+          Kho mã nguồn: <strong>https://github.com/longcode2007/HyperDM</strong>. Chạy <strong>HyperDM.exe</strong> để duy trì server chạy nền trong khay hệ thống Windows và tự kiểm tra cập nhật định kỳ.
+        </div>
+        <div id="updater-info" class="detail-meta">Đang kiểm tra phiên bản trên GitHub...</div>
+        <div id="updater-status" class="info-banner hidden"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn" id="btn-updater-restart">🔄 Khởi động lại Server</button>
+        <button class="btn" id="btn-updater-check">🔍 Kiểm tra lại</button>
+        <button class="btn btn-primary" id="btn-updater-apply">⬇️ Cập nhật ngay</button>
       </div>
     </div>
   </div>

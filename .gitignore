@@ -9,10 +9,15 @@ venv/
 
 # Local HyperDM database, temp & logs
 .hyperdm/
+.hyperdm_commit
+.hyperdm_restart
 *.db
 *.sqlite
 *.log
 *.tmp
+build/
+dist/
+*.spec
 
 # Downloaded user media & temporary unpacked extension folders
 Downloaded_Files/

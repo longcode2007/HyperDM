@@ -9,6 +9,7 @@ from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
 BACKEND_DIR = BASE_DIR / "backend"
+RESTART_SIGNAL = BASE_DIR / ".hyperdm_restart"
 
 
 def find_free_port(preferred: int = 8765) -> int:
@@ -95,9 +96,16 @@ class HotReloadServerSupervisor:
             time.sleep(1.8)
             if self._stop.is_set():
                 break
+            restart_requested = False
+            if RESTART_SIGNAL.exists():
+                restart_requested = True
+                try:
+                    RESTART_SIGNAL.unlink()
+                except Exception:
+                    pass
             cur_snap = _snapshot_backend_mtimes()
             crashed = self.proc is not None and self.proc.poll() is not None
-            if cur_snap != self._last_snap or crashed:
+            if restart_requested or cur_snap != self._last_snap or crashed:
                 self._last_snap = cur_snap
                 with self._lock:
                     self._terminate()
