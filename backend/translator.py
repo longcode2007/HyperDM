@@ -277,7 +277,7 @@ def detect_device_language(browser_locale: Optional[str] = None) -> dict[str, An
         "voice_female": pick_neural_voice(chosen, "female"),
         "voice_male": pick_neural_voice(chosen, "male"),
         "asr_available": HAS_WHISPER_ASR and bool(get_ffmpeg_path()),
-        "asr_model": "faster-whisper-tiny-int8" if HAS_WHISPER_ASR else "none",
+        "asr_model": "faster-whisper-base-int8" if HAS_WHISPER_ASR else "none",
         "vieneu_available": HAS_VIENEU_TTS,
         "vieneu_voices": VIENEU_PRESET_VOICES if HAS_VIENEU_TTS else [],
     }
@@ -1089,12 +1089,21 @@ def _get_whisper_model():
         raise RuntimeError("Chưa cài đặt bộ nhận diện giọng nói faster-whisper.")
     with _WHISPER_LOCK:
         if _WHISPER_INSTANCE is None:
-            _WHISPER_INSTANCE = _WhisperModel(
-                "tiny",
-                device="cpu",
-                compute_type="int8",
-                download_root=str(WHISPER_MODEL_DIR),
-            )
+            # Prefer higher-accuracy multilingual `base` INT8 (2x sharper across foreign accents & Asian/EU languages!)
+            try:
+                _WHISPER_INSTANCE = _WhisperModel(
+                    "base",
+                    device="cpu",
+                    compute_type="int8",
+                    download_root=str(WHISPER_MODEL_DIR),
+                )
+            except Exception:
+                _WHISPER_INSTANCE = _WhisperModel(
+                    "tiny",
+                    device="cpu",
+                    compute_type="int8",
+                    download_root=str(WHISPER_MODEL_DIR),
+                )
         return _WHISPER_INSTANCE
 
 
@@ -1162,8 +1171,9 @@ def _transcribe_pcm_sync(
     audio_np: np.ndarray,
     max_segments: int = 120,
     initial_prompt: Optional[str] = None,
+    beam_size: int = 1,
 ) -> dict[str, Any]:
-    """Run offline faster-whisper ASR on 16kHz float32 audio with beam=2 + rolling prompt context."""
+    """Run offline faster-whisper base INT8 ASR on 16kHz float32 audio with rolling prompt context."""
     if audio_np.size < 3200:  # < 0.2s
         return {"has_speech": False, "detected_lang": "auto", "confidence": 0.0, "text": "", "cues": []}
     rms = float(np.sqrt(np.mean(np.square(audio_np))))
@@ -1174,13 +1184,13 @@ def _transcribe_pcm_sync(
     prompt_clean = (initial_prompt or "").strip()[-160:] or None
     segments, info = model.transcribe(
         audio_np,
-        beam_size=2,
+        beam_size=max(1, int(beam_size)),
         best_of=1,
         initial_prompt=prompt_clean,
         vad_filter=True,
-        vad_parameters={"min_silence_duration_ms": 350, "speech_pad_ms": 200},
+        vad_parameters={"min_silence_duration_ms": 340, "speech_pad_ms": 200},
         condition_on_previous_text=False,
-        no_speech_threshold=0.60,
+        no_speech_threshold=0.58,
     )
     cues: list[dict[str, Any]] = []
     parts: list[str] = []

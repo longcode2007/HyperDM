@@ -215,6 +215,9 @@
       }
       .htr-ab-badge { font-weight: 700; color: #38bdf8; display: inline-flex; align-items: center; gap: 4px; }
 
+      /* Hide YouTube's native CC box while HyperTranslate bilingual overlay is active so there is no overlap */
+      body.htr-hide-native-cc .ytp-caption-window-container { opacity: 0 !important; pointer-events: none !important; }
+
       /* Live Video Bilingual Subtitle & LingTube-Pro Mixer Controls */
       #htr-vid-sub-bar {
         position: fixed; left: 50%; bottom: 72px; transform: translateX(-50%);
@@ -816,23 +819,38 @@
     return selPop;
   }
 
-  function runHighlightTranslate(autoSpeak = false) {
+  function runHighlightTranslate(autoSpeak = false, speakOriginalAccent = false) {
     if (!lastSelText || !selPop) return;
+    const origWord = lastSelText;
     const box = selPop.querySelector("#htr-sel-res");
     box.style.display = "block";
-    box.innerHTML = `<span style="color:#94a3b8">⏳ Đang dịch...</span>`;
-    safeMsg({ type: "HYPERTR_TRANSLATE", text: lastSelText, target_lang: effectiveMyLang() }, (res) => {
+    box.innerHTML = `<span style="color:#94a3b8">⏳ Đang dịch &amp; phân tích phát âm...</span>`;
+    safeMsg({ type: "HYPERTR_TRANSLATE", text: origWord, target_lang: effectiveMyLang() }, (res) => {
       if (!res?.ok) {
         box.innerHTML = `<span style="color:#f87171">Không dịch được lúc này.</span>`;
         return;
       }
       lastSelTranslated = res.translated;
       lastSelLang = res.target_lang || effectiveMyLang();
+      const detLang = normLang(res.detected_lang) || "en";
       box.innerHTML = `
-        <div class="htr-pop-meta">${esc(res.detected_name || res.detected_lang)} → ${esc(res.target_name || res.target_lang)}</div>
-        <div>${esc(res.translated)}</div>
+        <div class="htr-pop-meta" style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+          <span>${esc(res.detected_name || res.detected_lang)} → ${esc(res.target_name || res.target_lang)}</span>
+          <button class="htr-btn" id="htr-sel-orig-spk" style="padding:2px 6px;font-size:10.5px" title="Nghe phát âm bản xứ đúng trọng âm">🔊 Phát âm gốc</button>
+        </div>
+        <div style="font-size:13.5px;font-weight:700;color:#fff;margin-top:2px">${esc(res.translated)}</div>
+        <div style="font-size:11px;color:#94a3b8;margin-top:2px">Từ gốc: <strong style="color:#7dd3fc">${esc(origWord)}</strong></div>
       `;
-      if (autoSpeak) speakText(lastSelTranslated, lastSelLang);
+      box.querySelector("#htr-sel-orig-spk")?.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        speakText(origWord, detLang, null, { engine: "edge", baseRate: 0.94 });
+      });
+      if (speakOriginalAccent) {
+        // Pronounce the clicked foreign word in its authentic native accent & stress!
+        speakText(origWord, detLang, null, { engine: "edge", baseRate: 0.94 });
+      } else if (autoSpeak) {
+        speakText(lastSelTranslated, lastSelLang);
+      }
     });
   }
 
@@ -866,8 +884,101 @@
   let vidSubBar = null;
   let vidDubWrap = null;
   let vidMixerEl = null;
-  let ytCaptionCache = null; // { videoId, title, tracks } from MAIN-world adblock_main.js
+  let ytCaptionCache = null;   // { videoId, title, tracks } from MAIN-world adblock_main.js
+  let ytTimedTextCache = null; // { videoId, lang, events, ts } intercepted directly from YT's own /api/timedtext!
   let boundVideoEl = null;
+
+  // Passive real-time <video> pitch (F0 Hz) tracker for automatic Male/Female speaker voice matching!
+  let liveVideoGender = "";
+  let pitchAudioCtx = null;
+  let pitchTimerId = null;
+  let pitchHistory = [];
+
+  function pickLiveRegionalVoice(gender) {
+    const g = gender === "male" ? "male" : "female";
+    const r = mixer.voiceRegion || "bac";
+    const map = {
+      bac: { female: "Trúc Ly", male: "Hải Đăng" },
+      nam: { female: "Thùy Dung", male: "Adam" },
+      trung: { female: "Ngọc Trân", male: "Quang Sơn" },
+    };
+    return (map[r] || map.bac)[g];
+  }
+
+  function stopLiveVideoPitchTracker() {
+    if (pitchTimerId) { clearInterval(pitchTimerId); pitchTimerId = null; }
+    if (pitchAudioCtx) {
+      try { pitchAudioCtx.close(); } catch {}
+      pitchAudioCtx = null;
+    }
+    pitchHistory = [];
+    liveVideoGender = "";
+  }
+
+  function attachLiveVideoPitchTracker(v) {
+    stopLiveVideoPitchTracker();
+    if (!v) return;
+    try {
+      const capFn = v.captureStream || v.mozCaptureStream;
+      if (typeof capFn !== "function") return;
+      const stream = capFn.call(v);
+      const aTracks = stream?.getAudioTracks?.() || [];
+      if (!aTracks.length) return;
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const src = ctx.createMediaStreamSource(new MediaStream(aTracks));
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 2048;
+      src.connect(analyser); // Passive tap only: never routed to destination so video audio is untouched!
+      pitchAudioCtx = ctx;
+
+      const buf = new Float32Array(analyser.fftSize);
+      pitchTimerId = setInterval(() => {
+        if (!videoDubActive || !v || v.paused) return;
+        if (ctx.state === "suspended") ctx.resume().catch(() => {});
+        analyser.getFloatTimeDomainData(buf);
+        let rms = 0;
+        for (let i = 0; i < buf.length; i++) rms += buf[i] * buf[i];
+        rms = Math.sqrt(rms / buf.length);
+        if (rms < 0.015) return; // Silence
+
+        const sr = ctx.sampleRate || 48000;
+        const minLag = Math.max(16, Math.floor(sr / 310));
+        const maxLag = Math.min(buf.length >> 1, Math.ceil(sr / 85));
+        let bestLag = -1;
+        let bestCorr = 0;
+        for (let lag = minLag; lag <= maxLag; lag += 2) {
+          let sum = 0, e1 = 0, e2 = 0;
+          const n = buf.length - lag;
+          for (let i = 0; i < n; i += 2) {
+            const a = buf[i], b = buf[i + lag];
+            sum += a * b;
+            e1 += a * a;
+            e2 += b * b;
+          }
+          const corr = sum / (Math.sqrt(e1 * e2) + 1e-9);
+          if (corr > bestCorr) {
+            bestCorr = corr;
+            bestLag = lag;
+          }
+        }
+        if (bestLag > 0 && bestCorr >= 0.44) {
+          const f0 = sr / bestLag;
+          if (f0 >= 85 && f0 <= 310) {
+            pitchHistory.push(f0);
+            if (pitchHistory.length > 7) pitchHistory.shift();
+            if (pitchHistory.length >= 3) {
+              const sorted = [...pitchHistory].sort((a, b) => a - b);
+              const med = sorted[Math.floor(sorted.length / 2)];
+              if (med < 162) liveVideoGender = "male";
+              else if (med >= 178) liveVideoGender = "female";
+            }
+          }
+        }
+      }, 240);
+    } catch {}
+  }
 
   // LingTube-style customizable mixer settings
   const mixer = {
@@ -889,8 +1000,12 @@
   let videoDubSpeaking = false;
 
   window.addEventListener("message", (ev) => {
-    if (ev.source === window && ev.data?.__htrYtCaptions?.tracks?.length) {
+    if (ev.source !== window || !ev.data) return;
+    if (ev.data.__htrYtCaptions?.tracks?.length) {
       ytCaptionCache = ev.data.__htrYtCaptions;
+    }
+    if (ev.data.__htrYtTimedText?.events?.length) {
+      ytTimedTextCache = ev.data.__htrYtTimedText;
     }
   });
 
@@ -952,7 +1067,7 @@
         pop.style.left = `${Math.max(10, Math.min(window.innerWidth - 370, rect.left))}px`;
         pop.style.top = `${Math.max(10, rect.top - 96)}px`;
         pop.style.display = "block";
-        runHighlightTranslate(true);
+        runHighlightTranslate(true, true);
       });
 
       // Vertical drag-to-reposition subtitle bar
@@ -1254,31 +1369,11 @@
     return stitched;
   }
 
-  async function tryYouTubeInstantCaptions(tgtLang) {
-    if (!HOST.endsWith("youtube.com")) return null;
-    const vidNow = new URLSearchParams(location.search).get("v") || (location.pathname.match(/\/shorts\/([a-zA-Z0-9_-]{8,15})/) || [])[1] || "";
-    if (!vidNow) return null;
-
-    if (!ytCaptionCache || ytCaptionCache.videoId !== vidNow) {
-      window.postMessage({ __htrRequestYtCaptions: true }, "*");
-      await new Promise((r) => setTimeout(r, 180));
-    }
-    if (!ytCaptionCache || ytCaptionCache.videoId !== vidNow || !ytCaptionCache.tracks?.length) return null;
-
-    const tracks = ytCaptionCache.tracks;
-    // Prefer human subtitle over auto-generated ASR track; avoid picking target lang unless it's the only one
-    const human = tracks.filter((t) => t.kind !== "asr");
-    const chosen = human[0] || tracks[0];
-    if (!chosen?.baseUrl) return null;
-
-    const fetchUrl = chosen.baseUrl.includes("fmt=") ? chosen.baseUrl : `${chosen.baseUrl}&fmt=json3`;
-    const resp = await fetch(fetchUrl);
-    if (!resp.ok) return null;
-    const data = await resp.json();
-    const stitched = stitchYouTubeJson3Events(data?.events);
+  async function buildTranslatedCuesFromYtEvents(events, srcLangRaw, tgtLang) {
+    const stitched = stitchYouTubeJson3Events(events);
     if (!stitched.length) return null;
 
-    const srcNorm = normLang(chosen.lang);
+    const srcNorm = normLang(srcLangRaw);
     const tgtNorm = normLang(tgtLang);
     const sameLanguage = Boolean(srcNorm && tgtNorm && srcNorm === tgtNorm);
 
@@ -1303,16 +1398,17 @@
             prev_lines: prev,
           },
           (res) => {
-          if (res?.ok && Array.isArray(res.items)) {
-            res.items.forEach((it, idx) => {
-              if (it?.translated) slice[idx].translated = it.translated;
-              else slice[idx].translated = slice[idx].orig;
-            });
-          } else {
-            slice.forEach((c) => { if (!c.translated) c.translated = c.orig; });
+            if (res?.ok && Array.isArray(res.items)) {
+              res.items.forEach((it, idx) => {
+                if (it?.translated) slice[idx].translated = it.translated;
+                else slice[idx].translated = slice[idx].orig;
+              });
+            } else {
+              slice.forEach((c) => { if (!c.translated) c.translated = c.orig; });
+            }
+            resolve();
           }
-          resolve();
-        });
+        );
       });
 
     await translateSlice(0, 18);
@@ -1325,6 +1421,58 @@
     })();
 
     return { cues: stitched, source_lang: srcNorm || "auto", same_language: false, mode: "yt_instant" };
+  }
+
+  function currentYtVideoId() {
+    return (
+      new URLSearchParams(location.search).get("v") ||
+      (location.pathname.match(/\/shorts\/([a-zA-Z0-9_-]{8,15})/) || [])[1] ||
+      ""
+    );
+  }
+
+  async function tryYouTubeInstantCaptions(tgtLang) {
+    if (!HOST.endsWith("youtube.com")) return null;
+    const vidNow = currentYtVideoId();
+    if (!vidNow) return null;
+
+    // PATH 1 (POT-IMMUNE): Intercept YouTube's OWN authenticated /api/timedtext json3 via MAIN world!
+    if (!ytTimedTextCache || ytTimedTextCache.videoId !== vidNow || !ytTimedTextCache.events?.length) {
+      window.postMessage({ __htrRequestYtCaptions: true }, "*");
+      window.postMessage({ __htrForceLoadYtCaptions: true }, "*");
+      for (let wait = 0; wait < 13; wait++) {
+        await new Promise((r) => setTimeout(r, 120));
+        if (ytTimedTextCache && ytTimedTextCache.videoId === vidNow && ytTimedTextCache.events?.length) break;
+      }
+    }
+
+    if (ytTimedTextCache && ytTimedTextCache.videoId === vidNow && ytTimedTextCache.events?.length) {
+      const built = await buildTranslatedCuesFromYtEvents(ytTimedTextCache.events, ytTimedTextCache.lang, tgtLang);
+      if (built) return built;
+    }
+
+    // PATH 2: Fallback direct captionTracks baseUrl with strict 2.5s timeout (never hangs!)
+    if (!ytCaptionCache || ytCaptionCache.videoId !== vidNow || !ytCaptionCache.tracks?.length) return null;
+    const tracks = ytCaptionCache.tracks;
+    const human = tracks.filter((t) => t.kind !== "asr");
+    const chosen = human[0] || tracks[0];
+    if (!chosen?.baseUrl) return null;
+
+    const fetchUrl = chosen.baseUrl.includes("fmt=") ? chosen.baseUrl : `${chosen.baseUrl}&fmt=json3`;
+    const ac = new AbortController();
+    const to = setTimeout(() => ac.abort(), 2500);
+    try {
+      const resp = await fetch(fetchUrl, { signal: ac.signal });
+      clearTimeout(to);
+      if (!resp.ok) return null;
+      const rawTxt = await resp.text();
+      if (!rawTxt || rawTxt.trim().length < 12) return null;
+      const data = JSON.parse(rawTxt);
+      return await buildTranslatedCuesFromYtEvents(data?.events, chosen.lang, tgtLang);
+    } catch {
+      clearTimeout(to);
+      return null;
+    }
   }
 
   function stopInPageVideoAsr() {
@@ -1449,8 +1597,11 @@
     return vids[0] || null;
   }
 
+  let ytHotUpgradeRunning = false;
+
   function stopVideoVoiceOver() {
     videoDubActive = false;
+    ytHotUpgradeRunning = false;
     videoDubQueue.length = 0;
     videoDubSpeaking = false;
     videoCues = [];
@@ -1458,6 +1609,8 @@
     lastSpokenCueIdx = -1;
     lastSpokenLiveText = "";
     stopInPageVideoAsr();
+    stopLiveVideoPitchTracker();
+    document.body?.classList.remove("htr-hide-native-cc");
     if (videoLoopId) { clearInterval(videoLoopId); videoLoopId = null; }
     stopSpeaking();
     stopKaraokeRaf();
@@ -1475,17 +1628,23 @@
     origVideoVol = v.volume || 1.0;
     videoVoiceOn = cfg.trVideoSpeak !== false;
     videoDubActive = true;
-    videoModeLabel = "⚡ Đang tải phụ đề";
+    videoModeLabel = "⚡ Đang nạp phụ đề";
     vidDubWrap.style.display = "inline-flex";
     updateVideoDubUI();
+
+    // Start passive real-time pitch (F0 Hz) tracker immediately so Male/Female speaker matching works even on YouTube!
+    attachLiveVideoPitchTracker(v);
+    if (HOST.endsWith("youtube.com")) {
+      document.body?.classList.add("htr-hide-native-cc");
+    }
 
     const tgt = effectiveMyLang();
     vidSubBar.style.display = "block";
     applySubtitleVisualPrefs();
-    vidSubBar.querySelector("#htr-sub-orig").textContent = "⚡ Đang nạp phụ đề & đồng bộ giọng Neural...";
+    vidSubBar.querySelector("#htr-sub-orig").textContent = "⚡ Đang nạp phụ đề & đồng bộ giọng Việt 48kHz...";
     vidSubBar.querySelector("#htr-sub-tr").textContent = `Chuyển sang ${deviceLangName || tgt.toUpperCase()} (LingTube Pro)`;
 
-    // FAST PATH (0.1s!): Direct YouTube json3 captionTracks + Smart Sentence Stitching!
+    // FAST PATH (0.1s–1.5s, POT-IMMUNE): Intercepted YouTube /api/timedtext json3 + Smart Sentence Stitching!
     try {
       const ytFast = await tryYouTubeInstantCaptions(tgt);
       if (videoDubActive && ytFast?.cues?.length) {
@@ -1493,17 +1652,39 @@
         videoModeLabel = `⚡ LingTube (${(ytFast.source_lang || "YT").toUpperCase()})`;
         if (ytFast.same_language) videoVoiceOn = false;
         updateVideoDubUI();
-        prefetchCueTts(-1); // Pre-warm cues 0..2 immediately!
+        prefetchCueTts(-1);
         startVideoSyncLoop();
         return;
       }
     } catch {}
 
     if (!videoDubActive) return;
-    videoModeLabel = "⏳ Nhận diện âm thanh";
+
+    // ZERO-HANG YOUTUBE FALLBACK: Never wait 60s on backend yt-dlp when watching YouTube!
+    // Immediately turn on YouTube's live CC DOM stream (hidden cleanly behind our bilingual overlay)
+    // AND hot-upgrade automatically the instant /api/timedtext arrives!
+    if (HOST.endsWith("youtube.com")) {
+      videoCues = [];
+      const ccBtn = document.querySelector(".ytp-subtitles-button[aria-pressed='false']");
+      if (ccBtn) ccBtn.click();
+      videoModeLabel = "📝 Phụ đề trực tiếp";
+      updateVideoDubUI();
+      vidSubBar.querySelector("#htr-sub-orig").textContent = "🎙️ Đã bật luồng phụ đề trực tiếp từ YouTube (bấm từ gốc để nghe phát âm)";
+      vidSubBar.querySelector("#htr-sub-tr").textContent = "Đang nghe câu thoại tiếp theo...";
+      startVideoSyncLoop();
+      return;
+    }
+
+    // Non-YouTube sites (Facebook, TikTok, Bilibili, news players): try fast backend captions OR live in-page ASR
+    videoModeLabel = "🎙️ Nhận diện giọng nói";
     updateVideoDubUI();
 
     const directSrc = v.currentSrc && v.currentSrc.startsWith("http") && !v.currentSrc.startsWith("blob:") ? v.currentSrc : "";
+    if (!directSrc && startInPageVideoAsr(v)) {
+      startVideoSyncLoop();
+      return;
+    }
+
     safeMsg(
       {
         type: "HYPERTR_VIDEO_CAPTIONS",
@@ -1529,8 +1710,6 @@
           return;
         }
         videoCues = [];
-        const ccBtn = document.querySelector(".ytp-subtitles-button[aria-pressed='false']");
-        if (ccBtn) ccBtn.click();
         const startedLocalAsr = startInPageVideoAsr(v);
         if (!startedLocalAsr) {
           videoModeLabel = "📝 Phụ đề trực tiếp";
@@ -1565,10 +1744,11 @@
     applySubtitleVisualPrefs();
     const trEl = vidSubBar.querySelector("#htr-sub-tr");
     if (trEl) trEl.classList.remove("htr-sub-lyric");
+    const detectedG = item.speakerGender || liveVideoGender || "";
     renderClickableOrigSubtitle(item.origText);
-    if (item.speakerGender) {
+    if (detectedG) {
       const origEl = vidSubBar.querySelector("#htr-sub-orig");
-      if (origEl) origEl.insertAdjacentHTML("afterbegin", `<span class="htr-ctx-badge">${item.speakerGender === "male" ? "🎙️ Nam" : "🎙️ Nữ"}</span>`);
+      if (origEl) origEl.insertAdjacentHTML("afterbegin", `<span class="htr-ctx-badge">${detectedG === "male" ? "🎙️ Nam" : "🎙️ Nữ"}</span>`);
     }
     renderKaraokeWords(item.displayTr, null);
     if (item.cueIdx >= 0) prefetchCueTts(item.cueIdx);
@@ -1577,7 +1757,12 @@
       v.volume = Math.min(origVideoVol, mixer.origDuckVol);
     }
     const effBase = videoDubQueue.length > 0 ? Math.min(1.2, mixer.dubRate + 0.08) : mixer.dubRate;
-    const effVoice = (mixer.autoMatchGender && item.voiceName) ? item.voiceName : mixer.voiceName;
+    const effVoice =
+      mixer.autoMatchGender && item.voiceName
+        ? item.voiceName
+        : mixer.autoMatchGender && detectedG
+        ? pickLiveRegionalVoice(detectedG)
+        : mixer.voiceName;
     speakText(
       item.displayTr,
       effectiveMyLang(),
@@ -1674,6 +1859,26 @@
         return;
       }
 
+      // Hot-upgrade from live CC DOM to full timed cues the moment YouTube's /api/timedtext arrives!
+      if (!videoCues.length && !ytHotUpgradeRunning && HOST.endsWith("youtube.com")) {
+        const vidNow = currentYtVideoId();
+        if (ytTimedTextCache && ytTimedTextCache.videoId === vidNow && ytTimedTextCache.events?.length) {
+          ytHotUpgradeRunning = true;
+          buildTranslatedCuesFromYtEvents(ytTimedTextCache.events, ytTimedTextCache.lang, effectiveMyLang())
+            .then((built) => {
+              ytHotUpgradeRunning = false;
+              if (!videoDubActive || !built?.cues?.length) return;
+              videoCues = built.cues;
+              videoModeLabel = `⚡ LingTube (${(built.source_lang || "YT").toUpperCase()})`;
+              if (built.same_language) videoVoiceOn = false;
+              updateVideoDubUI();
+              const curIdx = videoCues.findIndex((c) => c.end >= v.currentTime);
+              prefetchCueTts(Math.max(-1, curIdx - 1));
+            })
+            .catch(() => { ytHotUpgradeRunning = false; });
+        }
+      }
+
       // Mode B: Native HTML5 <track> cues OR Live YouTube/VideoJS/JWPlayer caption DOM
       let liveTxt = readActiveHtml5TrackCue(v);
       if (!liveTxt) {
@@ -1683,11 +1888,11 @@
       if (liveTxt && liveTxt !== lastSpokenLiveText && liveTxt.length >= 3) {
         lastSpokenLiveText = liveTxt;
         const qLang = normLang(quickScriptDetect(liveTxt));
-        if (qLang && qLang === normLang(cfg.trMyLang)) {
+        if (qLang && qLang === normLang(effectiveMyLang())) {
           speakVideoSubtitle(v, "", liveTxt);
           return;
         }
-        safeMsg({ type: "HYPERTR_TRANSLATE", text: liveTxt, target_lang: effectiveMyLang() }, (res) => {
+        safeMsg({ type: "HYPERTR_TRANSLATE", text: liveTxt, target_lang: effectiveMyLang(), style: mixer.trStyle }, (res) => {
           if (!videoDubActive || !res?.ok) return;
           speakVideoSubtitle(v, liveTxt, res.translated);
         });

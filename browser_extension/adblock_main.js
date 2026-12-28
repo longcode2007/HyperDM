@@ -184,9 +184,10 @@
       return obj;
     }
 
-    // Also allow translator.js to request captions on demand at any time (e.g. after page load)
+    // Allow translator.js to request captions OR force YouTube's own player to load authenticated /api/timedtext (with valid POT token!)
     window.addEventListener("message", (ev) => {
-      if (ev.source === window && ev.data?.__htrRequestYtCaptions) {
+      if (ev.source !== window || !ev.data) return;
+      if (ev.data.__htrRequestYtCaptions) {
         lastEmittedCapKey = "";
         try {
           if (window.ytInitialPlayerResponse) emitYouTubeCaptions(window.ytInitialPlayerResponse);
@@ -195,7 +196,36 @@
           if (resp) emitYouTubeCaptions(resp);
         } catch {}
       }
+      if (ev.data.__htrForceLoadYtCaptions) {
+        try {
+          const mp = document.getElementById("movie_player");
+          if (mp && typeof mp.loadModule === "function") {
+            mp.loadModule("captions");
+            const trackList = mp.getOption?.("captions", "tracklist");
+            if (Array.isArray(trackList) && trackList.length > 0) {
+              const chosen = trackList.find((t) => t.kind !== "asr") || trackList[0];
+              mp.setOption?.("captions", "track", chosen);
+            }
+          }
+          // Also toggle native CC button if currently off so YouTube fires /api/timedtext with its valid POT token!
+          const ccBtn = document.querySelector(".ytp-subtitles-button[aria-pressed='false']");
+          if (ccBtn) ccBtn.click();
+        } catch {}
+      }
     });
+
+    function emitInterceptedTimedText(urlStr, jsonData) {
+      try {
+        if (!jsonData || !Array.isArray(jsonData.events) || !jsonData.events.length) return;
+        const u = new URL(urlStr, location.href);
+        const vid = u.searchParams.get("v") || new URLSearchParams(location.search).get("v") || "";
+        const lang = u.searchParams.get("tlang") || u.searchParams.get("lang") || "en";
+        window.postMessage(
+          { __htrYtTimedText: { videoId: vid, lang, events: jsonData.events, ts: Date.now() } },
+          "*"
+        );
+      } catch {}
+    }
 
     // Hook ytInitialPlayerResponse & ytInitialData
     let _ytInitResp = window.ytInitialPlayerResponse;
@@ -238,7 +268,7 @@
       return data;
     };
 
-    // Hook fetch('/youtubei/v1/player', '/ad_break', '/next')
+    // Hook fetch('/youtubei/v1/player', '/ad_break', '/next', AND '/api/timedtext'!)
     const origFetch = window.fetch;
     window.fetch = async function (input, init) {
       const u = typeof input === "string" ? input : input?.url || "";
@@ -248,7 +278,9 @@
       }
       const res = await origFetch.apply(this, arguments);
       try {
-        if (u.includes("/youtubei/v1/player") || u.includes("/youtubei/v1/next") || u.includes("/youtubei/v1/browse")) {
+        if (u.includes("/api/timedtext")) {
+          res.clone().json().then((j) => emitInterceptedTimedText(u, j)).catch(() => {});
+        } else if (u.includes("/youtubei/v1/player") || u.includes("/youtubei/v1/next") || u.includes("/youtubei/v1/browse")) {
           const clone = res.clone();
           const data = await clone.json();
           stripYouTubeAds(data);
@@ -262,7 +294,7 @@
       return res;
     };
 
-    // Hook XMLHttpRequest for ad_break / player
+    // Hook XMLHttpRequest for ad_break & /api/timedtext
     const origXhrOpen = XMLHttpRequest.prototype.open;
     const origXhrSend = XMLHttpRequest.prototype.send;
     XMLHttpRequest.prototype.open = function (method, url) {
@@ -274,6 +306,16 @@
         window.postMessage({ __hsBlocked: 1 }, "*");
         try { this.abort(); } catch {}
         return;
+      }
+      if (this.__hsUrl && this.__hsUrl.includes("/api/timedtext")) {
+        const capUrl = this.__hsUrl;
+        this.addEventListener("load", () => {
+          try {
+            if (this.responseText && this.responseText.trim().startsWith("{")) {
+              emitInterceptedTimedText(capUrl, JSON.parse(this.responseText));
+            }
+          } catch {}
+        });
       }
       return origXhrSend.apply(this, arguments);
     };
