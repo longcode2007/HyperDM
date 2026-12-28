@@ -774,9 +774,9 @@ async def synthesize_tts_batch(
     rate: str = "+12%",
     engine: str = "auto",
 ) -> dict[str, Any]:
-    """Synthesize up to 8 sentences concurrently in parallel so video lookahead buffer NEVER stalls!"""
-    clean_list = [str(t or "").strip() for t in (texts or [])[:8]]
-    sem = asyncio.Semaphore(6)
+    """Synthesize up to 6 sentences concurrently (Semaphore=3 avoids Microsoft Edge WS throttling!)."""
+    clean_list = [str(t or "").strip() for t in (texts or [])[:6]]
+    sem = asyncio.Semaphore(3)
 
     async def _one(txt: str) -> Optional[dict[str, Any]]:
         if not txt:
@@ -1222,7 +1222,7 @@ async def extract_and_translate_video_captions(
                         "no_warnings": True,
                         "noplaylist": True,
                         "nocheckcertificate": True,
-                        "format": "worstaudio[ext=m4a]/bestaudio[ext=m4a]/bestaudio/best",
+                        "format": "bestaudio[language^=en][ext=m4a]/bestaudio[language^=en]/worstaudio[ext=m4a]/bestaudio/best",
                         "outtmpl": str(tmp_path / "aud.%(ext)s"),
                     }
                     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
