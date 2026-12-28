@@ -6,11 +6,15 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import ctypes
 import hashlib
+import locale
 import os
 import re
 import subprocess
+import sys
 import tempfile
+import threading
 from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Optional
@@ -18,12 +22,50 @@ from urllib.parse import quote
 
 import aiohttp
 import edge_tts
+import numpy as np
 import yt_dlp
 
 from .config import DATA_DIR, get_ffmpeg_path, sanitize_filename
 
+os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+
 TTS_CACHE_DIR = DATA_DIR / "tts_cache"
 TTS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+WHISPER_MODEL_DIR = DATA_DIR / "whisper_models"
+WHISPER_MODEL_DIR.mkdir(parents=True, exist_ok=True)
+
+try:
+    from faster_whisper import WhisperModel as _WhisperModel
+    HAS_WHISPER_ASR = True
+except Exception:
+    _WhisperModel = None
+    HAS_WHISPER_ASR = False
+
+_WHISPER_INSTANCE = None
+_WHISPER_LOCK = threading.Lock()
+
+# Windows UI Language ID (LCID) -> ISO language code
+_WIN_LCID_MAP: dict[int, str] = {
+    0x042A: "vi", 0x0409: "en", 0x0809: "en", 0x0C09: "en", 0x1009: "en",
+    0x0804: "zh-CN", 0x1004: "zh-CN", 0x0404: "zh-TW", 0x0C04: "zh-TW",
+    0x0411: "ja", 0x0412: "ko", 0x040C: "fr", 0x080C: "fr", 0x0C0C: "fr",
+    0x0407: "de", 0x0807: "de", 0x0C07: "de", 0x040A: "es", 0x080A: "es", 0x0C0A: "es",
+    0x0419: "ru", 0x041E: "th", 0x0421: "id", 0x043E: "ms", 0x0464: "tl",
+    0x0416: "pt", 0x0816: "pt", 0x0410: "it", 0x0401: "ar", 0x0C01: "ar",
+    0x0439: "hi", 0x041F: "tr", 0x0413: "nl", 0x0415: "pl", 0x0422: "uk",
+    0x041D: "sv", 0x0405: "cs", 0x0408: "el", 0x040D: "he", 0x0418: "ro",
+    0x040E: "hu", 0x040B: "fi", 0x0406: "da", 0x0414: "no", 0x0445: "bn",
+    0x0420: "ur", 0x0449: "ta", 0x0429: "fa", 0x0453: "km", 0x0454: "lo",
+    0x0455: "my", 0x0402: "bg", 0x041A: "hr", 0x041B: "sk", 0x0441: "sw", 0x0436: "af",
+}
+
+_LOCALE_NAME_PREFIXES: dict[str, str] = {
+    "vietnamese": "vi", "english": "en", "chinese": "zh-CN", "japanese": "ja",
+    "korean": "ko", "french": "fr", "german": "de", "spanish": "es",
+    "russian": "ru", "thai": "th", "indonesian": "id", "malay": "ms",
+    "portuguese": "pt", "italian": "it", "arabic": "ar", "hindi": "hi",
+    "turkish": "tr", "dutch": "nl", "polish": "pl", "ukrainian": "uk",
+}
 
 # Curated global languages + authentic Microsoft Neural TTS voices (female / male)
 WORLD_LANGUAGES: list[dict[str, str]] = [
@@ -110,6 +152,90 @@ def pick_neural_voice(lang: str, gender: str = "female") -> str:
     return info["male"] if (gender or "").lower() == "male" else info["female"]
 
 
+def detect_device_language(browser_locale: Optional[str] = None) -> dict[str, Any]:
+    """
+    Automatically detect the optimal spoken/display language for the current user's device:
+    1) Checks browser/client UI language if non-generic (e.g. vi-VN, ja-JP, ko-KR, fr-FR)
+    2) Checks Windows OS User UI Language via Win32 GetUserDefaultUILanguage()
+    3) Falls back to Python system locale (e.g. Vietnamese_Vietnam -> vi)
+    """
+    os_lang = ""
+    sys_locale_str = ""
+    try:
+        if sys.platform == "win32":
+            lcid = int(ctypes.windll.kernel32.GetUserDefaultUILanguage())
+            os_lang = _WIN_LCID_MAP.get(lcid, "")
+            sys_locale_str = f"WinLCID-0x{lcid:04x}"
+    except Exception:
+        pass
+
+    try:
+        loc_pair = locale.getlocale()
+        loc_name = str(loc_pair[0] or "").strip()
+        if loc_name:
+            sys_locale_str = f"{loc_name} ({sys_locale_str})" if sys_locale_str else loc_name
+            if not os_lang:
+                low = loc_name.lower()
+                for prefix, code in _LOCALE_NAME_PREFIXES.items():
+                    if low.startswith(prefix):
+                        os_lang = code
+                        break
+                if not os_lang and "_" in loc_name:
+                    os_lang = normalize_lang_code(loc_name.replace("_", "-"))
+    except Exception:
+        pass
+
+    # Parse browser Accept-Language / navigator.language list if provided
+    browser_lang = ""
+    if browser_locale:
+        parts = [p.split(";")[0].strip() for p in str(browser_locale).split(",") if p.strip()]
+        # Prefer explicit non-English locale if user has e.g. "en-US,vi;q=0.9" on a Vietnamese PC
+        for p in parts:
+            cand = normalize_lang_code(p)
+            if cand and cand != "auto" and cand != "en":
+                browser_lang = cand
+                break
+        if not browser_lang and parts:
+            cand = normalize_lang_code(parts[0])
+            if cand and cand != "auto":
+                browser_lang = cand
+
+    # Choose best match for the device:
+    # - If browser explicitly sets a non-English language, trust browser
+    # - Else if OS is a non-English language (e.g. Vietnamese Windows running English Chrome), trust OS!
+    # - Else use browser or OS or fallback "vi"
+    if browser_lang and browser_lang != "en":
+        chosen = browser_lang
+    elif os_lang and os_lang != "en":
+        chosen = os_lang
+    else:
+        chosen = browser_lang or os_lang or "vi"
+
+    chosen = normalize_lang_code(chosen)
+    if chosen == "auto":
+        chosen = "vi"
+
+    return {
+        "device_lang": chosen,
+        "device_lang_name": get_lang_label(chosen),
+        "os_lang": os_lang or chosen,
+        "browser_lang": browser_lang or "",
+        "system_locale": sys_locale_str or chosen,
+        "voice_female": pick_neural_voice(chosen, "female"),
+        "voice_male": pick_neural_voice(chosen, "male"),
+        "asr_available": HAS_WHISPER_ASR and bool(get_ffmpeg_path()),
+        "asr_model": "faster-whisper-tiny-int8" if HAS_WHISPER_ASR else "none",
+    }
+
+
+def resolve_target_lang(code: Optional[str], browser_locale: Optional[str] = None) -> str:
+    raw = (code or "").strip().lower()
+    if not raw or raw in ("device", "auto", "system"):
+        return detect_device_language(browser_locale)["device_lang"]
+    norm = normalize_lang_code(raw)
+    return detect_device_language(browser_locale)["device_lang"] if norm == "auto" else norm
+
+
 # Fast in-memory LRU cache (zero-latency repeats for chat/subtitles)
 _TRANS_CACHE: OrderedDict[tuple[str, str, str], tuple[str, str]] = OrderedDict()
 _CACHE_MAX = 1500
@@ -177,14 +303,13 @@ def _detect_script_lang(text: str) -> Optional[str]:
 
 async def translate_text(
     text: str,
-    target_lang: str = "vi",
+    target_lang: str = "device",
     source_lang: str = "auto",
+    browser_locale: Optional[str] = None,
 ) -> dict[str, Any]:
     """Translate text across 100+ world languages using a resilient 3-engine cascade (Clients5 -> GTX -> MyMemory)."""
     clean = (text or "").strip()
-    tgt = normalize_lang_code(target_lang)
-    if tgt == "auto":
-        tgt = "vi"
+    tgt = resolve_target_lang(target_lang, browser_locale=browser_locale)
     src = normalize_lang_code(source_lang)
 
     if not clean:
@@ -295,11 +420,11 @@ async def translate_text(
 
 async def translate_batch(
     texts: list[str],
-    target_lang: str = "vi",
+    target_lang: str = "device",
     source_lang: str = "auto",
 ) -> dict[str, Any]:
     """Translate multiple snippets in minimal batched requests (for web pages, comments, video captions)."""
-    tgt = normalize_lang_code(target_lang)
+    tgt = resolve_target_lang(target_lang)
     src = normalize_lang_code(source_lang)
     if not texts:
         return {"items": [], "target_lang": tgt}
@@ -367,7 +492,7 @@ async def translate_batch(
 async def smart_chat_translate(
     my_text: str,
     peer_messages: list[str],
-    my_lang: str = "vi",
+    my_lang: str = "device",
     override_target: str = "auto",
 ) -> dict[str, Any]:
     """
@@ -378,9 +503,7 @@ async def smart_chat_translate(
          automatically translates your reply into the partner's exact language!
        - If you already typed in the partner's language, keeps it natural & reports match!
     """
-    my_norm = normalize_lang_code(my_lang)
-    if my_norm == "auto":
-        my_norm = "vi"
+    my_norm = resolve_target_lang(my_lang)
 
     # Detect peer's language from up to 5 recent non-empty peer messages
     peer_sample = " ".join((m or "").strip() for m in (peer_messages or [])[-5:] if (m or "").strip())[:900]
@@ -493,7 +616,7 @@ async def _synthesize_google_tts_mp3(text: str, lang: str) -> bytes:
 
 async def synthesize_tts_mp3(
     text: str,
-    lang: str = "vi",
+    lang: str = "device",
     gender: str = "female",
     rate: str = "+0%",
 ) -> dict[str, Any]:
@@ -504,7 +627,7 @@ async def synthesize_tts_mp3(
     if len(clean) > 2500:
         clean = clean[:2500]
 
-    norm_lang = normalize_lang_code(lang)
+    norm_lang = resolve_target_lang(lang)
     voice = pick_neural_voice(norm_lang, gender)
     rate_clean = rate if re.match(r"^[+-]\d{1,2}%$", str(rate or "")) else "+0%"
     key_hash = hashlib.sha256(f"{voice}|{rate_clean}|{clean}".encode("utf-8")).hexdigest()[:20]
@@ -598,12 +721,216 @@ def _parse_vtt_or_srt(content: str) -> list[dict[str, Any]]:
     return cues[:220]
 
 
+# =========================================================================
+# OFFLINE MULTILINGUAL VIDEO AUDIO ASR (FASTER-WHISPER TINY INT8 + FFMPEG)
+# =========================================================================
+_WHISPER_HALLUCINATION_RE = re.compile(
+    r"^(?:"
+    r"thank(?:s| you)(?: for watching| so much| very much)?[.!?\s]*|"
+    r"please subscribe[.!?\s]*|"
+    r"subtitles? by.*|"
+    r"amara\.org.*|"
+    r"mbc\s*뉴스.*|"
+    r"ご視聴ありがとう.*|"
+    r"チャンネル登録.*|"
+    r"谢谢观看.*|"
+    r"感谢收看.*|"
+    r"cảm ơn các bạn đã theo dõi.*|"
+    r"[\s.,!?;:\-–—…♪♫\[\]()]+)$",
+    re.IGNORECASE,
+)
+
+
+def _get_whisper_model():
+    global _WHISPER_INSTANCE
+    if not HAS_WHISPER_ASR or _WhisperModel is None:
+        raise RuntimeError("Chưa cài đặt bộ nhận diện giọng nói faster-whisper.")
+    with _WHISPER_LOCK:
+        if _WHISPER_INSTANCE is None:
+            _WHISPER_INSTANCE = _WhisperModel(
+                "tiny",
+                device="cpu",
+                compute_type="int8",
+                download_root=str(WHISPER_MODEL_DIR),
+            )
+        return _WHISPER_INSTANCE
+
+
+def _decode_audio_to_f32_16k(
+    audio_bytes: Optional[bytes] = None,
+    input_path: Optional[str] = None,
+    max_seconds: Optional[int] = None,
+) -> np.ndarray:
+    """Decode any audio/video bytes or path to 16kHz mono float32 PCM via FFmpeg (zero PyAV dependency)."""
+    ffmpeg = get_ffmpeg_path()
+    if not ffmpeg:
+        raise RuntimeError("Không tìm thấy FFmpeg để giải mã âm thanh video.")
+    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error"]
+    if input_path:
+        cmd.extend(["-i", str(input_path)])
+    else:
+        cmd.extend(["-i", "pipe:0"])
+    if max_seconds and max_seconds > 0:
+        cmd.extend(["-t", str(int(max_seconds))])
+    cmd.extend(["-vn", "-f", "f32le", "-acodec", "pcm_f32le", "-ac", "1", "-ar", "16000", "pipe:1"])
+    proc = subprocess.run(
+        cmd,
+        input=audio_bytes if not input_path else None,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=90,
+    )
+    if proc.returncode != 0 or not proc.stdout:
+        err = proc.stderr.decode("utf-8", errors="ignore")[-240:]
+        raise RuntimeError(f"Không giải mã được âm thanh video: {err}")
+    return np.frombuffer(proc.stdout, dtype=np.float32).copy()
+
+
+def _is_hallucination_or_noise(text: str) -> bool:
+    t = (text or "").strip()
+    if len(t) < 2:
+        return True
+    if _WHISPER_HALLUCINATION_RE.match(t):
+        return True
+    return False
+
+
+def _transcribe_pcm_sync(audio_np: np.ndarray, max_segments: int = 120) -> dict[str, Any]:
+    """Run offline faster-whisper ASR on 16kHz float32 audio with VAD silence/music rejection."""
+    if audio_np.size < 3200:  # < 0.2s
+        return {"has_speech": False, "detected_lang": "auto", "confidence": 0.0, "text": "", "cues": []}
+    rms = float(np.sqrt(np.mean(np.square(audio_np))))
+    if rms < 0.0035:
+        return {"has_speech": False, "detected_lang": "auto", "confidence": 0.0, "text": "", "cues": []}
+
+    model = _get_whisper_model()
+    segments, info = model.transcribe(
+        audio_np,
+        beam_size=1,
+        best_of=1,
+        vad_filter=True,
+        vad_parameters={"min_silence_duration_ms": 380, "speech_pad_ms": 180},
+        condition_on_previous_text=False,
+        no_speech_threshold=0.62,
+    )
+    cues: list[dict[str, Any]] = []
+    parts: list[str] = []
+    for seg in segments:
+        txt = re.sub(r"\s+", " ", (seg.text or "").strip())
+        if _is_hallucination_or_noise(txt):
+            continue
+        if getattr(seg, "no_speech_prob", 0.0) > 0.72:
+            continue
+        cues.append({
+            "start": round(float(seg.start), 2),
+            "end": round(float(seg.end), 2),
+            "orig": txt,
+        })
+        parts.append(txt)
+        if len(cues) >= max_segments:
+            break
+
+    full_text = " ".join(parts).strip()
+    det_lang = normalize_lang_code(getattr(info, "language", "en") or "en")
+    conf = round(float(getattr(info, "language_probability", 0.0) or 0.0), 3)
+    if not full_text or _is_hallucination_or_noise(full_text):
+        return {"has_speech": False, "detected_lang": det_lang, "confidence": conf, "text": "", "cues": []}
+    return {
+        "has_speech": True,
+        "detected_lang": det_lang,
+        "confidence": conf,
+        "text": full_text,
+        "cues": cues,
+    }
+
+
+async def transcribe_and_translate_audio_chunk(
+    audio_bytes: bytes,
+    target_lang: str = "device",
+    gender: str = "female",
+    include_tts: bool = True,
+    browser_locale: Optional[str] = None,
+) -> dict[str, Any]:
+    """
+    Real-Time Video Audio Speech Recognition + Translation + Instant Voice-Over TTS:
+    Captures live audio chunk from any playing video -> recognizes spoken language & words ->
+    translates to the device's language -> returns bilingual subtitle & dubbing MP3 in 1 round-trip!
+    """
+    tgt = resolve_target_lang(target_lang, browser_locale=browser_locale)
+    loop = asyncio.get_running_loop()
+
+    def _run_asr() -> dict[str, Any]:
+        pcm = _decode_audio_to_f32_16k(audio_bytes=audio_bytes, max_seconds=18)
+        return _transcribe_pcm_sync(pcm, max_segments=12)
+
+    asr = await loop.run_in_executor(None, _run_asr)
+    if not asr["has_speech"]:
+        return {
+            "ok": True,
+            "has_speech": False,
+            "original": "",
+            "translated": "",
+            "detected_lang": asr["detected_lang"],
+            "detected_name": get_lang_label(asr["detected_lang"]),
+            "target_lang": tgt,
+            "target_name": get_lang_label(tgt),
+            "same_language": False,
+            "confidence": asr["confidence"],
+            "audio_data_url": None,
+        }
+
+    orig = asr["text"]
+    det = asr["detected_lang"]
+    script_hint = _detect_script_lang(orig)
+    if script_hint:
+        det = normalize_lang_code(script_hint)
+
+    same_lang = normalize_lang_code(det) == normalize_lang_code(tgt)
+    if same_lang:
+        translated = orig
+    else:
+        tr = await translate_text(orig, target_lang=tgt, source_lang=det if det != "auto" else "auto")
+        translated = tr["translated"]
+        if tr.get("detected_lang") and tr["detected_lang"] != "auto":
+            det = normalize_lang_code(tr["detected_lang"])
+            same_lang = det == normalize_lang_code(tgt)
+
+    audio_data_url = None
+    if include_tts and not same_lang and translated:
+        try:
+            tts = await synthesize_tts_mp3(translated, lang=tgt, gender=gender, rate="+10%")
+            audio_data_url = tts["audio_data_url"]
+        except Exception:
+            audio_data_url = None
+
+    return {
+        "ok": True,
+        "has_speech": True,
+        "original": orig,
+        "translated": translated,
+        "detected_lang": det,
+        "detected_name": get_lang_label(det),
+        "target_lang": tgt,
+        "target_name": get_lang_label(tgt),
+        "same_language": same_lang,
+        "confidence": asr["confidence"],
+        "audio_data_url": audio_data_url,
+    }
+
+
 async def extract_and_translate_video_captions(
     url: str,
-    target_lang: str = "vi",
+    target_lang: str = "device",
+    stream_url: Optional[str] = None,
+    max_asr_seconds: int = 180,
+    browser_locale: Optional[str] = None,
 ) -> dict[str, Any]:
-    """Extract captions/auto-captions from YouTube/TikTok/Vimeo/etc. and translate them to target_lang."""
-    tgt = normalize_lang_code(target_lang)
+    """
+    Extract captions from YouTube/TikTok/Facebook/Vimeo/etc. AND automatically fall back to
+    offline Whisper Speech-to-Text on the video's audio track whenever no subtitles exist!
+    Translates every timed cue into the user's device language.
+    """
+    tgt = resolve_target_lang(target_lang, browser_locale=browser_locale)
     loop = asyncio.get_running_loop()
 
     def _fetch_sub_sync() -> tuple[str, str, str]:
@@ -626,8 +953,7 @@ async def extract_and_translate_video_captions(
             title = str(info.get("title") or "Video")
             sub_files = sorted(list(Path(tmp).glob("*.vtt")) + list(Path(tmp).glob("*.srt")))
             if not sub_files:
-                raise RuntimeError("Video này không có phụ đề gốc hoặc phụ đề tự động để trích xuất.")
-            # Prefer exact target language subtitle if available, else English/first available
+                return title, "auto", ""
             chosen = sub_files[0]
             for sf in sub_files:
                 if f".{tgt}." in sf.name.lower():
@@ -638,12 +964,73 @@ async def extract_and_translate_video_captions(
             src_lang = normalize_lang_code(m_lang.group(1)) if m_lang else "auto"
             return title, src_lang, raw_text
 
-    title, src_lang, raw_sub = await loop.run_in_executor(None, _fetch_sub_sync)
-    cues = _parse_vtt_or_srt(raw_sub)
-    if not cues:
-        raise RuntimeError("Không đọc được dòng phụ đề nào từ video này.")
+    title = "Video"
+    src_lang = "auto"
+    raw_sub = ""
+    if url and url.startswith("http"):
+        try:
+            title, src_lang, raw_sub = await loop.run_in_executor(None, _fetch_sub_sync)
+        except Exception:
+            raw_sub = ""
 
-    if src_lang == tgt:
+    cues = _parse_vtt_or_srt(raw_sub) if raw_sub else []
+    mode = "subtitles"
+
+    # Automatic Audio Speech Recognition fallback when video has NO built-in subtitles!
+    if not cues and HAS_WHISPER_ASR:
+        def _extract_audio_and_asr() -> tuple[str, dict[str, Any]]:
+            nonlocal title
+            target_media = (stream_url or "").strip()
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                audio_fp = None
+                if target_media and target_media.startswith("http") and not target_media.startswith("blob:"):
+                    # Direct FFmpeg decode from sniffed stream/MP4/HLS URL (super fast, no full video download!)
+                    try:
+                        pcm = _decode_audio_to_f32_16k(input_path=target_media, max_seconds=max_asr_seconds)
+                        if pcm.size >= 4000:
+                            return title, _transcribe_pcm_sync(pcm, max_segments=140)
+                    except Exception:
+                        pass
+
+                if url and url.startswith("http"):
+                    ydl_opts = {
+                        "quiet": True,
+                        "no_warnings": True,
+                        "noplaylist": True,
+                        "nocheckcertificate": True,
+                        "format": "worstaudio[ext=m4a]/bestaudio[ext=m4a]/bestaudio/best",
+                        "outtmpl": str(tmp_path / "aud.%(ext)s"),
+                    }
+                    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                        info = ydl.extract_info(url, download=True) or {}
+                    if info.get("title"):
+                        title = str(info["title"])
+                    req = info.get("requested_downloads") or []
+                    if req and req[0].get("filepath") and os.path.isfile(req[0]["filepath"]):
+                        audio_fp = req[0]["filepath"]
+                    else:
+                        files = list(tmp_path.glob("aud.*"))
+                        if files:
+                            audio_fp = str(files[0])
+                if not audio_fp:
+                    raise RuntimeError("Không trích xuất được luồng âm thanh từ video này.")
+                pcm = _decode_audio_to_f32_16k(input_path=audio_fp, max_seconds=max_asr_seconds)
+                return title, _transcribe_pcm_sync(pcm, max_segments=140)
+
+        try:
+            title, asr_res = await loop.run_in_executor(None, _extract_audio_and_asr)
+            if asr_res.get("has_speech") and asr_res.get("cues"):
+                cues = asr_res["cues"]
+                src_lang = asr_res["detected_lang"]
+                mode = "whisper_asr"
+        except Exception as exc:
+            raise RuntimeError(f"Video không có phụ đề và chưa nhận diện được âm thanh: {exc}")
+
+    if not cues:
+        raise RuntimeError("Không phát hiện lời thoại hoặc phụ đề nào trong video này.")
+
+    if normalize_lang_code(src_lang) == tgt:
         for c in cues:
             c["translated"] = c["orig"]
     else:
@@ -655,8 +1042,11 @@ async def extract_and_translate_video_captions(
         "url": url,
         "title": title,
         "source_lang": src_lang,
+        "source_name": get_lang_label(src_lang),
         "target_lang": tgt,
         "target_name": get_lang_label(tgt),
+        "same_language": normalize_lang_code(src_lang) == tgt,
+        "mode": mode,
         "count": len(cues),
         "cues": cues,
     }

@@ -1510,11 +1510,17 @@
       if (!r.ok) return;
       const d = await r.json();
       const langs = d.languages || [];
+      const dev = d.device || {};
+      const devLabel = dev.device_lang_name ? `📱 Tự động theo thiết bị (${dev.device_lang_name})` : "📱 Tự động theo thiết bị";
       const srcSel = $("tr-src-lang");
       const tgtSel = $("tr-tgt-lang");
       srcSel.innerHTML = `<option value="auto" selected>Tự nhận diện (100+ ngôn ngữ)</option>` +
         langs.map((l) => `<option value="${l.code}">${esc(l.name)} — ${esc(l.native)}</option>`).join("");
-      tgtSel.innerHTML = langs.map((l) => `<option value="${l.code}" ${l.code === "vi" ? "selected" : ""}>${esc(l.name)} — ${esc(l.native)}</option>`).join("");
+      tgtSel.innerHTML = `<option value="device" selected>${esc(devLabel)}</option>` +
+        langs.map((l) => `<option value="${l.code}">${esc(l.name)} — ${esc(l.native)}</option>`).join("");
+      if (dev.device_lang_name && $("tr-detected-pill")) {
+        $("tr-detected-pill").textContent = `📱 Thiết bị: ${dev.device_lang_name}${dev.asr_available ? " • Whisper AI" : ""}`;
+      }
       trLangsLoaded = true;
     } catch {}
   }
@@ -1580,16 +1586,17 @@
     if (!url) return tkToast("Hãy dán đường link video!", "error");
     const btn = e.currentTarget;
     btn.disabled = true;
-    $("tr-vid-status").textContent = "⏳ Đang trích xuất & dịch phụ đề video...";
+    $("tr-vid-status").textContent = "⏳ Đang trích xuất phụ đề hoặc tự nhận diện âm thanh video (Whisper AI)...";
     try {
       const r = await fetch("/api/translate/video-captions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url, target_lang: $("tr-tgt-lang").value || "vi" }),
+        body: JSON.stringify({ url, target_lang: $("tr-tgt-lang").value || "device" }),
       });
       const d = await r.json();
-      if (!r.ok) throw new Error(d.detail || "Không trích được phụ đề");
-      $("tr-vid-status").textContent = `✅ Đã dịch ${d.count} dòng phụ đề của "${d.title}" sang ${d.target_name}`;
+      if (!r.ok) throw new Error(d.detail || "Không trích được phụ đề/âm thanh");
+      const modeTxt = d.mode === "whisper_asr" ? "🎙️ Nhận diện từ âm thanh Video (Whisper AI)" : "📝 Phụ đề gốc";
+      $("tr-vid-status").textContent = `✅ ${modeTxt}: ${d.count} câu (${d.source_name || d.source_lang} → ${d.target_name}) — "${d.title}"`;
       $("tr-cues-title").textContent = `Phụ đề song ngữ (${d.count} dòng)`;
       const list = $("tr-cues-list");
       list.innerHTML = (d.cues || [])

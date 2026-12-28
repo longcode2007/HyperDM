@@ -478,6 +478,8 @@ def _test_extension_sync() -> str:
         "blocked.html",
         "blocked.js",
         "page_sniffer.js",
+        "offscreen.html",
+        "offscreen.js",
         "rules_adblock.json",
         "popup.html",
         "popup.js",
@@ -492,6 +494,8 @@ def _test_extension_sync() -> str:
     ids = [r["id"] for r in rules]
     assert len(ids) == len(set(ids)) and all(isinstance(i, int) and i >= 1 for i in ids), "Rule ID trùng lặp"
     assert "declarativeNetRequest" in (manifest.get("permissions") or [])
+    assert "tabCapture" in (manifest.get("permissions") or [])
+    assert "offscreen" in (manifest.get("permissions") or [])
     # Verify SafeGuard anti-phishing heuristics via Node.js
     sg_abs = str((ext_dir / "safeguard.js").resolve()).replace("\\", "/")
     sg_test_js = (
@@ -639,26 +643,47 @@ def _test_privacy_guard_sync() -> str:
     return f"Win32 Idle={idle:.1f}s | Khớp chủ máy={same_score*100:.1f}% vs Người lạ={diff_score*100:.1f}% | Overlay sẵn sàng"
 
 
-from .translator import smart_chat_translate, synthesize_tts_mp3, translate_text
+from .translator import (
+    detect_device_language,
+    smart_chat_translate,
+    synthesize_tts_mp3,
+    transcribe_and_translate_audio_chunk,
+    translate_text,
+)
 
 
 async def _test_hyper_translate() -> str:
-    # 1. Translate English -> Vietnamese
-    r1 = await translate_text("Good morning, how are you today?", target_lang="vi")
-    assert r1["detected_lang"] == "en" and len(r1["translated"]) >= 5
+    # 1. Auto-detect device language + Whisper ASR readiness
+    dev = detect_device_language()
+    assert dev["device_lang"] and dev["asr_available"], f"Device/ASR check failed: {dev}"
 
-    # 2. Smart Bilingual Chat: peer speaks Japanese -> auto-detects 'ja' & converts Vietnamese reply to Japanese!
+    # 2. Translate English -> Device Language
+    r1 = await translate_text("Good morning, how are you today?", target_lang="device")
+    assert r1["detected_lang"] == "en" and r1["target_lang"] == dev["device_lang"] and len(r1["translated"]) >= 5
+
+    # 3. Smart Bilingual Chat: peer speaks Japanese -> auto-detects 'ja' & converts Vietnamese reply to Japanese!
     chat = await smart_chat_translate(
         my_text="Chào bạn, rất vui được nói chuyện với bạn!",
         peer_messages=["こんにちは、元気ですか？"],
-        my_lang="vi",
+        my_lang="device",
     )
     assert chat["peer_lang"] == "ja" and chat["target_lang"] == "ja" and len(chat["translated"]) >= 4
 
-    # 3. Neural / Native TTS MP3 synthesis
-    tts = await synthesize_tts_mp3("Xin chào, đây là giọng đọc HyperDM.", lang="vi", gender="female")
-    assert tts["size"] > 2000 and tts["lang"] == "vi"
-    return f"EN→VI OK | Chat tự nhận diện JA→dịch VI→JA OK | TTS MP3 ({tts['voice']}, {tts['size']:,} B)"
+    # 4. End-to-End Video Audio ASR -> Auto-Detect Spoken EN -> Translate to Device Lang -> Instant Voice-Over MP3!
+    en_speech = await synthesize_tts_mp3("Hello everyone, welcome to this technology video.", lang="en", gender="female")
+    asr = await transcribe_and_translate_audio_chunk(
+        en_speech["audio_bytes"],
+        target_lang="device",
+        gender="female",
+        include_tts=True,
+    )
+    assert asr["has_speech"] and asr["detected_lang"] == "en", f"ASR failed: {asr}"
+    assert asr["target_lang"] == dev["device_lang"] and len(asr["translated"]) >= 5
+    assert asr["audio_data_url"] and asr["audio_data_url"].startswith("data:audio/mpeg;base64,")
+    return (
+        f"Thiết bị={dev['device_lang_name']} | ASR nghe EN→dịch {dev['device_lang'].upper()} "
+        f"({asr['translated'][:36]}...) + Lồng tiếng MP3 OK | Chat JA OK"
+    )
 
 
 TEST_REGISTRY = [

@@ -19,7 +19,7 @@ const DEFAULT_CFG = {
   safeguardSocialLinks: true,
   safeguardTrustedHosts: [],
   trEnabled: true,
-  trMyLang: "vi",
+  trMyLang: "device",
   trVoiceGender: "female",
   trAutoPage: true,
   trAutoVideo: true,
@@ -29,6 +29,127 @@ const DEFAULT_CFG = {
   trAutoChat: true,
   trHighlightPopup: true,
 };
+
+let cachedDeviceInfo = null;
+let liveAsrTabId = null;
+
+function guessBrowserLocaleCode() {
+  try {
+    const ui = (chrome.i18n?.getUILanguage?.() || navigator.language || "vi").replace("_", "-");
+    const low = ui.toLowerCase();
+    if (low.startsWith("zh-tw") || low.startsWith("zh-hk")) return "zh-TW";
+    if (low.startsWith("zh")) return "zh-CN";
+    return low.split("-")[0] || "vi";
+  } catch {
+    return "vi";
+  }
+}
+
+async function fetchDeviceLanguageInfo(cfg) {
+  const uiLocale = (() => {
+    try { return chrome.i18n?.getUILanguage?.() || navigator.language || "vi-VN"; } catch { return "vi-VN"; }
+  })();
+  try {
+    const r = await fetch(`${baseUrl(cfg.port)}/api/translate/device-info?locale=${encodeURIComponent(uiLocale)}`);
+    if (r.ok) {
+      cachedDeviceInfo = await r.json();
+      return cachedDeviceInfo;
+    }
+  } catch {}
+  if (cachedDeviceInfo) return cachedDeviceInfo;
+  const fallback = guessBrowserLocaleCode();
+  return {
+    device_lang: fallback,
+    device_lang_name: fallback.toUpperCase(),
+    system_locale: uiLocale,
+    asr_available: false,
+    asr_model: "offline",
+  };
+}
+
+async function resolveEffectiveTargetLang(requested, cfg) {
+  const raw = String(requested || cfg?.trMyLang || "device").trim();
+  if (!raw || raw.toLowerCase() === "device" || raw.toLowerCase() === "auto") {
+    const info = await fetchDeviceLanguageInfo(cfg);
+    return info.device_lang || "vi";
+  }
+  return raw;
+}
+
+async function ensureOffscreenDocument() {
+  if (!chrome.offscreen) throw new Error("Trình duyệt không hỗ trợ Offscreen Audio Capture.");
+  try {
+    if (chrome.offscreen.hasDocument && (await chrome.offscreen.hasDocument())) return;
+  } catch {}
+  try {
+    await chrome.offscreen.createDocument({
+      url: "offscreen.html",
+      reasons: ["USER_MEDIA", "AUDIO_PLAYBACK"],
+      justification: "Nhận diện âm thanh video trực tiếp để hiện phụ đề và đọc lồng tiếng AI theo ngôn ngữ thiết bị",
+    });
+  } catch (e) {
+    if (!String(e?.message || e).includes("Only a single offscreen")) throw e;
+  }
+}
+
+async function stopTabAudioAsr() {
+  const prevTab = liveAsrTabId;
+  liveAsrTabId = null;
+  try {
+    await new Promise((resolve) => {
+      chrome.runtime.sendMessage({ target: "offscreen", type: "OFFSCREEN_STOP_TAB_ASR" }, () => {
+        void chrome.runtime.lastError;
+        resolve();
+      });
+    });
+  } catch {}
+  if (prevTab) {
+    chrome.tabs.sendMessage(prevTab, { type: "HYPERTR_TAB_ASR_STATE", active: false }, () => { void chrome.runtime.lastError; });
+  }
+}
+
+async function startTabAudioAsr(tabId) {
+  if (!tabId) throw new Error("Không tìm thấy tab đang xem video.");
+  if (!chrome.tabCapture?.getMediaStreamId) throw new Error("Trình duyệt không hỗ trợ bắt âm thanh Tab.");
+  await stopTabAudioAsr();
+  const cfg = await getConfig();
+  const targetLang = await resolveEffectiveTargetLang(cfg.trMyLang, cfg);
+  const streamId = await new Promise((resolve, reject) => {
+    chrome.tabCapture.getMediaStreamId({ targetTabId: tabId }, (id) => {
+      if (chrome.runtime.lastError || !id) {
+        reject(new Error(chrome.runtime.lastError?.message || "Không xin được quyền nghe âm thanh Tab này."));
+      } else {
+        resolve(id);
+      }
+    });
+  });
+  await ensureOffscreenDocument();
+  const startRes = await new Promise((resolve) => {
+    chrome.runtime.sendMessage(
+      {
+        target: "offscreen",
+        type: "OFFSCREEN_START_TAB_ASR",
+        streamId,
+        tabId,
+        targetLang,
+        gender: cfg.trVoiceGender || "female",
+        speak: cfg.trVideoSpeak !== false,
+      },
+      (res) => {
+        if (chrome.runtime.lastError) resolve({ ok: false, error: chrome.runtime.lastError.message });
+        else resolve(res || { ok: false, error: "Offscreen không phản hồi." });
+      }
+    );
+  });
+  if (!startRes?.ok) throw new Error(startRes?.error || "Không khởi động được bộ nghe âm thanh Video.");
+  liveAsrTabId = tabId;
+  chrome.tabs.sendMessage(
+    tabId,
+    { type: "HYPERTR_TAB_ASR_STATE", active: true, targetLang, speak: cfg.trVideoSpeak !== false },
+    () => { void chrome.runtime.lastError; }
+  );
+  return { ok: true, active: true, tabId, targetLang };
+}
 
 // Direct fallback translation when HyperDM desktop app isn't running
 async function directFallbackTranslate(text, targetLang = "vi", sourceLang = "auto") {
@@ -258,6 +379,7 @@ if (chrome.tabs?.onRemoved) {
   chrome.tabs.onRemoved.addListener((tabId) => {
     tabBlockedMap.delete(tabId);
     tabSniffedMedia.delete(tabId);
+    if (liveAsrTabId === tabId) stopTabAudioAsr();
   });
 }
 if (chrome.tabs?.onUpdated) {
@@ -673,18 +795,115 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return false;
   }
 
+  if (msg.type === "HYPERTR_DEVICE_INFO") {
+    getConfig()
+      .then(async (cfg) => {
+        const info = await fetchDeviceLanguageInfo(cfg);
+        sendResponse({ ok: true, ...info, configured: cfg.trMyLang || "device" });
+      })
+      .catch(() => sendResponse({ ok: false }));
+    return true;
+  }
+
+  if (msg.type === "HYPERTR_ASR_CHUNK") {
+    getConfig()
+      .then(async (cfg) => {
+        const effLang = await resolveEffectiveTargetLang(msg.target_lang, cfg);
+        const r = await fetch(`${baseUrl(cfg.port)}/api/translate/asr-chunk`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            audio_b64: msg.audio_b64 || "",
+            target_lang: effLang,
+            gender: msg.gender || cfg.trVoiceGender || "female",
+            include_tts: msg.include_tts !== false,
+            browser_locale: msg.browser_locale || "",
+          }),
+        });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const data = await r.json();
+        const tid = msg.tabId || sender?.tab?.id;
+        if (tid && data?.has_speech) {
+          chrome.tabs.sendMessage(
+            tid,
+            {
+              type: "HYPERTR_LIVE_SUB",
+              original: data.original,
+              translated: data.translated,
+              detected_lang: data.detected_lang,
+              detected_name: data.detected_name,
+              target_lang: data.target_lang,
+              target_name: data.target_name,
+              same_language: !!data.same_language,
+            },
+            () => { void chrome.runtime.lastError; }
+          );
+        }
+        sendResponse({ ok: true, ...data });
+      })
+      .catch((e) => sendResponse({ ok: false, error: e.message }));
+    return true;
+  }
+
+  if (msg.type === "HYPERTR_TOGGLE_TAB_ASR") {
+    (async () => {
+      try {
+        const tid = msg.tabId || sender?.tab?.id;
+        if (liveAsrTabId && liveAsrTabId === tid) {
+          await stopTabAudioAsr();
+          sendResponse({ ok: true, active: false });
+        } else {
+          const res = await startTabAudioAsr(tid);
+          sendResponse(res);
+        }
+      } catch (e) {
+        sendResponse({ ok: false, error: e?.message || String(e) });
+      }
+    })();
+    return true;
+  }
+
+  if (msg.type === "HYPERTR_STOP_TAB_ASR") {
+    stopTabAudioAsr().then(() => sendResponse({ ok: true, active: false }));
+    return true;
+  }
+
+  if (msg.type === "HYPERTR_SET_TAB_VOICE") {
+    chrome.runtime.sendMessage(
+      { target: "offscreen", type: "OFFSCREEN_UPDATE_OPTS", speak: !!msg.speak },
+      () => { void chrome.runtime.lastError; sendResponse({ ok: true }); }
+    );
+    return true;
+  }
+
+  if (msg.type === "HYPERTR_TAB_ASR_STATUS") {
+    const tid = msg.tabId || sender?.tab?.id;
+    sendResponse({ ok: true, active: Boolean(liveAsrTabId && liveAsrTabId === tid), tabId: liveAsrTabId });
+    return false;
+  }
+
+  if (msg.type === "OFFSCREEN_CAPTURE_ENDED") {
+    if (msg.tabId && liveAsrTabId === msg.tabId) {
+      liveAsrTabId = null;
+      chrome.tabs.sendMessage(msg.tabId, { type: "HYPERTR_TAB_ASR_STATE", active: false }, () => { void chrome.runtime.lastError; });
+    }
+    sendResponse({ ok: true });
+    return false;
+  }
+
   if (msg.type === "HYPERTR_TRANSLATE") {
     getConfig()
       .then(async (cfg) => {
+        const effLang = await resolveEffectiveTargetLang(msg.target_lang, cfg);
         try {
           const r = await fetch(`${baseUrl(cfg.port)}/api/translate/text`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ text: msg.text, target_lang: msg.target_lang || cfg.trMyLang, source_lang: msg.source_lang || "auto" }),
+            body: JSON.stringify({ text: msg.text, target_lang: effLang, source_lang: msg.source_lang || "auto" }),
           });
           if (r.ok) return sendResponse({ ok: true, ...(await r.json()) });
         } catch {}
-        sendResponse(await directFallbackTranslate(msg.text || "", msg.target_lang || cfg.trMyLang, msg.source_lang || "auto"));
+        sendResponse(await directFallbackTranslate(msg.text || "", effLang, msg.source_lang || "auto"));
       })
       .catch((e) => sendResponse({ ok: false, error: e.message }));
     return true;
@@ -693,17 +912,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === "HYPERTR_BATCH") {
     getConfig()
       .then(async (cfg) => {
+        const effLang = await resolveEffectiveTargetLang(msg.target_lang, cfg);
         try {
           const r = await fetch(`${baseUrl(cfg.port)}/api/translate/batch`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ texts: msg.texts || [], target_lang: msg.target_lang || cfg.trMyLang }),
+            body: JSON.stringify({ texts: msg.texts || [], target_lang: effLang }),
           });
           if (r.ok) return sendResponse({ ok: true, ...(await r.json()) });
         } catch {}
         const items = [];
         for (const t of (msg.texts || []).slice(0, 20)) {
-          try { items.push(await directFallbackTranslate(t, msg.target_lang || cfg.trMyLang)); }
+          try { items.push(await directFallbackTranslate(t, effLang)); }
           catch { items.push({ original: t, translated: t, detected_lang: "en" }); }
         }
         sendResponse({ ok: true, items });
@@ -715,6 +935,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === "HYPERTR_CHAT") {
     getConfig()
       .then(async (cfg) => {
+        const effLang = await resolveEffectiveTargetLang(msg.my_lang, cfg);
         try {
           const r = await fetch(`${baseUrl(cfg.port)}/api/translate/chat`, {
             method: "POST",
@@ -722,16 +943,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             body: JSON.stringify({
               my_text: msg.my_text || "",
               peer_messages: msg.peer_messages || [],
-              my_lang: msg.my_lang || cfg.trMyLang,
+              my_lang: effLang,
               override_target: msg.override_target || "auto",
             }),
           });
           if (r.ok) return sendResponse({ ok: true, ...(await r.json()) });
         } catch {}
-        // Direct fallback if desktop app closed
         let peerLang = msg.override_target && msg.override_target !== "auto" ? msg.override_target : "";
         if (!peerLang && (msg.peer_messages || []).length) {
-          const p = await directFallbackTranslate((msg.peer_messages || []).slice(-3).join(" "), cfg.trMyLang);
+          const p = await directFallbackTranslate((msg.peer_messages || []).slice(-3).join(" "), effLang);
           peerLang = p.detected_lang || "en";
         }
         if (!peerLang) peerLang = "en";
@@ -745,10 +965,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === "HYPERTR_TTS") {
     getConfig()
       .then(async (cfg) => {
+        const effLang = await resolveEffectiveTargetLang(msg.lang, cfg);
         const r = await fetch(`${baseUrl(cfg.port)}/api/translate/tts`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text: msg.text || "", lang: msg.lang || cfg.trMyLang, gender: msg.gender || cfg.trVoiceGender }),
+          body: JSON.stringify({ text: msg.text || "", lang: effLang, gender: msg.gender || cfg.trVoiceGender }),
         });
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         sendResponse({ ok: true, ...(await r.json()) });
@@ -760,10 +981,23 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === "HYPERTR_VIDEO_CAPTIONS") {
     getConfig()
       .then(async (cfg) => {
+        const effLang = await resolveEffectiveTargetLang(msg.target_lang, cfg);
+        const tid = sender?.tab?.id;
+        let streamUrl = msg.stream_url || "";
+        if (!streamUrl && tid) {
+          const sniffed = tabSniffedMedia.get(tid) || [];
+          const vidStream = sniffed.find((x) => x.category === "video" || x.category === "audio");
+          if (vidStream?.url) streamUrl = vidStream.url;
+        }
         const r = await fetch(`${baseUrl(cfg.port)}/api/translate/video-captions`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ url: msg.url || "", target_lang: msg.target_lang || cfg.trMyLang }),
+          body: JSON.stringify({
+            url: msg.url || "",
+            stream_url: streamUrl,
+            target_lang: effLang,
+            browser_locale: msg.browser_locale || "",
+          }),
         });
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         sendResponse({ ok: true, ...(await r.json()) });

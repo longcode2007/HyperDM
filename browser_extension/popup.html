@@ -129,7 +129,7 @@
   <div class="header">
     <div class="brand">
       <div class="bolt">⚡</div>
-      <span id="brand-ver">HyperDM v2.8</span>
+      <span id="brand-ver">HyperDM v2.9</span>
     </div>
     <div style="display:flex;align-items:center;gap:5px">
       <button class="mini-btn primary" id="btn-open-desktop" title="Mở ứng dụng Desktop HyperDM.exe">Mở App</button>
@@ -195,12 +195,13 @@
     </div>
   </div>
 
-  <!-- HyperTranslate Global Auto Card (Auto Web/News, Article Reader, Auto Video Dubbing & Bilingual Chat) -->
+  <!-- HyperTranslate Global Auto Card (Auto Device Language, Live Video Audio ASR Dubbing, Web/News & Bilingual Chat) -->
   <div class="card" style="border-color:rgba(56,189,248,0.38);background:rgba(14,165,233,0.07)">
     <div class="card-title">
       <span>🌐 Dịch &amp; Lồng Tiếng AI Tự Động</span>
       <select id="opt-tr-lang" style="background:#0b101a;color:#e8eef7;border:1px solid #243249;border-radius:6px;padding:2px 6px;font-size:11px">
-        <option value="vi" selected>Tiếng Việt</option>
+        <option value="device" selected>📱 Theo thiết bị</option>
+        <option value="vi">Tiếng Việt</option>
         <option value="en">English</option>
         <option value="zh-CN">中文 (简体)</option>
         <option value="ja">日本語</option>
@@ -215,10 +216,13 @@
         <option value="hi">हिन्दी</option>
       </select>
     </div>
+    <div id="tr-device-badge" style="font-size:10.8px;color:#38bdf8;margin-bottom:6px">
+      📱 Đang nhận diện ngôn ngữ thiết bị &amp; âm thanh AI...
+    </div>
     <div class="bar-actions" style="margin-top:0">
-      <button class="primary" id="btn-tr-page" title="Bật/tắt dịch trang web hoặc báo hiện tại">🌍 Dịch trang</button>
-      <button id="btn-tr-read-article" title="Đọc thành tiếng từng đoạn bài báo đã dịch">🔊 Đọc bài báo</button>
-      <button id="btn-tr-video" title="Bật/tắt phụ đề song ngữ + lồng tiếng video">🎬 Lồng tiếng</button>
+      <button class="primary" id="btn-tr-video" title="Bắt trực tiếp âm thanh Video đang phát (Whisper AI) -> hiện phụ đề song ngữ + lồng tiếng theo ngôn ngữ thiết bị">🎙️ Nghe &amp; Lồng tiếng</button>
+      <button id="btn-tr-page" title="Bật/tắt dịch trang web hoặc báo hiện tại">🌍 Dịch trang</button>
+      <button id="btn-tr-read-article" title="Đọc thành tiếng từng đoạn bài báo đã dịch">🔊 Đọc bài</button>
     </div>
     <div style="display:flex;flex-direction:column;gap:4px;margin-top:7px;font-size:11px;color:#cbd5e1">
       <label style="display:flex;align-items:center;gap:5px;cursor:pointer">

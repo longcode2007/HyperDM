@@ -58,7 +58,7 @@ function loadSettings() {
       organizeByCategory: false,
       sendSocialCookies: true,
       autoReloadExtension: true,
-      trMyLang: "vi",
+      trMyLang: "device",
       trVoiceGender: "female",
       trAutoPage: true,
       trAutoVideo: true,
@@ -72,12 +72,13 @@ function loadSettings() {
       $("opt-pill").checked = cfg.showFloatingPill;
       $("opt-org").checked = cfg.organizeByCategory;
       $("opt-autoreload").checked = cfg.autoReloadExtension;
-      if ($("opt-tr-lang")) $("opt-tr-lang").value = cfg.trMyLang || "vi";
+      if ($("opt-tr-lang")) $("opt-tr-lang").value = cfg.trMyLang || "device";
       if ($("opt-tr-gender")) $("opt-tr-gender").value = cfg.trVoiceGender || "female";
       if ($("opt-tr-autopage")) $("opt-tr-autopage").checked = cfg.trAutoPage !== false;
       if ($("opt-tr-autovideo")) $("opt-tr-autovideo").checked = cfg.trAutoVideo !== false;
       if ($("opt-tr-mode")) $("opt-tr-mode").value = cfg.trDisplayMode || "bilingual";
       if ($("opt-tr-chat")) $("opt-tr-chat").checked = cfg.trAutoChat !== false;
+      loadDeviceTranslateInfo();
     }
   );
 }
@@ -564,8 +565,38 @@ $("btn-sg-check")?.addEventListener("click", () => {
   });
 });
 
+function loadDeviceTranslateInfo() {
+  chrome.runtime.sendMessage({ type: "HYPERTR_DEVICE_INFO" }, (res) => {
+    const badge = $("tr-device-badge");
+    if (!badge) return;
+    if (res?.ok) {
+      const asrTxt = res.asr_available ? "🎙️ Whisper AI nghe âm thanh sẵn sàng" : "🌐 Phụ đề trực tiếp";
+      badge.textContent = `📱 Thiết bị: ${res.device_lang_name || res.device_lang} • ${asrTxt}`;
+    } else {
+      badge.textContent = `📱 Tự động theo ngôn ngữ thiết bị (${(navigator.language || "vi").toUpperCase()})`;
+    }
+  });
+  if (currentTabId) {
+    chrome.runtime.sendMessage({ type: "HYPERTR_TAB_ASR_STATUS", tabId: currentTabId }, (st) => {
+      const btn = $("btn-tr-video");
+      if (!btn) return;
+      if (st?.ok && st.active) {
+        btn.textContent = "⏹ Dừng nghe Video";
+        btn.style.background = "linear-gradient(135deg,#ef4444,#dc2626)";
+      } else {
+        btn.textContent = "🎙️ Nghe & Lồng tiếng";
+        btn.style.background = "";
+      }
+    });
+  }
+}
+
 $("opt-tr-lang")?.addEventListener("change", (e) => {
-  chrome.storage.sync.set({ trMyLang: e.target.value }, () => setMsg(`🌐 Đã chọn ngôn ngữ dịch của bạn: ${e.target.value.toUpperCase()}`));
+  const val = e.target.value;
+  chrome.storage.sync.set({ trMyLang: val }, () => {
+    setMsg(val === "device" ? "📱 Đã bật tự chuyển ngôn ngữ phù hợp với thiết bị đang dùng!" : `🌐 Đã chọn ngôn ngữ dịch: ${val.toUpperCase()}`);
+    loadDeviceTranslateInfo();
+  });
 });
 $("opt-tr-gender")?.addEventListener("change", (e) => {
   chrome.storage.sync.set({ trVoiceGender: e.target.value }, () => setMsg("🔊 Đã đổi giọng đọc AI!"));
@@ -577,7 +608,7 @@ $("opt-tr-autopage")?.addEventListener("change", (e) => {
 });
 $("opt-tr-autovideo")?.addEventListener("change", (e) => {
   chrome.storage.sync.set({ trAutoVideo: e.target.checked }, () =>
-    setMsg(e.target.checked ? "🎬 Đã bật tự dịch phụ đề & lồng tiếng khi xem Video!" : "Đã tắt tự động lồng tiếng Video.")
+    setMsg(e.target.checked ? "🎬 Đã bật tự nhận diện âm thanh & lồng tiếng khi xem Video!" : "Đã tắt tự động lồng tiếng Video.")
   );
 });
 $("opt-tr-mode")?.addEventListener("change", (e) => {
@@ -604,9 +635,22 @@ $("btn-tr-read-article")?.addEventListener("click", () => {
 });
 $("btn-tr-video")?.addEventListener("click", () => {
   if (!currentTabId) return;
-  chrome.tabs.sendMessage(currentTabId, { type: "HYPERTR_TOGGLE_VIDEO_DUB" }, (res) => {
-    if (chrome.runtime.lastError || !res?.ok) setMsg("Hãy mở trang có video rồi thử lại.", true);
-    else setMsg(res.active ? "🔊 Đã bật Dịch phụ đề & Đọc lồng tiếng trực tiếp!" : "Đã tắt đọc lồng tiếng video.");
+  setMsg("🎙️ Đang kết nối bộ nhận diện âm thanh Video trực tiếp...");
+  chrome.runtime.sendMessage({ type: "HYPERTR_TOGGLE_TAB_ASR", tabId: currentTabId }, (res) => {
+    if (res?.ok) {
+      loadDeviceTranslateInfo();
+      setMsg(
+        res.active
+          ? `🎙️ Đang nghe âm thanh Video trực tiếp → hiện phụ đề & lồng tiếng (${(res.targetLang || "VI").toUpperCase()})!`
+          : "⏹ Đã tắt nhận diện âm thanh Video."
+      );
+      return;
+    }
+    // Fallback to in-page timed captions / Whisper URL ASR
+    chrome.tabs.sendMessage(currentTabId, { type: "HYPERTR_TOGGLE_VIDEO_DUB" }, (r2) => {
+      if (chrome.runtime.lastError || !r2?.ok) setMsg(res?.error || "Hãy mở trang có video rồi thử lại.", true);
+      else setMsg(r2.active ? "🔊 Đã bật nhận diện âm thanh & lồng tiếng Video!" : "Đã tắt đọc lồng tiếng video.");
+    });
   });
 });
 

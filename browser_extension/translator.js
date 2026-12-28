@@ -48,7 +48,7 @@
 
   let cfg = {
     trEnabled: true,
-    trMyLang: "vi",
+    trMyLang: "device",      // "device" = auto-match OS/browser language of the current device!
     trVoiceGender: "female",
     trAutoPage: true,        // Automatically detect & translate foreign webpages/news/social as you scroll
     trAutoVideo: true,       // Automatically translate subtitles + dub foreign videos when played
@@ -58,6 +58,26 @@
     trHighlightPopup: true,
     trExcludedHosts: [],
   };
+
+  let deviceLangCode = (() => {
+    try {
+      const langs = Array.isArray(navigator.languages) && navigator.languages.length ? navigator.languages : [navigator.language || "vi"];
+      const nonEn = langs.find((l) => l && !l.toLowerCase().startsWith("en"));
+      const raw = (nonEn || langs[0] || "vi").replace("_", "-").toLowerCase();
+      if (raw.startsWith("zh-tw") || raw.startsWith("zh-hk")) return "zh-TW";
+      if (raw.startsWith("zh")) return "zh-CN";
+      return raw.split("-")[0] || "vi";
+    } catch {
+      return "vi";
+    }
+  })();
+  let deviceLangName = deviceLangCode.toUpperCase();
+
+  function effectiveMyLang() {
+    const raw = String(cfg.trMyLang || "device").trim();
+    if (!raw || raw.toLowerCase() === "device" || raw.toLowerCase() === "auto") return deviceLangCode;
+    return raw;
+  }
 
   let audioPlayer = null;
   let pageDetectedLang = "";
@@ -72,15 +92,21 @@
   let articleQueue = [];
   let articleIdx = 0;
 
-  // Video Dubbing state
+  // Video Dubbing & Live Audio Recognition state
   let videoDubActive = false;
+  let tabAsrActive = false;
+  let inPageAsrRunning = false;
+  let inPageRecorder = null;
+  let inPageSliceTimer = null;
   let videoVoiceOn = true;
   let videoCues = [];
+  let videoModeLabel = "";
   let lastSpokenCueIdx = -1;
   let lastSpokenLiveText = "";
   let videoLoopId = null;
   let origVideoVol = 1.0;
   let autoDubTriggeredUrl = "";
+  let liveSubHideTimer = null;
 
   // Smart Chat state
   let activeInputEl = null;
@@ -242,7 +268,7 @@
     stopSpeaking();
 
     safeMsg(
-      { type: "HYPERTR_TTS", text: clean, lang: lang || cfg.trMyLang, gender: cfg.trVoiceGender },
+      { type: "HYPERTR_TTS", text: clean, lang: lang || effectiveMyLang(), gender: cfg.trVoiceGender },
       (res) => {
         if (res?.ok && res.audio_data_url) {
           audioPlayer = new Audio(res.audio_data_url);
@@ -260,7 +286,7 @@
     try {
       window.speechSynthesis?.cancel();
       const u = new SpeechSynthesisUtterance(text);
-      u.lang = lang || cfg.trMyLang || "vi-VN";
+      u.lang = lang || effectiveMyLang() || "vi-VN";
       u.rate = 1.06;
       u.onend = () => { if (onEnd) onEnd(); };
       u.onerror = () => { if (onEnd) onEnd(); };
@@ -346,7 +372,7 @@
         btn.className = "htr-inline-spk";
         btn.title = "Đọc đoạn này";
         btn.textContent = "🔊";
-        btn.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); speakText(tr, cfg.trMyLang); });
+        btn.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); speakText(tr, effectiveMyLang()); });
         el.appendChild(btn);
       } else {
         // bilingual
@@ -362,7 +388,7 @@
           sp.querySelector(".htr-inline-spk").addEventListener("click", (ev) => {
             ev.preventDefault();
             ev.stopPropagation();
-            speakText(tr, cfg.trMyLang);
+            speakText(tr, effectiveMyLang());
           });
           el.appendChild(sp);
         }
@@ -390,7 +416,7 @@
     const { el, text } = articleQueue[articleIdx++];
     el.classList.add("htr-reading-now");
     try { el.scrollIntoView({ behavior: "smooth", block: "center" }); } catch {}
-    speakText(text, cfg.trMyLang, () => {
+    speakText(text, effectiveMyLang(), () => {
       if (articleReading) setTimeout(readNextArticleParagraph, 260);
     });
   }
@@ -447,13 +473,13 @@
     const batch = pendingTransNodes.splice(0, 16);
     const texts = batch.map((b) => b.txt);
 
-    safeMsg({ type: "HYPERTR_BATCH", texts, target_lang: cfg.trMyLang }, (res) => {
+    safeMsg({ type: "HYPERTR_BATCH", texts, target_lang: effectiveMyLang() }, (res) => {
       if (!res?.ok || !Array.isArray(res.items)) return;
       res.items.forEach((item, idx) => {
         const b = batch[idx];
         if (!b || !item?.translated) return;
         const det = normLang(item.detected_lang);
-        const tgt = normLang(cfg.trMyLang);
+        const tgt = normLang(effectiveMyLang());
         if (det === tgt || item.translated.toLowerCase() === b.txt.toLowerCase()) return;
 
         b.el.dataset.htrOrig = b.txt;
@@ -477,7 +503,7 @@
     const txt = (el.innerText || el.textContent || "").trim();
     // Skip text already clearly in user's native script (e.g. Vietnamese on mixed pages)
     const quick = quickScriptDetect(txt);
-    if (quick && normLang(quick) === normLang(cfg.trMyLang)) {
+    if (quick && normLang(quick) === normLang(effectiveMyLang())) {
       el.setAttribute("data-htr-queued", "1");
       return;
     }
@@ -516,8 +542,8 @@
     const bar = ensureAutoBar();
     if (bar) {
       bar.querySelector("#htr-ab-lbl").textContent = detectedLangLabel
-        ? `🌐 Tự dịch (${detectedLangLabel} → ${cfg.trMyLang.toUpperCase()})`
-        : `🌐 Tự dịch → ${cfg.trMyLang.toUpperCase()}`;
+        ? `🌐 Tự dịch (${detectedLangLabel} → ${effectiveMyLang().toUpperCase()})`
+        : `🌐 Tự dịch → ${effectiveMyLang().toUpperCase()}`;
       bar.style.display = "inline-flex";
       updateAutoBarUI();
     }
@@ -552,7 +578,7 @@
 
   function autoDetectAndTranslatePage() {
     if (!cfg.trEnabled || !cfg.trAutoPage || isHostExcluded()) return;
-    const myNorm = normLang(cfg.trMyLang);
+    const myNorm = normLang(effectiveMyLang());
 
     // 1. Sample visible title + main paragraphs
     const sampleParts = [document.title || ""];
@@ -580,7 +606,7 @@
     }
 
     // Confirm via fast language probe
-    safeMsg({ type: "HYPERTR_TRANSLATE", text: sample.slice(0, 220), target_lang: cfg.trMyLang }, (res) => {
+    safeMsg({ type: "HYPERTR_TRANSLATE", text: sample.slice(0, 220), target_lang: effectiveMyLang() }, (res) => {
       if (!res?.ok) return;
       const det = normLang(res.detected_lang);
       pageDetectedLang = det;
@@ -604,7 +630,7 @@
     selPop.id = "htr-sel-pop";
     selPop.innerHTML = `
       <div class="htr-pop-row">
-        <button class="htr-btn pri" id="htr-sel-go">🌐 Dịch (${esc(cfg.trMyLang.toUpperCase())})</button>
+        <button class="htr-btn pri" id="htr-sel-go">🌐 Dịch (${esc(effectiveMyLang().toUpperCase())})</button>
         <button class="htr-btn" id="htr-sel-spk">🔊 Đọc</button>
         <button class="htr-btn" id="htr-sel-x">×</button>
       </div>
@@ -625,13 +651,13 @@
     const box = selPop.querySelector("#htr-sel-res");
     box.style.display = "block";
     box.innerHTML = `<span style="color:#94a3b8">⏳ Đang dịch...</span>`;
-    safeMsg({ type: "HYPERTR_TRANSLATE", text: lastSelText, target_lang: cfg.trMyLang }, (res) => {
+    safeMsg({ type: "HYPERTR_TRANSLATE", text: lastSelText, target_lang: effectiveMyLang() }, (res) => {
       if (!res?.ok) {
         box.innerHTML = `<span style="color:#f87171">Không dịch được lúc này.</span>`;
         return;
       }
       lastSelTranslated = res.translated;
-      lastSelLang = res.target_lang || cfg.trMyLang;
+      lastSelLang = res.target_lang || effectiveMyLang();
       box.innerHTML = `
         <div class="htr-pop-meta">${esc(res.detected_name || res.detected_lang)} → ${esc(res.target_name || res.target_lang)}</div>
         <div>${esc(res.translated)}</div>
@@ -654,7 +680,7 @@
       lastSelText = txt;
       lastSelTranslated = "";
       const pop = ensureSelPop();
-      pop.querySelector("#htr-sel-go").textContent = `🌐 Dịch (${cfg.trMyLang.toUpperCase()})`;
+      pop.querySelector("#htr-sel-go").textContent = `🌐 Dịch (${effectiveMyLang().toUpperCase()})`;
       pop.querySelector("#htr-sel-res").style.display = "none";
       const rect = sel.rangeCount ? sel.getRangeAt(0).getBoundingClientRect() : { left: e.clientX, top: e.clientY };
       pop.style.left = `${Math.max(10, Math.min(window.innerWidth - 370, rect.left))}px`;
@@ -683,9 +709,20 @@
         <button class="htr-btn pri" id="htr-vd-toggle">🌐 Dịch &amp; Đọc Video</button>
         <button class="htr-btn" id="htr-vd-voice" title="Bật / Tắt giọng đọc lồng tiếng" style="display:none">🔊 Lồng tiếng</button>
       `;
-      vidDubWrap.querySelector("#htr-vd-toggle").addEventListener("click", () => toggleVideoVoiceOver(true));
+      vidDubWrap.querySelector("#htr-vd-toggle").addEventListener("click", () => {
+        if (tabAsrActive) {
+          safeMsg({ type: "HYPERTR_STOP_TAB_ASR" });
+          tabAsrActive = false;
+          stopVideoVoiceOver();
+        } else {
+          toggleVideoVoiceOver(true);
+        }
+      });
       vidDubWrap.querySelector("#htr-vd-voice").addEventListener("click", () => {
         videoVoiceOn = !videoVoiceOn;
+        if (tabAsrActive) {
+          safeMsg({ type: "HYPERTR_SET_TAB_VOICE", speak: videoVoiceOn });
+        }
         if (!videoVoiceOn) {
           stopSpeaking();
           const v = findMainVideo();
@@ -701,16 +738,127 @@
     if (!vidDubWrap) return;
     const tBtn = vidDubWrap.querySelector("#htr-vd-toggle");
     const vBtn = vidDubWrap.querySelector("#htr-vd-voice");
-    if (videoDubActive) {
+    const tgtCode = effectiveMyLang().toUpperCase();
+    if (tabAsrActive) {
       tBtn.className = "htr-btn ok";
-      tBtn.textContent = `⏹ Đang dịch (${cfg.trMyLang.toUpperCase()})`;
+      tBtn.textContent = `⏹ 🎙️ Nghe âm thanh → ${tgtCode}`;
+      vBtn.style.display = "inline-block";
+      vBtn.textContent = videoVoiceOn ? "🔊 Lồng tiếng: BẬT" : "📝 Chỉ phụ đề";
+    } else if (videoDubActive) {
+      tBtn.className = "htr-btn ok";
+      tBtn.textContent = videoModeLabel
+        ? `⏹ ${videoModeLabel} (${tgtCode})`
+        : `⏹ Đang dịch → ${tgtCode}`;
       vBtn.style.display = "inline-block";
       vBtn.textContent = videoVoiceOn ? "🔊 Lồng tiếng: BẬT" : "📝 Chỉ phụ đề";
     } else {
       tBtn.className = "htr-btn pri";
-      tBtn.textContent = "🌐 Dịch & Đọc Video";
+      tBtn.textContent = `🎙️ Dịch & Lồng tiếng (${tgtCode})`;
       vBtn.style.display = "none";
     }
+  }
+
+  function stopInPageVideoAsr() {
+    inPageAsrRunning = false;
+    if (inPageSliceTimer) { clearTimeout(inPageSliceTimer); inPageSliceTimer = null; }
+    if (inPageRecorder && inPageRecorder.state !== "inactive") {
+      try { inPageRecorder.stop(); } catch {}
+    }
+    inPageRecorder = null;
+  }
+
+  function startInPageVideoAsr(v) {
+    if (!v || inPageAsrRunning || tabAsrActive) return false;
+    try {
+      const capFn = v.captureStream || v.mozCaptureStream;
+      if (typeof capFn !== "function") return false;
+      const stream = capFn.call(v);
+      const audioTracks = stream?.getAudioTracks?.() || [];
+      if (!audioTracks.length) return false;
+      const audioOnly = new MediaStream(audioTracks);
+      inPageAsrRunning = true;
+      videoModeLabel = "🎙️ Nghe Video";
+      updateVideoDubUI();
+
+      let busy = false;
+      const runChunk = () => {
+        if (!inPageAsrRunning || !videoDubActive) return;
+        const chunks = [];
+        let mime = "audio/webm;codecs=opus";
+        if (!MediaRecorder.isTypeSupported(mime)) mime = "audio/webm";
+        try {
+          inPageRecorder = new MediaRecorder(audioOnly, MediaRecorder.isTypeSupported(mime) ? { mimeType: mime } : undefined);
+        } catch {
+          stopInPageVideoAsr();
+          return;
+        }
+        inPageRecorder.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+        };
+        inPageRecorder.onstop = () => {
+          if (inPageAsrRunning && videoDubActive) runChunk();
+          if (!chunks.length || busy || v.paused) return;
+          const blob = new Blob(chunks, { type: mime });
+          if (blob.size < 1600) return;
+          busy = true;
+          const reader = new FileReader();
+          reader.onloadend = () => {
+            safeMsg(
+              {
+                type: "HYPERTR_ASR_CHUNK",
+                audio_b64: String(reader.result || ""),
+                target_lang: effectiveMyLang(),
+                gender: cfg.trVoiceGender,
+                include_tts: videoVoiceOn,
+                browser_locale: navigator.languages ? navigator.languages.join(",") : navigator.language,
+              },
+              (res) => {
+                busy = false;
+                if (!videoDubActive || !res?.ok || !res.has_speech) return;
+                showLiveSubtitleOverlay(res);
+                if (videoVoiceOn && !res.same_language && res.audio_data_url && !v.paused) {
+                  v.volume = Math.min(origVideoVol, 0.2);
+                  try {
+                    stopSpeaking();
+                    audioPlayer = new Audio(res.audio_data_url);
+                    audioPlayer.onended = () => { if (videoDubActive && v) v.volume = Math.min(1, origVideoVol); };
+                    audioPlayer.onerror = () => { if (videoDubActive && v) v.volume = Math.min(1, origVideoVol); };
+                    audioPlayer.play().catch(() => {});
+                  } catch {}
+                }
+              }
+            );
+          };
+          reader.readAsDataURL(blob);
+        };
+        try {
+          inPageRecorder.start();
+          inPageSliceTimer = setTimeout(() => {
+            if (inPageRecorder && inPageRecorder.state === "recording") {
+              try { inPageRecorder.stop(); } catch {}
+            }
+          }, 3800);
+        } catch {
+          stopInPageVideoAsr();
+        }
+      };
+      runChunk();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function showLiveSubtitleOverlay(data) {
+    ensureVideoDubUI();
+    vidSubBar.style.display = "block";
+    const srcTag = data.detected_lang ? `[${String(data.detected_lang).toUpperCase()} → ${String(data.target_lang || effectiveMyLang()).toUpperCase()}] ` : "";
+    vidSubBar.querySelector("#htr-sub-orig").textContent = data.same_language ? "" : `${srcTag}${data.original || ""}`;
+    vidSubBar.querySelector("#htr-sub-tr").textContent = data.translated || data.original || "";
+    if (liveSubHideTimer) clearTimeout(liveSubHideTimer);
+    liveSubHideTimer = setTimeout(() => {
+      if (vidSubBar && !videoCues.length) vidSubBar.style.display = "none";
+    }, 6500);
   }
 
   function findMainVideo() {
@@ -725,13 +873,15 @@
   function stopVideoVoiceOver() {
     videoDubActive = false;
     videoCues = [];
+    videoModeLabel = "";
     lastSpokenCueIdx = -1;
     lastSpokenLiveText = "";
+    stopInPageVideoAsr();
     if (videoLoopId) { clearInterval(videoLoopId); videoLoopId = null; }
     stopSpeaking();
     const v = findMainVideo();
     if (v) v.volume = Math.min(1, origVideoVol || 1);
-    if (vidSubBar) vidSubBar.style.display = "none";
+    if (vidSubBar && !tabAsrActive) vidSubBar.style.display = "none";
     updateVideoDubUI();
   }
 
@@ -742,21 +892,53 @@
     origVideoVol = v.volume || 1.0;
     videoVoiceOn = cfg.trVideoSpeak !== false;
     videoDubActive = true;
+    videoModeLabel = "⏳ Nhận diện âm thanh";
     vidDubWrap.style.display = "inline-flex";
     updateVideoDubUI();
 
-    safeMsg({ type: "HYPERTR_VIDEO_CAPTIONS", url: location.href, target_lang: cfg.trMyLang }, (res) => {
-      if (!videoDubActive) return;
-      if (res?.ok && Array.isArray(res.cues) && res.cues.length > 0) {
-        videoCues = res.cues;
-      } else {
+    const tgt = effectiveMyLang();
+    vidSubBar.style.display = "block";
+    vidSubBar.querySelector("#htr-sub-orig").textContent = "🎙️ Đang nhận diện âm thanh & phụ đề video...";
+    vidSubBar.querySelector("#htr-sub-tr").textContent = `Tự động chuyển sang ${deviceLangName || tgt.toUpperCase()} (ngôn ngữ thiết bị)`;
+
+    const directSrc = v.currentSrc && v.currentSrc.startsWith("http") && !v.currentSrc.startsWith("blob:") ? v.currentSrc : "";
+    safeMsg(
+      {
+        type: "HYPERTR_VIDEO_CAPTIONS",
+        url: location.href,
+        stream_url: directSrc,
+        target_lang: tgt,
+        browser_locale: navigator.languages ? navigator.languages.join(",") : navigator.language,
+      },
+      (res) => {
+        if (!videoDubActive) return;
+        if (res?.ok && Array.isArray(res.cues) && res.cues.length > 0) {
+          videoCues = res.cues;
+          videoModeLabel = res.mode === "whisper_asr" ? `🎙️ AI Nghe (${(res.source_lang || "").toUpperCase()})` : "📝 Phụ đề AI";
+          updateVideoDubUI();
+          if (res.same_language) {
+            // Video is already spoken in the user's device language -> show captions quietly without dubbing over!
+            videoVoiceOn = false;
+            updateVideoDubUI();
+          }
+          startVideoSyncLoop();
+          return;
+        }
         videoCues = [];
-        // Enable YouTube native CC automatically if available so live DOM cues flow!
+        // Enable YouTube native CC automatically if available
         const ccBtn = document.querySelector(".ytp-subtitles-button[aria-pressed='false']");
         if (ccBtn) ccBtn.click();
+        // Also start direct in-page video audio recognition if CORS allows!
+        const startedLocalAsr = startInPageVideoAsr(v);
+        if (!startedLocalAsr) {
+          videoModeLabel = "📝 Phụ đề trực tiếp";
+          updateVideoDubUI();
+          vidSubBar.querySelector("#htr-sub-orig").textContent = "💡 Video khóa CORS / không có phụ đề sẵn";
+          vidSubBar.querySelector("#htr-sub-tr").textContent = "Bấm biểu tượng HyperDM trên thanh trình duyệt → [🎙️ Nghe & Lồng tiếng Video] để nhận diện âm thanh trực tiếp!";
+        }
+        startVideoSyncLoop();
       }
-      startVideoSyncLoop();
-    });
+    );
   }
 
   function toggleVideoVoiceOver(manual = true) {
@@ -774,7 +956,7 @@
     vidSubBar.querySelector("#htr-sub-tr").textContent = translatedText;
     if (videoVoiceOn && !v.paused) {
       v.volume = Math.min(origVideoVol, 0.2);
-      speakText(translatedText, cfg.trMyLang, () => {
+      speakText(translatedText, effectiveMyLang(), () => {
         if (videoDubActive && v) v.volume = Math.min(1, origVideoVol);
       });
     }
@@ -826,7 +1008,7 @@
           speakVideoSubtitle(v, "", liveTxt);
           return;
         }
-        safeMsg({ type: "HYPERTR_TRANSLATE", text: liveTxt, target_lang: cfg.trMyLang }, (res) => {
+        safeMsg({ type: "HYPERTR_TRANSLATE", text: liveTxt, target_lang: effectiveMyLang() }, (res) => {
           if (!videoDubActive || !res?.ok) return;
           speakVideoSubtitle(v, liveTxt, res.translated);
         });
@@ -853,7 +1035,7 @@
       ).replace(/\s*-\s*YouTube$/, "").trim();
       if (titleSample.length < 4) return;
 
-      const myNorm = normLang(cfg.trMyLang);
+      const myNorm = normLang(effectiveMyLang());
       const qLang = normLang(quickScriptDetect(titleSample));
       if (qLang && qLang === myNorm) return; // Already user's native language!
 
@@ -862,7 +1044,7 @@
         startVideoVoiceOver();
         return;
       }
-      safeMsg({ type: "HYPERTR_TRANSLATE", text: titleSample.slice(0, 140), target_lang: cfg.trMyLang }, (res) => {
+      safeMsg({ type: "HYPERTR_TRANSLATE", text: titleSample.slice(0, 140), target_lang: effectiveMyLang() }, (res) => {
         if (!res?.ok) return;
         const det = normLang(res.detected_lang);
         if (det && det !== myNorm && !videoDubActive) {
@@ -1045,7 +1227,7 @@
         type: "HYPERTR_CHAT",
         my_text: text,
         peer_messages: peerMsgs,
-        my_lang: cfg.trMyLang,
+        my_lang: effectiveMyLang(),
         override_target: manualPeerOverride,
       },
       (res) => {
@@ -1145,7 +1327,40 @@
       sendResponse({ ok: true, active: videoDubActive });
       return;
     }
+    if (msg.type === "HYPERTR_LIVE_SUB") {
+      showLiveSubtitleOverlay(msg);
+      sendResponse({ ok: true });
+      return;
+    }
+    if (msg.type === "HYPERTR_TAB_ASR_STATE") {
+      tabAsrActive = !!msg.active;
+      if (tabAsrActive) {
+        stopVideoVoiceOver();
+        videoVoiceOn = msg.speak !== false;
+        ensureVideoDubUI();
+        vidDubWrap.style.display = "inline-flex";
+        vidSubBar.style.display = "block";
+        vidSubBar.querySelector("#htr-sub-orig").textContent = "🎙️ Đang nghe trực tiếp âm thanh Video...";
+        vidSubBar.querySelector("#htr-sub-tr").textContent = `Tự động hiện phụ đề & lồng tiếng sang ${deviceLangName || effectiveMyLang().toUpperCase()}`;
+        updateVideoDubUI();
+      } else {
+        if (vidSubBar && !videoDubActive) vidSubBar.style.display = "none";
+        updateVideoDubUI();
+      }
+      sendResponse({ ok: true });
+      return;
+    }
   });
+
+  function syncDeviceLangInfo(cb) {
+    safeMsg({ type: "HYPERTR_DEVICE_INFO" }, (res) => {
+      if (res?.ok && res.device_lang) {
+        deviceLangCode = res.device_lang;
+        deviceLangName = res.device_lang_name || res.device_lang.toUpperCase();
+      }
+      if (cb) cb();
+    });
+  }
 
   function loadCfg(isInit = false) {
     try {
@@ -1153,7 +1368,7 @@
         if (chrome.runtime.lastError) return;
         cfg = { ...cfg, ...res };
         if (isInit) {
-          setTimeout(autoDetectAndTranslatePage, 750);
+          syncDeviceLangInfo(() => setTimeout(autoDetectAndTranslatePage, 500));
         } else if (!cfg.trAutoPage && pageAutoRunning) {
           stopAutoPageTranslation(true);
           if (autoBar) autoBar.style.display = "none";

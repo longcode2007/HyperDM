@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Optional, Set
 
-from fastapi import Body, FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import Body, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -29,9 +29,11 @@ from .sync_manager import SyncManager
 from .translator import (
     WORLD_LANGUAGES,
     create_dubbed_video,
+    detect_device_language,
     extract_and_translate_video_captions,
     smart_chat_translate,
     synthesize_tts_mp3,
+    transcribe_and_translate_audio_chunk,
     translate_batch,
     translate_text,
 )
@@ -771,19 +773,46 @@ async def guard_snapshot(filename: str):
     return FileResponse(str(fp), media_type="image/jpeg")
 
 
-# --- HyperTranslate Global API (100+ Languages, Neural TTS, Bilingual Chat, Video Dubbing) ---
+# --- HyperTranslate Global API (100+ Languages, Neural TTS, Device Language, Audio ASR, Bilingual Chat, Video Dubbing) ---
 @app.get("/api/translate/languages")
 async def translate_languages():
-    return {"languages": WORLD_LANGUAGES}
+    return {"languages": WORLD_LANGUAGES, "device": detect_device_language()}
+
+
+@app.get("/api/translate/device-info")
+async def translate_device_info(request: Request, locale: Optional[str] = Query(default=None)):
+    bl = locale or request.headers.get("accept-language")
+    return detect_device_language(browser_locale=bl)
+
+
+@app.post("/api/translate/asr-chunk")
+async def translate_asr_chunk_api(request: Request, payload: dict = Body(...)):
+    try:
+        raw_b64 = str(payload.get("audio_b64") or "").strip()
+        if not raw_b64:
+            raise ValueError("Thiếu dữ liệu âm thanh video.")
+        audio_bytes = decode_data_url_or_b64(raw_b64)
+        bl = str(payload.get("browser_locale") or request.headers.get("accept-language") or "")
+        return await transcribe_and_translate_audio_chunk(
+            audio_bytes=audio_bytes,
+            target_lang=str(payload.get("target_lang") or "device"),
+            gender=str(payload.get("gender") or "female"),
+            include_tts=bool(payload.get("include_tts", True)),
+            browser_locale=bl or None,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.post("/api/translate/text")
-async def translate_text_api(payload: dict = Body(...)):
+async def translate_text_api(request: Request, payload: dict = Body(...)):
     try:
+        bl = str(payload.get("browser_locale") or request.headers.get("accept-language") or "")
         return await translate_text(
             text=str(payload.get("text") or ""),
-            target_lang=str(payload.get("target_lang") or "vi"),
+            target_lang=str(payload.get("target_lang") or "device"),
             source_lang=str(payload.get("source_lang") or "auto"),
+            browser_locale=bl or None,
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -835,23 +864,31 @@ async def translate_tts_api(payload: dict = Body(...)):
 
 
 @app.post("/api/translate/video-captions")
-async def translate_video_captions_api(payload: dict = Body(...)):
+async def translate_video_captions_api(request: Request, payload: dict = Body(...)):
     try:
+        bl = str(payload.get("browser_locale") or request.headers.get("accept-language") or "")
         return await extract_and_translate_video_captions(
             url=str(payload.get("url") or "").strip(),
-            target_lang=str(payload.get("target_lang") or "vi"),
+            target_lang=str(payload.get("target_lang") or "device"),
+            stream_url=str(payload.get("stream_url") or "").strip() or None,
+            max_asr_seconds=int(payload.get("max_asr_seconds") or 180),
+            browser_locale=bl or None,
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.post("/api/translate/dub-video")
-async def translate_dub_video_api(payload: dict = Body(...)):
+async def translate_dub_video_api(request: Request, payload: dict = Body(...)):
     try:
+        bl = str(payload.get("browser_locale") or request.headers.get("accept-language") or "")
+        tgt = str(payload.get("target_lang") or "device")
+        if tgt.lower() in ("device", "auto", ""):
+            tgt = detect_device_language(browser_locale=bl or None)["device_lang"]
         return await create_dubbed_video(
             url=str(payload.get("url") or "").strip(),
             save_dir=manager.get_settings().download_dir,
-            target_lang=str(payload.get("target_lang") or "vi"),
+            target_lang=tgt,
             gender=str(payload.get("gender") or "female"),
             max_cues=int(payload.get("max_cues") or 45),
         )
