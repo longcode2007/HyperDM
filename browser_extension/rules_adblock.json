@@ -128,5 +128,15 @@
   {"id": 127, "priority": 1, "action": {"type": "block"}, "condition": {"urlFilter": "||adtrue.com^", "resourceTypes": ["script", "image", "sub_frame", "xmlhttprequest", "other"]}},
   {"id": 128, "priority": 1, "action": {"type": "block"}, "condition": {"urlFilter": "||vads.net.vn^", "resourceTypes": ["script", "image", "sub_frame", "xmlhttprequest", "media", "other"]}},
   {"id": 129, "priority": 1, "action": {"type": "block"}, "condition": {"urlFilter": "||adnetwork.vn^", "resourceTypes": ["script", "image", "sub_frame", "xmlhttprequest", "other"]}},
-  {"id": 130, "priority": 1, "action": {"type": "block"}, "condition": {"urlFilter": "||mediavoice.com^", "resourceTypes": ["script", "image", "sub_frame", "xmlhttprequest", "other"]}}
+  {"id": 130, "priority": 1, "action": {"type": "block"}, "condition": {"urlFilter": "||mediavoice.com^", "resourceTypes": ["script", "image", "sub_frame", "xmlhttprequest", "other"]}},
+  {"id": 131, "priority": 1, "action": {"type": "block"}, "condition": {"urlFilter": "||youtube.com/youtubei/v1/player/ad_break*", "resourceTypes": ["xmlhttprequest", "script", "other"]}},
+  {"id": 132, "priority": 1, "action": {"type": "block"}, "condition": {"urlFilter": "||youtube.com/api/stats/atr*", "resourceTypes": ["xmlhttprequest", "ping", "image", "other"]}},
+  {"id": 133, "priority": 1, "action": {"type": "block"}, "condition": {"urlFilter": "||youtube.com/pcs/activeview*", "resourceTypes": ["xmlhttprequest", "ping", "image", "other"]}},
+  {"id": 134, "priority": 1, "action": {"type": "block"}, "condition": {"urlFilter": "||googlevideo.com/initplayback*&oad=*", "resourceTypes": ["xmlhttprequest", "media", "other"]}},
+  {"id": 135, "priority": 1, "action": {"type": "block"}, "condition": {"urlFilter": "||googlevideo.com/videoplayback*&oad=*", "resourceTypes": ["xmlhttprequest", "media", "other"]}},
+  {"id": 136, "priority": 1, "action": {"type": "block"}, "condition": {"urlFilter": "||google.com/pagead/*", "resourceTypes": ["script", "image", "sub_frame", "xmlhttprequest", "ping", "other"]}},
+  {"id": 137, "priority": 1, "action": {"type": "block"}, "condition": {"urlFilter": "||static.doubleclick.net^", "resourceTypes": ["script", "image", "sub_frame", "xmlhttprequest", "other"]}},
+  {"id": 138, "priority": 1, "action": {"type": "block"}, "condition": {"urlFilter": "||s0.2mdn.net^", "resourceTypes": ["script", "image", "sub_frame", "xmlhttprequest", "media", "other"]}},
+  {"id": 139, "priority": 1, "action": {"type": "block"}, "condition": {"urlFilter": "||youtube.com/get_video_info*&adformat=*", "resourceTypes": ["xmlhttprequest", "other"]}},
+  {"id": 140, "priority": 1, "action": {"type": "block"}, "condition": {"urlFilter": "||ytimg.com/generate_204*ad*", "resourceTypes": ["xmlhttprequest", "ping", "image", "other"]}}
 ]

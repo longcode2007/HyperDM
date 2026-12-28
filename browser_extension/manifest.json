@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "HyperDM — Tải Siêu Tốc, Chặn QC, Chống Lừa Đảo & Dịch Đa Ngôn Ngữ",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "Extension sạch đồng bộ HyperDM.exe: tải video MXH chuẩn IDM, chặn QC & giả mạo, TỰ ĐỘNG nhận diện âm thanh video (Whisper AI) hiện phụ đề & lồng tiếng phù hợp ngôn ngữ thiết bị, tự dịch web/báo & chat 2 chiều.",
   "permissions": [
     "contextMenus",

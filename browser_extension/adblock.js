@@ -156,8 +156,23 @@
     .ytp-ad-overlay-container,
     .ytp-ad-message-container,
     .ytp-ad-module .ytp-ad-text-overlay,
+    .ytp-ad-action-interstitial,
+    .ytp-ad-action-interstitial-background-container,
+    .ytp-ad-player-overlay-layout,
+    .ytp-ad-player-overlay-instream-info,
+    .ytp-ad-player-overlay-flyout-cta,
+    .ytp-ad-survey-player-overlay-layout,
+    .ytp-ad-visit-advertiser-button,
+    .ytp-ad-image-overlay,
+    .ytp-ad-progress-list,
+    .ytp-ad-preview-container,
+    .ytp-suggested-action,
+    .video-ads.ytp-ad-module,
     ytd-engagement-panel-section-list-renderer[target-id="engagement-panel-ads"] {
       display: none !important;
+      visibility: hidden !important;
+      opacity: 0 !important;
+      pointer-events: none !important;
     }
   `;
 
@@ -293,49 +308,95 @@
     }
   }
 
+  function forceClickElement(el) {
+    if (!el) return;
+    try {
+      const opts = { bubbles: true, cancelable: true, view: window };
+      el.dispatchEvent(new PointerEvent("pointerdown", opts));
+      el.dispatchEvent(new MouseEvent("mousedown", opts));
+      el.dispatchEvent(new PointerEvent("pointerup", opts));
+      el.dispatchEvent(new MouseEvent("mouseup", opts));
+      el.dispatchEvent(new MouseEvent("click", opts));
+      el.click();
+    } catch {
+      try { el.click(); } catch {}
+    }
+  }
+
   function handleYouTubePlayerAds() {
     if (!isActive || !state.adblockSocial || !HOST.endsWith("youtube.com")) return;
     const player = document.querySelector(".html5-video-player");
     if (!player) return;
 
-    // Auto-click skip ad buttons & overlay close buttons immediately
+    // 1. Immediately click ANY YouTube skip/dismiss ad button (even inside hidden .ytp-ad-module!)
     const skipSelectors = [
       ".ytp-skip-ad-button",
       ".ytp-ad-skip-button",
       ".ytp-ad-skip-button-modern",
+      ".ytp-ad-skip-button-slot button",
+      "button[id^='skip-button']",
       ".ytp-ad-overlay-close-button",
     ];
+    let clickedSkip = false;
     for (const sel of skipSelectors) {
-      const btn = player.querySelector(sel);
-      if (btn && btn.offsetParent !== null) {
-        btn.click();
-        reportBlocked(1);
-      }
+      player.querySelectorAll(sel).forEach((btn) => {
+        forceClickElement(btn);
+        clickedSkip = true;
+      });
     }
+    if (!clickedSkip) {
+      player.querySelectorAll("button").forEach((btn) => {
+        const t = (btn.textContent || btn.getAttribute("aria-label") || "").trim();
+        if (/^(?:bỏ qua|bỏ qua quảng cáo|skip|skip ad|skip ads)$/i.test(t)) {
+          forceClickElement(btn);
+          clickedSkip = true;
+        }
+      });
+    }
+    if (clickedSkip) reportBlocked(1);
 
-    // If an ad is currently playing inside player, mute & accelerate through it cleanly
-    if (player.classList.contains("ad-showing") || player.classList.contains("ad-interrupting")) {
-      const v = player.querySelector("video");
+    // 2. Detect ANY in-stream ad OR War-Thunder-style post-ad interstitial end-card!
+    const hasInterstitial = Boolean(
+      player.querySelector(".ytp-ad-action-interstitial, .ytp-ad-player-overlay-layout, .ytp-ad-survey-player-overlay-layout")
+    );
+    const isAdShowing =
+      player.classList.contains("ad-showing") ||
+      player.classList.contains("ad-interrupting") ||
+      hasInterstitial;
+
+    const v = player.querySelector("video");
+    if (isAdShowing) {
       if (v) {
         if (!v.muted) {
           v.dataset.hsWasUnmuted = "1";
           v.muted = true;
         }
         try {
-          if (Number.isFinite(v.duration) && v.duration > 0 && v.duration < 180) {
-            v.currentTime = Math.max(v.currentTime, v.duration - 0.1);
-          } else {
-            v.playbackRate = 16;
+          if (Number.isFinite(v.duration) && v.duration > 0 && v.duration < 300) {
+            v.currentTime = Math.max(v.currentTime, v.duration - 0.05);
           }
+          v.playbackRate = 16;
+          if (v.paused) v.play().catch(() => {});
         } catch {}
       }
-    } else {
-      const v = player.querySelector("video");
-      if (v && v.dataset.hsWasUnmuted === "1") {
-        delete v.dataset.hsWasUnmuted;
-        v.muted = false;
-        if (v.playbackRate > 4) v.playbackRate = 1;
-      }
+      // Remove interstitial backdrop nodes if stuck after ad ends
+      player.querySelectorAll(".ytp-ad-action-interstitial, .ytp-ad-action-interstitial-background-container").forEach((n) => {
+        n.style.setProperty("display", "none", "important");
+      });
+    } else if (v && v.dataset.hsWasUnmuted === "1") {
+      delete v.dataset.hsWasUnmuted;
+      v.muted = false;
+      if (v.playbackRate > 4) v.playbackRate = 1;
+    }
+
+    // 3. Auto-dismiss YouTube anti-adblock enforcement popup if it ever appears
+    const enf = document.querySelector("ytd-enforcement-message-view-model");
+    if (enf) {
+      const dlg = enf.closest("tp-yt-paper-dialog") || enf;
+      dlg.remove();
+      document.querySelectorAll("tp-yt-iron-overlay-backdrop").forEach((b) => b.remove());
+      if (v && v.paused) v.play().catch(() => {});
+      reportBlocked(1);
     }
   }
 
@@ -558,7 +619,7 @@
       observer.observe(document.documentElement, { childList: true, subtree: true });
     }
     if (HOST.endsWith("youtube.com") && !ytInterval) {
-      ytInterval = setInterval(handleYouTubePlayerAds, 450);
+      ytInterval = setInterval(handleYouTubePlayerAds, 90);
     }
   }
 
