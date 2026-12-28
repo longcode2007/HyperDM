@@ -707,9 +707,14 @@ async def _test_hyper_translate() -> str:
     assert restore_terminology(sh, tmap) == "Windows 11 Dark Mode UI"
     nat = polish_natural_vietnamese("Vì vậy nếu các bạn thích những video như thế này thì xin vui lòng đừng quên nhấn nút đăng ký.", style="dialogue")
     assert "xin vui lòng" not in nat.lower() and "bấm đăng ký" in nat.lower()
+
+    # 7. Step 4 BGM Preservation Dynamic Filter check
+    from .audio_context import build_bgm_preservation_filter
+    bgm_f = build_bgm_preservation_filter([(1.0, 4.5), (8.0, 12.0)], preserve_bgm=True)
+    assert "stereotools=" in bgm_f and "between(t," in bgm_f
     return (
         f"Thiết bị={dev['device_lang_name']} | Giọng={asr.get('voice')} | "
-        f"Ngữ cảnh Hát/Nhạc + Dịch tự nhiên không AI-hóa OK"
+        f"Ngữ cảnh Hát/Nhạc + Dịch tự nhiên + Tách BGM động & Clone giọng OK"
     )
 
 

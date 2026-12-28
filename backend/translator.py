@@ -28,7 +28,9 @@ import yt_dlp
 from .audio_context import (
     analyze_audio_context,
     annotate_video_cues_with_audio_context,
+    build_bgm_preservation_filter,
     detect_text_music_hint,
+    extract_best_speaker_reference_wav,
     pick_contextual_voice,
 )
 from .context_translator import (
@@ -776,11 +778,14 @@ def _pick_vieneu_voice_id(gender: str = "female", voice_name: Optional[str] = No
     return "Hải Đăng" if (gender or "").lower() == "male" else "Trúc Ly"
 
 
-def _synthesize_vieneu_mp3_sync(text: str, voice_id: str) -> tuple[bytes, int]:
-    """Generate authentic 48kHz Vietnamese speech offline on CPU (VieNeu-TTS v3-Turbo INT8) -> compact MP3."""
+def _synthesize_vieneu_mp3_sync(text: str, voice_id: str, ref_audio_path: Optional[str] = None) -> tuple[bytes, int]:
+    """Generate authentic 48kHz Vietnamese speech offline on CPU (preset OR zero-shot video voice cloning!) -> MP3."""
     tts = _get_vieneu_tts()
     with _VIENEU_INFER_LOCK:
-        wav = tts.infer(text=text, voice=voice_id)
+        if ref_audio_path and os.path.isfile(ref_audio_path):
+            wav = tts.infer(text=text, ref_audio=str(ref_audio_path), denoise=True)
+        else:
+            wav = tts.infer(text=text, voice=voice_id)
     arr = np.asarray(wav, dtype=np.float32)
     if arr.ndim > 1:
         arr = arr.mean(axis=1)
@@ -813,6 +818,7 @@ async def synthesize_tts_mp3(
     rate: str = "+12%",
     engine: str = "auto",
     voice_name: Optional[str] = None,
+    ref_audio_path: Optional[str] = None,
 ) -> dict[str, Any]:
     """
     Generate silky-smooth studio speech + exact millisecond word timings!
@@ -844,8 +850,9 @@ async def synthesize_tts_mp3(
     vieneu_id = _pick_vieneu_voice_id(gkey, voice_name) if use_vieneu else ""
     rate_clean = rate if re.match(r"^[+-]\d{1,2}%$", str(rate or "")) else "+12%"
 
+    ref_tag = Path(ref_audio_path).name if (ref_audio_path and os.path.isfile(ref_audio_path)) else ""
     key_hash = hashlib.sha256(
-        f"v4|{eng_raw}|{vieneu_id}|{norm_lang}|{gkey}|{rate_clean}|{clean}".encode("utf-8")
+        f"v4|{eng_raw}|{vieneu_id}|{ref_tag}|{norm_lang}|{gkey}|{rate_clean}|{clean}".encode("utf-8")
     ).hexdigest()[:20]
     cache_fp = TTS_CACHE_DIR / f"tts4_{key_hash}.mp3"
     meta_fp = TTS_CACHE_DIR / f"tts4_{key_hash}.json"
@@ -855,7 +862,7 @@ async def synthesize_tts_mp3(
     used_voice = native_voice
     real_dur_ms = 0
 
-    if cache_fp.is_file() and cache_fp.stat().st_size > 200 and meta_fp.is_file():
+    if not ref_tag and cache_fp.is_file() and cache_fp.stat().st_size > 200 and meta_fp.is_file():
         try:
             mp3_bytes = cache_fp.read_bytes()
             meta = _json.loads(meta_fp.read_text(encoding="utf-8"))
@@ -866,14 +873,14 @@ async def synthesize_tts_mp3(
             mp3_bytes = b""
 
     if not mp3_bytes:
-        # Tier 0 (Vietnamese Authentic 48kHz Human Voice): VieNeu-TTS v3-Turbo INT8 (Offline ONNX CPU)
+        # Tier 0 (Vietnamese Authentic 48kHz Human Voice OR Cloned Video Voice): VieNeu-TTS v3-Turbo INT8
         if use_vieneu:
             try:
                 loop = asyncio.get_running_loop()
                 mp3_bytes, real_dur_ms = await loop.run_in_executor(
-                    None, _synthesize_vieneu_mp3_sync, clean, vieneu_id
+                    None, _synthesize_vieneu_mp3_sync, clean, vieneu_id, ref_audio_path
                 )
-                used_voice = f"VieNeu-{vieneu_id}"
+                used_voice = "VieNeu-Clone" if ref_tag else f"VieNeu-{vieneu_id}"
                 word_timings = _estimate_word_timings(clean, real_dur_ms)
             except Exception:
                 mp3_bytes = b""
@@ -1525,31 +1532,41 @@ async def extract_and_translate_video_captions(
 async def create_dubbed_video(
     url: str,
     save_dir: str,
-    target_lang: str = "vi",
+    target_lang: str = "device",
     gender: str = "female",
     max_cues: int = 45,
+    preserve_bgm: bool = True,
+    clone_video_voice: bool = False,
+    style: str = "auto",
+    region: str = "bac",
 ) -> dict[str, Any]:
     """
-    Download a social/web video, extract & translate its captions to target_lang,
-    synthesize Microsoft Neural TTS voice-over, and mix cleanly over ducked original audio into an MP4!
+    Studio Video Dubbing Pipeline (Step 4):
+    1) Extracts/recognizes captions with Audio Context (Music/Singing vs Male/Female Dialogue) & Context Translation
+    2) Optionally clones the real speaker's voice from 5s of the video using VieNeu-TTS 48kHz ONNX!
+    3) Mixes Vietnamese voice-over over a BGM/SFX-preserved stereo bed (100% original music during songs/pauses,
+       center-vocal-attenuated stereo bed during dialogue!) into a crisp MP4!
     """
     ffmpeg = get_ffmpeg_path()
     if not ffmpeg:
         raise RuntimeError("Không tìm thấy FFmpeg để ghép lồng tiếng video.")
 
-    cap_data = await extract_and_translate_video_captions(url, target_lang=target_lang)
+    cap_data = await extract_and_translate_video_captions(url, target_lang=target_lang, region=region, style=style)
     cues = cap_data["cues"][:max_cues]
     title_safe = sanitize_filename(cap_data["title"], fallback="dubbed_video")
     tgt = cap_data["target_lang"]
+    skipped_music = sum(1 for c in cues if c.get("skip_dub"))
 
     loop = asyncio.get_running_loop()
     os.makedirs(save_dir, exist_ok=True)
-    out_mp4 = Path(save_dir) / f"{title_safe}_dub_{tgt}.mp4"
+    suffix = f"_dub_{tgt}_clone" if clone_video_voice else f"_dub_{tgt}"
+    out_mp4 = Path(save_dir) / f"{title_safe}{suffix}.mp4"
     i = 1
     while out_mp4.exists():
-        out_mp4 = Path(save_dir) / f"{title_safe}_dub_{tgt} ({i}).mp4"
+        out_mp4 = Path(save_dir) / f"{title_safe}{suffix} ({i}).mp4"
         i += 1
 
+    cloned_used = False
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
         vid_tmpl = str(tmp_path / "src.%(ext)s")
@@ -1577,9 +1594,22 @@ async def create_dubbed_video(
 
         src_video = await loop.run_in_executor(None, _dl_src)
 
-        # Synthesize contextual TTS segments (skipping music/singing cues & matching Male/Female voices!)
+        # Optional Step 4: Extract clean 5s reference clip of the video's real speaker for VieNeu zero-shot voice cloning!
+        ref_wav_path: Optional[str] = None
+        if clone_video_voice and HAS_VIENEU_TTS and tgt == "vi":
+            ref_wav_path = await loop.run_in_executor(
+                None,
+                extract_best_speaker_reference_wav,
+                src_video,
+                cues,
+                str(tmp_path / "speaker_ref.wav"),
+                ffmpeg,
+            )
+            cloned_used = bool(ref_wav_path)
+
+        # Synthesize contextual TTS segments (skipping music/singing cues & matching Male/Female or Cloned Video Voice!)
         sem = asyncio.Semaphore(1 if (HAS_VIENEU_TTS and tgt == "vi") else 3)
-        seg_entries: list[tuple[float, Path]] = []
+        seg_entries: list[tuple[float, float, Path]] = []
 
         async def _synth_one(idx: int, cue: dict[str, Any]) -> None:
             if cue.get("skip_dub"):
@@ -1591,22 +1621,29 @@ async def create_dubbed_video(
                     gender=cue.get("speaker_gender") or gender,
                     rate="+12%",
                     voice_name=cue.get("voice_name") or None,
+                    ref_audio_path=ref_wav_path,
                 )
                 fp = tmp_path / f"seg_{idx:03d}.mp3"
                 fp.write_bytes(tts["audio_bytes"])
-                seg_entries.append((float(cue["start"]), fp))
+                st = float(cue["start"])
+                en = max(float(cue.get("end", st + 2.0)), st + (tts.get("duration_ms", 2000) / 1000.0))
+                seg_entries.append((st, en, fp))
 
         await asyncio.gather(*(_synth_one(idx, c) for idx, c in enumerate(cues)))
         seg_entries.sort(key=lambda x: x[0])
 
-        # Build FFmpeg filter_complex: duck original audio to 18%, delay each TTS cue to its timestamp, amix!
+        if not seg_entries:
+            raise RuntimeError("Toàn bộ đoạn video là nhạc/hát nên không cần lồng tiếng đè.")
+
+        # Build FFmpeg filter_complex with Studio BGM/SFX Preservation + Dynamic Per-Cue Ducking!
         cmd = [ffmpeg, "-y", "-i", src_video]
-        for _, fp in seg_entries:
+        for _, _, fp in seg_entries:
             cmd.extend(["-i", str(fp)])
 
-        filter_parts = ["[0:a]volume=0.18[orig_bg]"]
+        dub_windows = [(st, en) for st, en, _ in seg_entries]
+        filter_parts = [build_bgm_preservation_filter(dub_windows, preserve_bgm=preserve_bgm)]
         mix_inputs = ["[orig_bg]"]
-        for idx, (start_sec, _) in enumerate(seg_entries):
+        for idx, (start_sec, _, _) in enumerate(seg_entries):
             delay_ms = max(0, int(start_sec * 1000))
             in_idx = idx + 1
             filter_parts.append(f"[{in_idx}:a]adelay={delay_ms}|{delay_ms},volume=1.35[tts{idx}]")
@@ -1628,21 +1665,35 @@ async def create_dubbed_video(
         def _run_mix() -> None:
             proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             if proc.returncode != 0:
-                # Fallback if source video has no audio stream -> map only TTS mix!
+                # Fallback if source audio is mono (stereotools needs stereo) or silent -> clean dynamic duck / TTS mix!
                 cmd2 = [ffmpeg, "-y", "-i", src_video]
-                for _, fp in seg_entries:
+                for _, _, fp in seg_entries:
                     cmd2.extend(["-i", str(fp)])
-                fp2 = []
-                m2 = []
-                for idx, (start_sec, _) in enumerate(seg_entries):
+                fp2 = [build_bgm_preservation_filter(dub_windows, preserve_bgm=False)]
+                m2 = ["[orig_bg]"]
+                for idx, (start_sec, _, _) in enumerate(seg_entries):
                     delay_ms = max(0, int(start_sec * 1000))
-                    fp2.append(f"[{idx + 1}:a]adelay={delay_ms}|{delay_ms}[tts{idx}]")
+                    fp2.append(f"[{idx + 1}:a]adelay={delay_ms}|{delay_ms},volume=1.35[tts{idx}]")
                     m2.append(f"[tts{idx}]")
-                fp2.append(f"{''.join(m2)}amix=inputs={len(m2)}:duration=longest:normalize=0[aout]")
-                cmd2.extend(["-filter_complex", ";".join(fp2), "-map", "0:v:0", "-map", "[aout]", "-c:v", "copy", "-c:a", "aac", "-shortest", str(out_mp4)])
+                fp2.append(f"{''.join(m2)}amix=inputs={len(m2)}:duration=first:dropout_transition=2:normalize=0[aout]")
+                cmd2.extend(["-filter_complex", ";".join(fp2), "-map", "0:v:0", "-map", "[aout]", "-c:v", "copy", "-c:a", "aac", str(out_mp4)])
                 p2 = subprocess.run(cmd2, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
                 if p2.returncode != 0:
-                    raise RuntimeError(p2.stderr.decode("utf-8", errors="ignore")[-300:])
+                    # Final fallback if video has no original audio track at all
+                    cmd3 = [ffmpeg, "-y", "-i", src_video]
+                    for _, _, fp in seg_entries:
+                        cmd3.extend(["-i", str(fp)])
+                    fp3 = []
+                    m3 = []
+                    for idx, (start_sec, _, _) in enumerate(seg_entries):
+                        delay_ms = max(0, int(start_sec * 1000))
+                        fp3.append(f"[{idx + 1}:a]adelay={delay_ms}|{delay_ms}[tts{idx}]")
+                        m3.append(f"[tts{idx}]")
+                    fp3.append(f"{''.join(m3)}amix=inputs={len(m3)}:duration=longest:normalize=0[aout]")
+                    cmd3.extend(["-filter_complex", ";".join(fp3), "-map", "0:v:0", "-map", "[aout]", "-c:v", "copy", "-c:a", "aac", "-shortest", str(out_mp4)])
+                    p3 = subprocess.run(cmd3, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                    if p3.returncode != 0:
+                        raise RuntimeError(p3.stderr.decode("utf-8", errors="ignore")[-300:])
 
         await loop.run_in_executor(None, _run_mix)
 
@@ -1652,6 +1703,9 @@ async def create_dubbed_video(
         "filename": out_mp4.name,
         "size": out_mp4.stat().st_size,
         "cues_dubbed": len(seg_entries),
+        "skipped_music_cues": skipped_music,
+        "cloned_voice": cloned_used,
+        "preserve_bgm": preserve_bgm,
         "target_lang": tgt,
         "target_name": get_lang_label(tgt),
     }

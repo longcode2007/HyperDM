@@ -346,3 +346,88 @@ def annotate_video_cues_with_audio_context(
         "male_cues": male_count,
         "female_cues": female_count,
     }
+
+
+def extract_best_speaker_reference_wav(
+    media_path: str,
+    cues: list[dict[str, Any]],
+    out_wav: str,
+    ffmpeg_path: str,
+) -> Optional[str]:
+    """
+    Extract a clean 4.0-6.5s spoken audio clip of the primary speaker from the source video
+    for VieNeu-TTS zero-shot voice cloning (skipping singing/music cues!).
+    """
+    import subprocess
+    from pathlib import Path
+
+    spoken = [c for c in (cues or []) if not c.get("skip_dub") and float(c.get("end", 0)) > float(c.get("start", 0))]
+    if not spoken:
+        return None
+
+    # Prefer a single clean spoken window between 3.5s and 6.5s, or stitch up to 2 adjacent spoken cues
+    best_start = float(spoken[0]["start"])
+    best_dur = min(6.0, max(3.5, float(spoken[0]["end"]) - best_start))
+
+    for i, c in enumerate(spoken):
+        st = float(c["start"])
+        en = float(c["end"])
+        dur = en - st
+        if 3.8 <= dur <= 6.8:
+            best_start, best_dur = st, dur
+            break
+        if i + 1 < len(spoken):
+            nxt = spoken[i + 1]
+            span = float(nxt["end"]) - st
+            if 4.0 <= span <= 7.0 and (float(nxt["start"]) - en) <= 0.8:
+                best_start, best_dur = st, min(6.5, span)
+                break
+
+    cmd = [
+        ffmpeg_path, "-y", "-hide_banner", "-loglevel", "error",
+        "-ss", f"{max(0.0, best_start):.2f}",
+        "-t", f"{max(2.5, min(6.5, best_dur)):.2f}",
+        "-i", str(media_path),
+        "-vn", "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le",
+        str(out_wav),
+    ]
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=25)
+    if proc.returncode == 0 and Path(out_wav).is_file() and Path(out_wav).stat().st_size > 24000:
+        return str(out_wav)
+    return None
+
+
+def build_bgm_preservation_filter(
+    dubbed_windows: list[tuple[float, float]],
+    preserve_bgm: bool = True,
+) -> str:
+    """
+    Build studio FFmpeg audio filter for original video track:
+    - When preserve_bgm=True:
+      * Attenuates center-panned foreign vocals (`stereotools=mlev=0.25:slev=1.18`) while keeping
+        stereo BGM, music & movie SFX alive!
+      * Applies dynamic per-cue volume ducking ONLY during active spoken dubbing windows,
+        automatically restoring 100% full stereo volume during singing/music & pauses!
+    """
+    if not dubbed_windows:
+        return "[0:a]volume=1.0[orig_bg]"
+
+    # Merge nearby windows (<0.35s gap) so volume transitions stay silky-smooth & filter stays compact
+    merged: list[list[float]] = []
+    for st, en in sorted(dubbed_windows):
+        st_c = max(0.0, float(st) - 0.12)
+        en_c = max(st_c + 0.4, float(en) + 0.15)
+        if merged and st_c <= merged[-1][1] + 0.35:
+            merged[-1][1] = max(merged[-1][1], en_c)
+        else:
+            merged.append([st_c, en_c])
+
+    # Cap expression clauses at 36 merged regions for FFmpeg safety
+    merged = merged[:36]
+    cond = "+".join(f"between(t,{w[0]:.2f},{w[1]:.2f})" for w in merged)
+
+    if preserve_bgm:
+        # Center-vocal reduction + dynamic BGM envelope (0.34 during speech, 1.00 during music/singing/pauses!)
+        return f"[0:a]stereotools=mlev=0.28:slev=1.16,volume='if({cond},0.34,1.0)':eval=frame[orig_bg]"
+    return f"[0:a]volume='if({cond},0.18,0.85)':eval=frame[orig_bg]"
+

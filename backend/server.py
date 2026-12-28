@@ -977,6 +977,10 @@ async def translate_dub_video_api(request: Request, payload: dict = Body(...)):
             target_lang=tgt,
             gender=str(payload.get("gender") or "female"),
             max_cues=int(payload.get("max_cues") or 45),
+            preserve_bgm=bool(payload.get("preserve_bgm", True)),
+            clone_video_voice=bool(payload.get("clone_video_voice", False)),
+            style=str(payload.get("style") or "auto"),
+            region=str(payload.get("region") or "bac"),
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))

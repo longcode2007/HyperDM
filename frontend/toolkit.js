@@ -1780,16 +1780,37 @@
     if (!url) return tkToast("Hãy dán đường link video cần lồng tiếng!", "error");
     const btn = e.currentTarget;
     btn.disabled = true;
-    $("tr-vid-status").textContent = "⏳ Đang tải video, dịch phụ đề, đọc giọng Neural AI & ghép MP4 (có thể mất 15–40 giây)...";
+    const preserveBgm = $("tr-dub-bgm") ? $("tr-dub-bgm").checked : true;
+    const cloneVoice = $("tr-dub-clone") ? $("tr-dub-clone").checked : false;
+    const gRaw = $("tr-gender")?.value || "vieneu:Trúc Ly";
+    const effGender = gRaw.startsWith("vieneu:")
+      ? (["Hải Đăng", "Adam", "Quang Sơn", "Thiện Minh"].includes(gRaw.slice(7)) ? "male" : "female")
+      : gRaw;
+    $("tr-vid-status").textContent = cloneVoice
+      ? "🧬 Đang tải video, trích 5s giọng nhân vật gốc để nhân bản VieNeu 48kHz, giữ nhạc nền & ghép MP4..."
+      : "⏳ Đang tải video, dịch ngữ cảnh, tách nhạc nền động, lồng giọng Việt 48kHz & ghép MP4...";
     try {
       const r = await fetch("/api/translate/dub-video", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url, target_lang: $("tr-tgt-lang").value || "vi", gender: $("tr-gender").value }),
+        body: JSON.stringify({
+          url,
+          target_lang: $("tr-tgt-lang").value || "device",
+          gender: effGender,
+          style: $("tr-style")?.value || "auto",
+          preserve_bgm: preserveBgm,
+          clone_video_voice: cloneVoice,
+        }),
       });
       const d = await r.json();
       if (!r.ok) throw new Error(d.detail || "Lỗi lồng tiếng video");
-      $("tr-vid-status").textContent = `✅ Hoàn tất! Đã lưu "${d.filename}" (${fmtBytes(d.size)}, ${d.cues_dubbed} câu lồng tiếng ${d.target_name})`;
+      const extraTag = [
+        d.cloned_voice ? "🧬 Clone giọng nhân vật" : "🦜 Giọng Việt 48kHz",
+        d.preserve_bgm ? "🎼 Giữ nhạc nền" : "",
+        d.skipped_music_cues > 0 ? `🎵 Bỏ qua ${d.skipped_music_cues} đoạn hát` : "",
+      ].filter(Boolean).join(" • ");
+      $("tr-vid-status").textContent = `✅ Hoàn tất! "${d.filename}" (${fmtBytes(d.size)}, ${d.cues_dubbed} câu • ${extraTag})`;
+      if (d.filepath) showSavedPathBanner(d.filepath);
       tkToast(`🎬 Đã xuất Video Lồng Tiếng: ${d.filename}`, "success");
       fetch("/api/toolkit/open-folder", {
         method: "POST",

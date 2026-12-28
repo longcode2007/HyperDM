@@ -1110,6 +1110,16 @@
                   <span>Đường dẫn Video (YouTube, TikTok, Vimeo, Facebook...)</span>
                   <input type="url" id="tr-vid-url" placeholder="https://www.youtube.com/watch?v=..." />
                 </label>
+                <label class="tk-switch">
+                  <input type="checkbox" id="tr-dub-bgm" checked />
+                  <span class="tk-switch-track"></span>
+                  <span class="tk-switch-text"><strong>🎼 Giữ nhạc nền &amp; tiếng động phim</strong> (tách giảm giọng gốc ở giữa, giữ 100% nhạc khi hát/nghỉ)</span>
+                </label>
+                <label class="tk-switch">
+                  <input type="checkbox" id="tr-dub-clone" />
+                  <span class="tk-switch-track"></span>
+                  <span class="tk-switch-text"><strong>🧬 Nhân bản đúng chất giọng nhân vật trong video</strong> (VieNeu-TTS 48kHz từ 5s giọng thật của video)</span>
+                </label>
                 <div style="display:flex;gap:8px;flex-wrap:wrap">
                   <button class="btn" id="tr-btn-captions" style="flex:1;justify-content:center">📝 Trích &amp; Dịch phụ đề</button>
                   <button class="btn btn-primary" id="tr-btn-dub" style="flex:1;justify-content:center">🎙️ Xuất Video Lồng Tiếng MP4</button>
@@ -1801,7 +1811,7 @@
   </div>
 
   <div class="toast-container" id="toasts"></div>
-  <script src="/static/app.js?v=260"></script>
-  <script src="/static/toolkit.js?v=260"></script>
+  <script src="/static/app.js?v=270"></script>
+  <script src="/static/toolkit.js?v=270"></script>
 </body>
 </html>
