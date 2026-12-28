@@ -972,6 +972,11 @@
                   <span class="tk-switch-text">Hú còi cảnh báo âm thanh khi có người lạ</span>
                 </label>
                 <label class="tk-switch">
+                  <input type="checkbox" id="guard-precheck" checked />
+                  <span class="tk-switch-track"></span>
+                  <span class="tk-switch-text"><strong>👁️ Quét nhẹ Camera <input type="number" id="guard-precheck-sec" min="2" max="10" value="3" style="width:42px;padding:1px 4px;margin:0 2px;background:#0b101a;color:#38bdf8;border:1px solid #334155;border-radius:4px;text-align:center" /> giây trước khi tắt màn</strong> (có người đang xem → giữ sáng; không có ai → tắt màn!)</span>
+                </label>
+                <label class="tk-switch">
                   <input type="checkbox" id="guard-pause-media" checked />
                   <span class="tk-switch-track"></span>
                   <span class="tk-switch-text"><strong>🎬 Không tự khóa khi đang xem phim / video / toàn màn hình</strong></span>
@@ -1739,7 +1744,7 @@
   </div>
 
   <div class="toast-container" id="toasts"></div>
-  <script src="/static/app.js?v=205"></script>
-  <script src="/static/toolkit.js?v=205"></script>
+  <script src="/static/app.js?v=220"></script>
+  <script src="/static/toolkit.js?v=220"></script>
 </body>
 </html>

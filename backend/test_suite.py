@@ -475,6 +475,7 @@ def _test_extension_sync() -> str:
         "translator.js",
         "safeguard.js",
         "adblock.js",
+        "adblock_main.js",
         "blocked.html",
         "blocked.js",
         "page_sniffer.js",
@@ -490,7 +491,7 @@ def _test_extension_sync() -> str:
     missing = [f for f in required_files if not (ext_dir / f).exists()]
     assert not missing, f"Thiếu tệp extension: {missing}"
     rules = json.loads((ext_dir / "rules_adblock.json").read_text(encoding="utf-8"))
-    assert isinstance(rules, list) and len(rules) >= 50, "Bộ quy tắc chặn quảng cáo quá ít"
+    assert isinstance(rules, list) and len(rules) >= 120, "Bộ quy tắc chặn quảng cáo quá ít"
     ids = [r["id"] for r in rules]
     assert len(ids) == len(set(ids)) and all(isinstance(i, int) and i >= 1 for i in ids), "Rule ID trùng lặp"
     assert "declarativeNetRequest" in (manifest.get("permissions") or [])
@@ -643,10 +644,11 @@ def _test_privacy_guard_sync() -> str:
     # Verify media playback heartbeat pauses auto-lock so watching movies/videos is never interrupted
     from .privacy_guard import PrivacyGuardManager
     gm = PrivacyGuardManager()
+    assert gm.config.get("precheck_enabled", True) is True and int(gm.config.get("precheck_seconds") or 3) >= 2
     gm.record_media_heartbeat("youtube.com")
     m_on, m_reason = gm.is_media_or_fullscreen_active()
     assert m_on and "youtube.com" in m_reason
-    return f"Win32 Idle={idle:.1f}s | Khớp chủ máy={same_score*100:.1f}% vs Người lạ={diff_score*100:.1f}% | Hoãn khóa khi xem phim OK"
+    return f"Win32 Idle={idle:.1f}s | Khớp chủ máy={same_score*100:.1f}% vs Người lạ={diff_score*100:.1f}% | Quét nhẹ 3s + Hoãn xem phim OK"
 
 
 from .translator import (

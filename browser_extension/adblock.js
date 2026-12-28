@@ -71,7 +71,10 @@
     [id^="taboola-"], .OUTBRAIN, .outbrain-widget, [id^="M"][id*="ScriptRoot"],
     .admicro-ad, [id^="admzone"], [id^="adnzone"], .eclick-ad, .adtima-ad,
     .ad-slot, .ad-banner, .ads-banner, .sticky-ad, .bottom-ad-banner, .floating-ad,
+    .catfish-ad, .catfish-banner, #catfish, .ad-catfish, .balloon-ad, .popup-ad, .ads-float,
+    .banner-qc, .qc-float, .qc-bottom, [id*="catfish"], [class*="catfish"],
     [data-ad-slot], [data-google-query-id] > iframe[title*="Advertisement"],
+    ytd-enforcement-message-view-model, tp-yt-paper-dialog:has(ytd-enforcement-message-view-model),
     [data-hypershield-hidden="1"] {
       display: none !important;
       visibility: hidden !important;
@@ -201,22 +204,54 @@
     return true;
   }
 
-  // --- SOCIAL SPONSORED & VIDEO AD CLEANERS ---
+  // --- SOCIAL SPONSORED, OBFUSCATED FB ADS & FLOATING SPAM CLEANERS ---
   const SPONSORED_EXACT_RE = /^(?:sponsored|được tài trợ|quảng cáo|promoted|được quảng bá|ad)$/i;
   const SPONSORED_PREFIX_RE = /^(?:promoted by|được quảng bá bởi|sponsored\s*·|được tài trợ\s*·)/i;
+  const SPAM_AD_HREF_RE = /(?:popads|popcash|propellerads|adsterra|effectivegatecpm|monetag|exoclick|clickadu|admaven|kubet|hi88|jun88|new88|f8bet|789bet|shbet|go88|sunwin|rikvip|188bet|w88|fun88|fb88|mb66|okvip|ae888|sv388|bet365|s\.shopee\.vn|go\.isclix)/i;
 
-  function hasSponsoredLabel(container, maxCheck = 60) {
+  function getVisibleOnlyText(el) {
+    // Reconstructs Facebook's obfuscated "Sponsored" / "Được tài trợ" split across hidden decoy <span>s!
+    let out = "";
+    const walk = (node) => {
+      if (node.nodeType === 3) {
+        out += node.nodeValue || "";
+        return;
+      }
+      if (node.nodeType !== 1) return;
+      const st = getComputedStyle(node);
+      if (
+        st.display === "none" ||
+        st.visibility === "hidden" ||
+        parseFloat(st.opacity) < 0.05 ||
+        parseFloat(st.fontSize) < 2 ||
+        st.position === "absolute" && (parseInt(st.top, 10) > 500 || parseInt(st.left, 10) < -200)
+      ) {
+        return;
+      }
+      for (const ch of node.childNodes) walk(ch);
+    };
+    walk(el);
+    return out.replace(/\s+/g, " ").trim();
+  }
+
+  function hasSponsoredLabel(container, maxCheck = 65) {
     const nodes = container.querySelectorAll("span, a, div[role='button'], p");
     const lim = Math.min(nodes.length, maxCheck);
     for (let i = 0; i < lim; i++) {
       const n = nodes[i];
-      if (n.children.length > 2) continue;
       const aria = (n.getAttribute("aria-label") || "").trim();
       if (aria && (SPONSORED_EXACT_RE.test(aria) || SPONSORED_PREFIX_RE.test(aria))) return true;
+      if (n.children.length > 2) {
+        // Check Facebook obfuscated multi-span Sponsored label (<a href="/ads/..."> or multi-char spans)
+        if (HOST.endsWith("facebook.com") && n.tagName === "A" && n.children.length >= 4 && n.children.length <= 36) {
+          const vis = getVisibleOnlyText(n);
+          if (vis && (SPONSORED_EXACT_RE.test(vis) || SPONSORED_PREFIX_RE.test(vis))) return true;
+        }
+        continue;
+      }
       const txt = (n.textContent || "").trim();
       if (!txt || txt.length > 36) continue;
       if (SPONSORED_EXACT_RE.test(txt) || SPONSORED_PREFIX_RE.test(txt)) {
-        // Verify element is actually visible (Facebook puts hidden decoy spans in organic posts!)
         const st = getComputedStyle(n);
         if (st.display !== "none" && st.visibility !== "hidden" && st.opacity !== "0" && n.offsetWidth > 0) {
           return true;
@@ -224,6 +259,38 @@
       }
     }
     return false;
+  }
+
+  function sweepFloatingSpamOverlays() {
+    if (!isActive) return;
+    // Destroy fixed-position catfish/floating gambling/ad banners & invisible fullscreen click-traps!
+    const fixedEls = document.querySelectorAll('div, aside, section, a, iframe');
+    const lim = Math.min(fixedEls.length, 320);
+    for (let i = 0; i < lim; i++) {
+      const el = fixedEls[i];
+      if (!el || el.getAttribute("data-hypershield-hidden") === "1") continue;
+      if (el.id && (el.id.startsWith("htr-") || el.id.startsWith("hyperdm") || el.id.startsWith("hsg-"))) continue;
+      const st = getComputedStyle(el);
+      if (st.position !== "fixed" && st.position !== "sticky") continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 40 || r.height < 20) continue;
+
+      // 1. Invisible fullscreen click-hijack overlay
+      if (r.width >= window.innerWidth * 0.72 && r.height >= window.innerHeight * 0.72 && parseFloat(st.opacity) < 0.08) {
+        hideNode(el);
+        continue;
+      }
+      // 2. Floating catfish/banner containing spam/betting/ad links or GIFs
+      const links = el.tagName === "A" ? [el] : Array.from(el.querySelectorAll("a[href]")).slice(0, 6);
+      const isSpamLink = links.some((a) => SPAM_AD_HREF_RE.test(String(a.href || "")));
+      if (isSpamLink && r.height < window.innerHeight * 0.45) {
+        hideNode(el);
+        continue;
+      }
+      if (el.tagName === "IFRAME" && SPAM_AD_HREF_RE.test(String(el.src || ""))) {
+        hideNode(el);
+      }
+    }
   }
 
   function handleYouTubePlayerAds() {
@@ -335,7 +402,16 @@
         hideNode(el);
       });
     }
+    // 7. Sweep floating spam banners, catfish gambling GIFs & invisible click-hijack traps
+    sweepFloatingSpamOverlays();
   }
+
+  // Receive blocked count events from MAIN-world adblock_main.js
+  window.addEventListener("message", (ev) => {
+    if (ev.source === window && ev.data && typeof ev.data.__hsBlocked === "number") {
+      reportBlocked(ev.data.__hsBlocked);
+    }
+  });
 
   // --- SOCIAL MEDIA ANTI-PHISHING / MALICIOUS LINK GUARD ---
   function isDoorTrustedLocal(host) {
@@ -473,6 +549,7 @@
 
   function startBlocking() {
     isActive = true;
+    document.documentElement.dataset.hypershieldPaused = "0";
     injectStyle();
     scheduleScan();
 
@@ -487,6 +564,7 @@
 
   function stopBlocking() {
     isActive = false;
+    document.documentElement.dataset.hypershieldPaused = "1";
     removeStyle();
     if (observer) {
       observer.disconnect();

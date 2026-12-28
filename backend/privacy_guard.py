@@ -45,6 +45,8 @@ DEFAULT_GUARD_CONFIG: dict[str, Any] = {
     "idle_seconds": 15,
     "camera_enabled": True,
     "camera_minutes": 5,
+    "precheck_enabled": True,
+    "precheck_seconds": 3,
     "sound_alarm": True,
     "red_alert": True,
     "auto_unlock_owner": True,
@@ -261,6 +263,7 @@ class PrivacyGuardManager:
         self._lock = threading.Lock()
         self._enrolling = False
         self._last_unlock_ts = 0.0
+        self._last_presence_ok_ts = 0.0
         self._last_media_heartbeat_ts = 0.0
         self._last_media_source = ""
         self._alarm_latched = False
@@ -372,6 +375,8 @@ class PrivacyGuardManager:
                 self.config[k] = max(5, min(600, int(v)))
             elif k == "camera_minutes":
                 self.config[k] = max(1, min(30, int(v)))
+            elif k == "precheck_seconds":
+                self.config[k] = max(2, min(10, int(v)))
             elif k == "threshold":
                 self.config[k] = max(0.55, min(0.92, float(v)))
             elif k == "pin_code":
@@ -809,12 +814,80 @@ class PrivacyGuardManager:
             self._monitor_task = None
         self.unlock_screen(reason="shutdown")
 
+    def _precheck_presence_sync(self, duration_sec: float = 3.0) -> str:
+        """
+        Quiet 3-second Camera Presence Check BEFORE locking the screen!
+        Returns:
+          - 'active_input': user touched mouse/keyboard during scan -> do NOT lock
+          - 'present_owner': owner (or human when owner not enrolled) is sitting right there -> keep screen ON!
+          - 'stranger': unauthorized stranger face detected -> lock & trigger alarm immediately!
+          - 'absent': nobody detected in front of screen for 3s -> turn screen black & lock!
+          - 'no_camera': webcam unavailable -> fall back to normal lock
+        """
+        cap = _open_webcam(int(self.config.get("camera_index") or 0))
+        if not cap.isOpened():
+            return "no_camera"
+
+        threshold = float(self.config.get("threshold") or 0.72)
+        owner_hits = 0
+        stranger_hits = 0
+        any_face_hits = 0
+        t0 = time.time()
+        try:
+            # Brief sensor warm-up
+            for _ in range(3):
+                cap.read()
+                time.sleep(0.04)
+
+            while (time.time() - t0) < duration_sec:
+                if not self.config.get("enabled") or self.state != "precheck":
+                    return "active_input"
+                if get_system_idle_seconds() < 1.5:
+                    return "active_input"
+
+                ok, frame = cap.read()
+                if not ok or frame is None:
+                    time.sleep(0.12)
+                    continue
+
+                faces = detect_faces(frame)
+                if faces:
+                    box = faces[0]
+                    if self.owner_db is not None:
+                        desc = extract_face_descriptor(frame, box)
+                        score = compare_face_to_owner(desc, self.owner_db)
+                        self.last_score = score
+                        if score >= threshold:
+                            owner_hits += 1
+                            stranger_hits = 0
+                            if owner_hits >= 2:
+                                return "present_owner"
+                        else:
+                            stranger_hits += 1
+                            owner_hits = 0
+                            if stranger_hits >= 2:
+                                return "stranger"
+                    else:
+                        any_face_hits += 1
+                        if any_face_hits >= 2:
+                            return "present_owner"
+                time.sleep(0.18)
+
+            if owner_hits >= 1 or any_face_hits >= 1:
+                return "present_owner"
+            if stranger_hits >= 1:
+                return "stranger"
+            return "absent"
+        finally:
+            cap.release()
+
     async def _monitor_loop(self) -> None:
+        loop = asyncio.get_running_loop()
         while True:
-            await asyncio.sleep(0.35 if self.state != "idle" else 1.0)
+            await asyncio.sleep(0.35 if self.state not in ("idle", "precheck") else 1.0)
             try:
                 # 1. Check if overlay requested unlock OR raised tamper alarm (wrong password / random clicks)
-                if self.state != "idle":
+                if self.state not in ("idle", "precheck"):
                     if UNLOCK_SIGNAL_FILE.exists():
                         try:
                             sig = json.loads(UNLOCK_SIGNAL_FILE.read_text(encoding="utf-8"))
@@ -834,20 +907,51 @@ class PrivacyGuardManager:
                         self.unlock_screen(reason="overlay_closed")
                     continue
 
-                # 2. Auto-lock on Windows system idle (10-15s+) — PAUSED automatically when watching video/movie/fullscreen!
-                if not self.config.get("enabled") or self._enrolling:
+                # 2. Auto-lock check when idle >= idle_seconds
+                if not self.config.get("enabled") or self._enrolling or self.state == "precheck":
                     continue
+                target_idle = max(5, int(self.config.get("idle_seconds") or 15))
                 if time.time() - self._last_unlock_ts < 6.0:
+                    continue
+                # Wait a full cycle after a recent 3s presence confirmation so we don't spam camera
+                if time.time() - self._last_presence_ok_ts < target_idle:
                     continue
                 if self.config.get("pause_during_media", True):
                     media_on, _ = self.is_media_or_fullscreen_active()
                     if media_on:
                         continue
                 idle_sec = get_system_idle_seconds()
-                target_idle = max(5, int(self.config.get("idle_seconds") or 15))
-                if idle_sec >= target_idle:
+                if idle_sec < target_idle:
+                    continue
+
+                # 3. Quiet 3-Second Camera Presence Pre-Check BEFORE locking screen!
+                if self.config.get("precheck_enabled", True) and self.config.get("camera_enabled", True):
+                    pre_sec = float(self.config.get("precheck_seconds") or 3)
+                    self.state = "precheck"
+                    self.camera_active = True
+                    self.last_status_msg = f"👁️ Đang quét nhẹ Camera ({int(pre_sec)}s) xem có ai trước máy không..."
+                    outcome = await loop.run_in_executor(None, self._precheck_presence_sync, pre_sec)
+                    self.camera_active = False
+                    if self.state != "precheck":
+                        continue
+                    self.state = "idle"
+
+                    if outcome in ("present_owner", "active_input"):
+                        self._last_presence_ok_ts = time.time()
+                        self.last_status_msg = "👁️ Quét nhẹ 3s: Có người / Chủ máy đang xem → Giữ sáng màn hình!"
+                        continue
+                    if outcome == "stranger":
+                        self.lock_screen(reason="precheck_stranger")
+                        self.trigger_tamper_alarm(reason="precheck_stranger")
+                        continue
+                    # outcome == "absent" or "no_camera" -> nobody there after 3s -> turn screen black!
+                    self.lock_screen(reason="precheck_absent")
+                else:
                     self.lock_screen(reason="idle")
             except asyncio.CancelledError:
                 break
             except Exception:
+                if self.state == "precheck":
+                    self.state = "idle"
+                    self.camera_active = False
                 continue

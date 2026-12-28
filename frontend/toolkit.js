@@ -1353,6 +1353,8 @@
       $("guard-auto-unlock").checked = c.auto_unlock_owner !== false;
       $("guard-red-alert").checked = c.red_alert !== false;
       $("guard-sound-alarm").checked = c.sound_alarm !== false;
+      if ($("guard-precheck")) $("guard-precheck").checked = c.precheck_enabled !== false;
+      if ($("guard-precheck-sec")) $("guard-precheck-sec").value = c.precheck_seconds ?? 3;
       if ($("guard-pause-media")) $("guard-pause-media").checked = c.pause_during_media !== false;
       $("guard-capture").checked = c.capture_intruder !== false;
       $("guard-unlock-input").checked = !!c.unlock_on_input;
@@ -1363,6 +1365,9 @@
     if (data.state === "alert") {
       pill.textContent = "🚨 CẢNH BÁO NGƯỜI LẠ";
       pill.className = "tk-tag ai";
+    } else if (data.state === "precheck") {
+      pill.textContent = `👁️ Đang quét nhẹ Camera (${c.precheck_seconds ?? 3}s)...`;
+      pill.className = "tk-tag warn";
     } else if (data.state === "locked") {
       pill.textContent = "🔒 Đang che đen màn hình";
       pill.className = "tk-tag warn";
@@ -1451,6 +1456,8 @@
       auto_unlock_owner: $("guard-auto-unlock").checked,
       red_alert: $("guard-red-alert").checked,
       sound_alarm: $("guard-sound-alarm").checked,
+      precheck_enabled: $("guard-precheck") ? $("guard-precheck").checked : true,
+      precheck_seconds: $("guard-precheck-sec") ? (Number($("guard-precheck-sec").value) || 3) : 3,
       pause_during_media: $("guard-pause-media") ? $("guard-pause-media").checked : true,
       capture_intruder: $("guard-capture").checked,
       unlock_on_input: $("guard-unlock-input").checked,
@@ -1475,7 +1482,8 @@
 
   [
     "guard-enabled", "guard-idle-sec", "guard-cam-min", "guard-threshold",
-    "guard-cam-on", "guard-auto-unlock", "guard-red-alert", "guard-sound-alarm", "guard-pause-media", "guard-capture", "guard-unlock-input",
+    "guard-cam-on", "guard-auto-unlock", "guard-red-alert", "guard-sound-alarm",
+    "guard-precheck", "guard-precheck-sec", "guard-pause-media", "guard-capture", "guard-unlock-input",
   ].forEach((id) => $(id)?.addEventListener("change", () => saveGuardConfig()));
 
   $("guard-pin-save")?.addEventListener("click", () => saveGuardConfig("✅ Đã đổi mật khẩu / PIN mở khóa riêng thành công!"));
