@@ -96,19 +96,79 @@
     .empty { color: #64748b; font-size: 12px; text-align: center; padding: 14px 6px; }
     .msg { margin-top: 7px; font-size: 11.5px; color: #34d399; min-height: 16px; }
     .msg.err { color: #f87171; }
+    .shield-card {
+      background: linear-gradient(135deg, rgba(16,185,129,0.11), rgba(14,165,233,0.08));
+      border: 1px solid rgba(16,185,129,0.35);
+    }
+    .shield-card.paused {
+      background: rgba(245,158,11,0.08);
+      border-color: rgba(245,158,11,0.35);
+    }
+    .shield-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .shield-title { font-weight: 700; font-size: 12.5px; color: #e8eef7; display: flex; align-items: center; gap: 6px; }
+    .shield-stats { font-size: 11px; color: #94a3b8; margin-top: 4px; display: flex; justify-content: space-between; gap: 8px; }
+    .shield-stats strong { color: #34d399; }
+    .shield-row { display: flex; gap: 6px; margin-top: 7px; align-items: center; }
+    .shield-row button { flex: 1; font-size: 11.2px; padding: 5px 8px; }
+    .shield-custom { margin-top: 7px; padding-top: 7px; border-top: 1px dashed #243249; display: flex; flex-direction: column; gap: 5px; }
+    .shield-custom-row { display: flex; gap: 5px; }
+    .shield-custom-row input {
+      flex: 1; background: #0b101a; border: 1px solid #243249; color: #e8eef7;
+      padding: 4px 7px; border-radius: 6px; font-size: 11.5px;
+    }
+    .shield-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+    .shield-chip {
+      font-size: 10.5px; padding: 2px 6px; border-radius: 999px;
+      background: #151e2e; border: 1px solid #243249; color: #cbd5e1;
+      display: inline-flex; align-items: center; gap: 4px;
+    }
+    .shield-chip button { padding: 0 2px; border: none; background: transparent; color: #f87171; font-size: 11px; }
   </style>
 </head>
 <body>
   <div class="header">
     <div class="brand">
       <div class="bolt">⚡</div>
-      <span id="brand-ver">HyperDM v2.3</span>
+      <span id="brand-ver">HyperDM v2.4</span>
     </div>
     <div style="display:flex;align-items:center;gap:5px">
       <button class="mini-btn primary" id="btn-open-desktop" title="Mở ứng dụng Desktop HyperDM.exe">Mở App</button>
       <button class="mini-btn" id="btn-sync-now" title="Đồng bộ danh sách định dạng & tải lại Extension nếu có bản mới">🔄</button>
       <span class="status" id="status-pill">Đang kiểm tra...</span>
     </div>
+  </div>
+
+  <!-- HyperShield AdBlocker Card (Web & Social Media) -->
+  <div class="card shield-card" id="shield-card">
+    <div class="shield-top">
+      <div class="shield-title">🛡️ HyperShield — Chặn Quảng Cáo</div>
+      <label style="display:flex;align-items:center;gap:5px;font-size:11.5px;cursor:pointer;font-weight:600">
+        <input type="checkbox" id="opt-adblock" checked />
+        <span id="shield-state-txt">Đang bật</span>
+      </label>
+    </div>
+    <div class="shield-stats">
+      <span>Trang này: <strong id="shield-tab-count">0</strong></span>
+      <span>Tổng đã chặn: <strong id="shield-total-count">0</strong></span>
+      <span style="color:#38bdf8">Web + MXH</span>
+    </div>
+    <div class="shield-row">
+      <button id="btn-shield-site" title="Bật/tắt chặn quảng cáo riêng cho trang hiện tại">⏸ Tạm dừng trang này</button>
+      <label style="display:flex;align-items:center;gap:5px;font-size:11px;color:#cbd5e1;cursor:pointer">
+        <input type="checkbox" id="opt-adblock-social" checked />
+        <span>Ẩn QC MXH</span>
+      </label>
+    </div>
+    <details style="margin-top:6px;font-size:11px;color:#94a3b8">
+      <summary style="cursor:pointer;font-weight:600">Chặn thêm tên miền tùy chỉnh</summary>
+      <div class="shield-custom">
+        <div class="shield-custom-row">
+          <input type="text" id="shield-custom-input" placeholder="VD: ads.example.com" />
+          <button class="mini-btn primary" id="btn-shield-add-dom">+ Chặn</button>
+        </div>
+        <div class="shield-chips" id="shield-custom-list"></div>
+      </div>
+    </details>
   </div>
 
   <div id="gh-update-bar" class="card" style="display:none;border-color:rgba(16,185,129,0.45);background:rgba(16,185,129,0.1)">

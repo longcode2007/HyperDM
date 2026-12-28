@@ -1,14 +1,15 @@
 {
   "manifest_version": 3,
-  "name": "HyperDM — Tải Siêu Tốc MXH & Mọi Định Dạng",
-  "version": "2.3.1",
-  "description": "Extension sạch đồng bộ trực tiếp với ứng dụng Desktop HyperDM.exe: tự nhận diện video trên Feed MXH, quét mọi định dạng tự động, mở thẳng app Desktop & tự đồng bộ cập nhật từ GitHub.",
+  "name": "HyperDM — Tải Siêu Tốc MXH & Chặn Quảng Cáo HyperShield",
+  "version": "2.4.0",
+  "description": "Extension sạch đồng bộ trực tiếp với ứng dụng Desktop HyperDM.exe: tải video MXH & mọi định dạng, tích hợp HyperShield chặn quảng cáo trên mọi trang web & mạng xã hội (YouTube, Facebook, TikTok, X, Instagram, Reddit, Pinterest).",
   "permissions": [
     "contextMenus",
     "storage",
     "activeTab",
     "cookies",
-    "alarms"
+    "alarms",
+    "declarativeNetRequest"
   ],
   "host_permissions": [
     "http://127.0.0.1/*",
@@ -16,13 +17,22 @@
     "https://*/*",
     "http://*/*"
   ],
+  "declarative_net_request": {
+    "rule_resources": [
+      {
+        "id": "hypershield_ads",
+        "enabled": true,
+        "path": "rules_adblock.json"
+      }
+    ]
+  },
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },
   "action": {
-    "default_title": "HyperDM — Quét & Tải Video MXH / Mọi Định Dạng",
+    "default_title": "HyperDM & HyperShield — Tải Siêu Tốc & Chặn Quảng Cáo",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon16.png",
@@ -34,6 +44,11 @@
     "service_worker": "background.js"
   },
   "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["adblock.js"],
+      "run_at": "document_start"
+    },
     {
       "matches": ["http://*/*", "https://*/*"],
       "js": ["formats.js", "content.js"],

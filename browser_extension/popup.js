@@ -2,6 +2,8 @@ const $ = (id) => document.getElementById(id);
 const F = globalThis.HyperDMFormats;
 
 let currentTabUrl = "";
+let currentTabId = null;
+let currentHost = "";
 let activePageItem = null;
 let scannedItems = [];
 let activeFilter = "all";
@@ -249,7 +251,9 @@ function renderMediaList() {
 async function scanActiveTab() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab?.id) return;
+  currentTabId = tab.id;
   currentTabUrl = tab.url || "";
+  loadShieldStats();
 
   const fallbackInfo = F.classifyUrl(currentTabUrl);
   renderPagePresets({
@@ -339,6 +343,96 @@ $("btn-sync-now").addEventListener("click", () => {
       );
     } else {
       setMsg("Không kết nối được HyperDM để đồng bộ.", true);
+    }
+  });
+});
+
+// =========================================================================
+// HYPERSHIELD ADBLOCKER POPUP CONTROLS
+// =========================================================================
+function renderCustomDomains(list) {
+  const box = $("shield-custom-list");
+  if (!box) return;
+  if (!list || !list.length) {
+    box.innerHTML = `<span style="font-size:10.5px;color:#64748b">Chưa thêm tên miền riêng (đã chặn sẵn 80+ mạng QC &amp; MXH).</span>`;
+    return;
+  }
+  box.innerHTML = list
+    .map((d) => `<span class="shield-chip">${escapeHtml(d)} <button data-rm-dom="${escapeHtml(d)}" title="Gỡ">×</button></span>`)
+    .join("");
+  box.querySelectorAll("[data-rm-dom]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      chrome.runtime.sendMessage(
+        { type: "HYPERSHIELD_CUSTOM_DOMAIN", action: "remove", domain: btn.dataset.rmDom },
+        (res) => {
+          if (res?.ok) {
+            renderCustomDomains(res.customDomains);
+            setMsg(`Đã gỡ chặn ${btn.dataset.rmDom}.`);
+          }
+        }
+      );
+    });
+  });
+}
+
+function loadShieldStats() {
+  chrome.runtime.sendMessage({ type: "HYPERSHIELD_GET_STATS", url: currentTabUrl, tabId: currentTabId }, (res) => {
+    if (!res?.ok) return;
+    currentHost = res.host || "";
+    $("opt-adblock").checked = !!res.adblockEnabled;
+    $("opt-adblock-social").checked = !!res.adblockSocial;
+    $("shield-tab-count").textContent = String(res.tabBlocked || 0);
+    $("shield-total-count").textContent = String(res.totalBlocked || 0);
+    const active = res.adblockEnabled && !res.isWhitelisted;
+    $("shield-card").classList.toggle("paused", !active);
+    $("shield-state-txt").textContent = !res.adblockEnabled ? "Đã tắt" : res.isWhitelisted ? "Tạm dừng trang này" : "Đang bảo vệ";
+    const siteBtn = $("btn-shield-site");
+    if (!currentHost || currentHost === "127.0.0.1" || currentHost === "localhost") {
+      siteBtn.disabled = true;
+      siteBtn.textContent = "Trang nội bộ";
+    } else {
+      siteBtn.disabled = false;
+      siteBtn.textContent = res.isWhitelisted ? `▶ Bật lại (${currentHost})` : `⏸ Tạm dừng (${currentHost})`;
+    }
+    renderCustomDomains(res.customDomains || []);
+  });
+}
+
+$("opt-adblock")?.addEventListener("change", (e) => {
+  chrome.storage.sync.set({ adblockEnabled: e.target.checked }, () => {
+    loadShieldStats();
+    setMsg(e.target.checked ? "🛡️ Đã bật chặn quảng cáo HyperShield!" : "Đã tạm tắt chặn quảng cáo HyperShield.");
+  });
+});
+
+$("opt-adblock-social")?.addEventListener("change", (e) => {
+  chrome.storage.sync.set({ adblockSocial: e.target.checked }, () => {
+    loadShieldStats();
+    setMsg(e.target.checked ? "🛡️ Đã bật ẩn bài tài trợ & quảng cáo MXH!" : "Đã tắt ẩn bài tài trợ MXH.");
+  });
+});
+
+$("btn-shield-site")?.addEventListener("click", () => {
+  if (!currentHost) return;
+  chrome.runtime.sendMessage({ type: "HYPERSHIELD_TOGGLE_SITE", host: currentHost }, (res) => {
+    if (res?.ok) {
+      loadShieldStats();
+      setMsg(res.isWhitelisted ? `⏸ Đã tạm dừng chặn QC trên ${currentHost}.` : `🛡️ Đã bật lại chặn QC trên ${currentHost}!`);
+    }
+  });
+});
+
+$("btn-shield-add-dom")?.addEventListener("click", () => {
+  const inp = $("shield-custom-input");
+  const dom = (inp.value || "").trim();
+  if (!dom) return;
+  chrome.runtime.sendMessage({ type: "HYPERSHIELD_CUSTOM_DOMAIN", action: "add", domain: dom }, (res) => {
+    if (res?.ok) {
+      inp.value = "";
+      renderCustomDomains(res.customDomains);
+      setMsg(`🛡️ Đã thêm ${dom} vào danh sách chặn quảng cáo!`);
+    } else {
+      setMsg(res?.error || "Tên miền không hợp lệ.", true);
     }
   });
 });

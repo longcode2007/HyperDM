@@ -7,7 +7,106 @@ const DEFAULT_CFG = {
   organizeByCategory: false,
   sendSocialCookies: true,
   autoReloadExtension: true,
+  adblockEnabled: true,
+  adblockSocial: true,
+  adblockWhitelist: [],
+  adblockCustomDomains: [],
 };
+
+// =========================================================================
+// HYPERSHIELD ADBLOCKER — MV3 DECLARATIVE NET REQUEST ENGINE & LIVE STATS
+// =========================================================================
+const tabBlockedMap = new Map();
+
+function normalizeHost(input) {
+  try {
+    const raw = String(input || "").trim().toLowerCase();
+    if (!raw) return "";
+    const host = raw.includes("://") ? new URL(raw).hostname : raw.split("/")[0];
+    return host.replace(/^www\./, "").replace(/[^a-z0-9.-]/g, "");
+  } catch {
+    return "";
+  }
+}
+
+async function applyAdblockDnrRules(cfg) {
+  if (!chrome.declarativeNetRequest) return;
+  try {
+    const enabled = cfg.adblockEnabled !== false;
+    await chrome.declarativeNetRequest.updateEnabledRulesets({
+      enableRulesetIds: enabled ? ["hypershield_ads"] : [],
+      disableRulesetIds: enabled ? [] : ["hypershield_ads"],
+    });
+
+    const existing = await chrome.declarativeNetRequest.getDynamicRules();
+    const removeRuleIds = existing.map((r) => r.id);
+    const addRules = [];
+
+    if (enabled) {
+      // Priority 100: per-site whitelist allow rules
+      const wl = Array.isArray(cfg.adblockWhitelist) ? cfg.adblockWhitelist : [];
+      wl.slice(0, 200).forEach((dom, idx) => {
+        const host = normalizeHost(dom);
+        if (!host) return;
+        addRules.push({
+          id: 10001 + idx,
+          priority: 100,
+          action: { type: "allow" },
+          condition: {
+            initiatorDomains: [host],
+            resourceTypes: ["script", "image", "sub_frame", "xmlhttprequest", "media", "other", "ping"],
+          },
+        });
+      });
+
+      // Priority 50: user custom blocked domains
+      const custom = Array.isArray(cfg.adblockCustomDomains) ? cfg.adblockCustomDomains : [];
+      custom.slice(0, 200).forEach((dom, idx) => {
+        const host = normalizeHost(dom);
+        if (!host) return;
+        addRules.push({
+          id: 20001 + idx,
+          priority: 50,
+          action: { type: "block" },
+          condition: {
+            urlFilter: `||${host}^`,
+            resourceTypes: ["script", "image", "sub_frame", "xmlhttprequest", "media", "other", "ping"],
+          },
+        });
+      });
+    }
+
+    await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds, addRules });
+  } catch {}
+}
+
+async function recordBlockedDelta(tabId, delta) {
+  const n = Math.max(0, Number(delta) || 0);
+  if (!n) return;
+  if (tabId) {
+    tabBlockedMap.set(tabId, (tabBlockedMap.get(tabId) || 0) + n);
+  }
+  try {
+    const cur = await chrome.storage.local.get({ totalAdsBlocked: 0 });
+    await chrome.storage.local.set({ totalAdsBlocked: (cur.totalAdsBlocked || 0) + n });
+  } catch {}
+}
+
+if (chrome.tabs?.onRemoved) {
+  chrome.tabs.onRemoved.addListener((tabId) => tabBlockedMap.delete(tabId));
+}
+if (chrome.tabs?.onUpdated) {
+  chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+    if (changeInfo.status === "loading") tabBlockedMap.set(tabId, 0);
+  });
+}
+if (chrome.storage?.onChanged) {
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "sync" && (changes.adblockEnabled || changes.adblockWhitelist || changes.adblockCustomDomains)) {
+      getConfig().then(applyAdblockDnrRules);
+    }
+  });
+}
 
 async function getConfig() {
   const data = await chrome.storage.sync.get(DEFAULT_CFG);
@@ -82,6 +181,7 @@ if (chrome.runtime.onStartup) {
   chrome.runtime.onStartup.addListener(() => {
     setupSyncAlarm();
     syncWithHyperDM(true);
+    getConfig().then(applyAdblockDnrRules);
   });
 }
 
@@ -234,6 +334,7 @@ async function openInHyperDMEditor(url = "", openEditor = true) {
 chrome.runtime.onInstalled.addListener(() => {
   setupSyncAlarm();
   syncWithHyperDM(false);
+  getConfig().then(applyAdblockDnrRules);
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({
       id: "hyperdm-root",
@@ -399,6 +500,62 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       try { chrome.runtime.reload(); } catch {}
     }, 150);
     return false;
+  }
+
+  if (msg.type === "HYPERSHIELD_BLOCKED_DELTA") {
+    recordBlockedDelta(sender?.tab?.id, msg.count || 1);
+    sendResponse({ ok: true });
+    return false;
+  }
+
+  if (msg.type === "HYPERSHIELD_GET_STATS") {
+    (async () => {
+      const cfg = await getConfig();
+      const loc = await chrome.storage.local.get({ totalAdsBlocked: 0 });
+      const host = normalizeHost(msg.url || "");
+      const wl = Array.isArray(cfg.adblockWhitelist) ? cfg.adblockWhitelist : [];
+      const isWhitelisted = Boolean(host && wl.some((d) => host === normalizeHost(d) || host.endsWith("." + normalizeHost(d))));
+      sendResponse({
+        ok: true,
+        adblockEnabled: cfg.adblockEnabled !== false,
+        adblockSocial: cfg.adblockSocial !== false,
+        host,
+        isWhitelisted,
+        tabBlocked: msg.tabId ? tabBlockedMap.get(msg.tabId) || 0 : 0,
+        totalBlocked: loc.totalAdsBlocked || 0,
+        customDomains: Array.isArray(cfg.adblockCustomDomains) ? cfg.adblockCustomDomains : [],
+      });
+    })();
+    return true;
+  }
+
+  if (msg.type === "HYPERSHIELD_TOGGLE_SITE") {
+    (async () => {
+      const cfg = await getConfig();
+      const host = normalizeHost(msg.host || msg.url || "");
+      if (!host) return sendResponse({ ok: false });
+      const wl = (Array.isArray(cfg.adblockWhitelist) ? cfg.adblockWhitelist : []).map(normalizeHost).filter(Boolean);
+      const exists = wl.includes(host);
+      const next = exists ? wl.filter((d) => d !== host) : [...wl, host];
+      await chrome.storage.sync.set({ adblockWhitelist: next });
+      await applyAdblockDnrRules({ ...cfg, adblockWhitelist: next });
+      sendResponse({ ok: true, isWhitelisted: !exists, host });
+    })();
+    return true;
+  }
+
+  if (msg.type === "HYPERSHIELD_CUSTOM_DOMAIN") {
+    (async () => {
+      const cfg = await getConfig();
+      const host = normalizeHost(msg.domain || "");
+      if (!host) return sendResponse({ ok: false, error: "Tên miền không hợp lệ" });
+      const list = (Array.isArray(cfg.adblockCustomDomains) ? cfg.adblockCustomDomains : []).map(normalizeHost).filter(Boolean);
+      const next = msg.action === "remove" ? list.filter((d) => d !== host) : Array.from(new Set([...list, host]));
+      await chrome.storage.sync.set({ adblockCustomDomains: next });
+      await applyAdblockDnrRules({ ...cfg, adblockCustomDomains: next });
+      sendResponse({ ok: true, customDomains: next });
+    })();
+    return true;
   }
 
   if (msg.type === "HYPERDM_HEALTH") {

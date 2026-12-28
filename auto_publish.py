@@ -53,6 +53,7 @@ def step_js_syntax() -> None:
         "browser_extension/formats.js",
         "browser_extension/background.js",
         "browser_extension/content.js",
+        "browser_extension/adblock.js",
         "browser_extension/popup.js",
         "frontend/app.js",
         "frontend/toolkit.js",

@@ -472,6 +472,8 @@ def _test_extension_sync() -> str:
         "background.js",
         "content.js",
         "content.css",
+        "adblock.js",
+        "rules_adblock.json",
         "popup.html",
         "popup.js",
         "icons/icon16.png",
@@ -480,7 +482,12 @@ def _test_extension_sync() -> str:
     ]
     missing = [f for f in required_files if not (ext_dir / f).exists()]
     assert not missing, f"Thiếu tệp extension: {missing}"
-    return f"Manifest V3 hợp lệ ({manifest.get('name')} v{manifest.get('version')}), đủ {len(required_files)} tệp sạch"
+    rules = json.loads((ext_dir / "rules_adblock.json").read_text(encoding="utf-8"))
+    assert isinstance(rules, list) and len(rules) >= 50, "Bộ quy tắc chặn quảng cáo quá ít"
+    ids = [r["id"] for r in rules]
+    assert len(ids) == len(set(ids)) and all(isinstance(i, int) and i >= 1 for i in ids), "Rule ID trùng lặp"
+    assert "declarativeNetRequest" in (manifest.get("permissions") or [])
+    return f"Manifest V3 hợp lệ (v{manifest.get('version')}), đủ {len(required_files)} tệp + HyperShield ({len(rules)} quy tắc chặn mạng)"
 
 
 from .toolkit import (
