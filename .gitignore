@@ -22,6 +22,16 @@ dist/
 
 # Downloaded user media & temporary unpacked extension folders
 Downloaded_Files/
+Video/
+Am_thanh/
+Trinh_chieu/
+Van_ban/
+Bang_tinh/
+Hinh_anh/
+Tep_nen/
+Phan_mem/
+Ma_nguon/
+Khac/
 HyperDM-Extension-v*/
 HyperDM-Extension-v*.zip
 /*.png
