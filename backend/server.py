@@ -1,0 +1,474 @@
+from __future__ import annotations
+
+import asyncio
+import mimetypes
+import os
+import subprocess
+import sys
+from pathlib import Path
+from typing import Optional, Set
+
+from fastapi import Body, FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from .config import APP_NAME, APP_VERSION, BASE_DIR, get_ffmpeg_path
+from .editor import (
+    apply_edit,
+    compute_hashes,
+    inspect_file,
+    read_text_file,
+    rename_file,
+    save_text_file,
+)
+from .manager import DownloadManager
+from .sync_manager import SyncManager
+from .models import (
+    AddDownloadRequest,
+    AnalyzeRequest,
+    BatchDownloadRequest,
+    LocalEditRequest,
+    PostProcessOptions,
+    RenameRequest,
+    SettingsModel,
+    TextSaveRequest,
+)
+from .test_suite import run_all_tests
+
+app = FastAPI(title=APP_NAME, version=APP_VERSION)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+manager = DownloadManager()
+sync_mgr = SyncManager()
+ws_clients: Set[WebSocket] = set()
+_loop: asyncio.AbstractEventLoop | None = None
+_watch_task: asyncio.Task | None = None
+
+
+def _broadcast(message: dict) -> None:
+    if not ws_clients or _loop is None:
+        return
+
+    async def _send_all() -> None:
+        dead: list[WebSocket] = []
+        for ws in list(ws_clients):
+            try:
+                await ws.send_json(message)
+            except Exception:
+                dead.append(ws)
+        for ws in dead:
+            ws_clients.discard(ws)
+
+    asyncio.run_coroutine_threadsafe(_send_all(), _loop)
+
+
+@app.on_event("startup")
+async def _on_startup() -> None:
+    global _loop, _watch_task
+    _loop = asyncio.get_running_loop()
+    manager.subscribe(_broadcast)
+
+    async def _on_files_changed(scopes: list[str], status: dict) -> None:
+        _broadcast({"event": "system_updated", "data": {"scopes": scopes, **status}})
+
+    _watch_task = asyncio.create_task(sync_mgr.watch_loop(_on_files_changed, interval_sec=2.0))
+
+
+@app.on_event("shutdown")
+async def _on_shutdown() -> None:
+    if _watch_task:
+        _watch_task.cancel()
+
+
+@app.get("/api/health")
+async def health():
+    return {
+        "app": APP_NAME,
+        "version": APP_VERSION,
+        "extension_version": sync_mgr.ext_version,
+        "build_id": sync_mgr.build_id,
+        "ffmpeg": bool(get_ffmpeg_path()),
+        "active_tasks": sum(1 for t in manager.tasks.values() if t.status == "downloading"),
+        "total_tasks": len(manager.tasks),
+    }
+
+
+@app.get("/api/sync/status")
+async def sync_status(catalog: bool = Query(True)):
+    sync_mgr.refresh(repackage_if_needed=True)
+    return sync_mgr.status(include_catalog=catalog)
+
+
+@app.post("/api/sync/rebuild")
+async def sync_rebuild():
+    sync_mgr.refresh(repackage_if_needed=True, force_repackage=True)
+    st = sync_mgr.status(include_catalog=False)
+    _broadcast({"event": "system_updated", "data": {"scopes": ["extension", "frontend"], **st}})
+    return st
+
+
+@app.get("/api/downloads")
+async def list_downloads():
+    return {"tasks": [t.model_dump() for t in manager.list_tasks()]}
+
+
+@app.post("/api/analyze")
+async def analyze(req: AnalyzeRequest):
+    try:
+        result = await manager.analyze_url(
+            req.url,
+            referer=req.referer,
+            cookies=req.cookies,
+            download_profile=req.download_profile,
+            cookie_entries=req.cookie_entries,
+        )
+        return result
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/grab-links")
+async def grab_links(req: AnalyzeRequest):
+    try:
+        return await manager.grab_page_links(req.url, referer=req.referer, cookies=req.cookies)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/downloads")
+async def add_download(req: AddDownloadRequest):
+    try:
+        task = await manager.add_download(req)
+        return task.model_dump()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/downloads/batch")
+async def add_batch(req: BatchDownloadRequest):
+    created = []
+    for raw in req.urls:
+        url = raw.strip()
+        if not url or not (url.startswith("http://") or url.startswith("https://") or url.lower().startswith("data:")):
+            continue
+        t = await manager.add_download(
+            AddDownloadRequest(
+                url=url,
+                save_dir=req.save_dir,
+                connections=req.connections,
+                download_profile=req.download_profile,
+                organize_by_category=req.organize_by_category,
+                cookie_entries=req.cookie_entries,
+                auto_start=True,
+            )
+        )
+        created.append(t.model_dump())
+    return {"created": created, "count": len(created)}
+
+
+@app.post("/api/downloads/{task_id}/pause")
+async def pause_download(task_id: str):
+    task = await manager.pause_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="Không tìm thấy tác vụ.")
+    return task.model_dump()
+
+
+@app.post("/api/downloads/{task_id}/resume")
+async def resume_download(task_id: str):
+    task = await manager.resume_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="Không tìm thấy tác vụ.")
+    return task.model_dump()
+
+
+@app.post("/api/downloads/{task_id}/cancel")
+async def cancel_download(task_id: str):
+    task = await manager.cancel_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="Không tìm thấy tác vụ.")
+    return task.model_dump()
+
+
+@app.delete("/api/downloads/{task_id}")
+async def delete_download(task_id: str, delete_file: bool = Query(False)):
+    ok = await manager.delete_task(task_id, delete_file=delete_file)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Không tìm thấy tác vụ.")
+    return {"deleted": True, "id": task_id}
+
+
+@app.post("/api/downloads/pause-all")
+async def pause_all():
+    await manager.pause_all()
+    return {"ok": True}
+
+
+@app.post("/api/downloads/resume-all")
+async def resume_all():
+    await manager.resume_all()
+    return {"ok": True}
+
+
+@app.post("/api/downloads/clear-completed")
+async def clear_completed():
+    removed = await manager.clear_completed()
+    return {"removed": removed}
+
+
+@app.post("/api/downloads/{task_id}/open")
+async def open_file(task_id: str):
+    task = manager.tasks.get(task_id)
+    if not task or not task.filepath or not os.path.exists(task.filepath):
+        raise HTTPException(status_code=404, detail="Tệp không tồn tại.")
+    if sys.platform == "win32":
+        os.startfile(task.filepath)
+    else:
+        subprocess.Popen(["xdg-open", task.filepath])
+    return {"ok": True}
+
+
+@app.post("/api/downloads/{task_id}/folder")
+async def open_folder(task_id: str):
+    task = manager.tasks.get(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="Không tìm thấy tác vụ.")
+    if sys.platform == "win32":
+        if task.filepath and os.path.exists(task.filepath):
+            subprocess.Popen(["explorer", "/select,", os.path.normpath(task.filepath)])
+        else:
+            os.makedirs(task.save_dir, exist_ok=True)
+            os.startfile(task.save_dir)
+    else:
+        subprocess.Popen(["xdg-open", task.save_dir])
+    return {"ok": True}
+
+
+# --- Task-based Editor endpoints ---
+@app.get("/api/downloads/{task_id}/inspect")
+async def inspect_download_file(task_id: str):
+    try:
+        return await manager.inspect_task_file(task_id)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/downloads/{task_id}/hash")
+async def hash_download_file(task_id: str):
+    try:
+        return await manager.hash_task_file(task_id)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/downloads/{task_id}/edit")
+async def edit_download_file(task_id: str, opts: PostProcessOptions):
+    try:
+        return await manager.edit_task_file(task_id, opts)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/downloads/{task_id}/rename")
+async def rename_download_file(task_id: str, req: RenameRequest):
+    try:
+        task = await manager.rename_task_file(task_id, req.new_filename)
+        return task.model_dump()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+# --- Standalone Local File Editor & Live Preview endpoints (edit ANY file/video on disk!) ---
+@app.get("/api/files/preview")
+async def preview_local_file(path: str = Query(...)):
+    p = Path(path)
+    if not p.exists() or not p.is_file():
+        raise HTTPException(status_code=404, detail="Không tìm thấy tệp.")
+    media_type, _ = mimetypes.guess_type(str(p))
+    return FileResponse(str(p), media_type=media_type or "application/octet-stream")
+
+
+@app.get("/api/files/inspect")
+async def inspect_local_file(path: str = Query(...)):
+    try:
+        return await inspect_file(path)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/files/hash")
+async def hash_local_file(path: str = Query(...)):
+    try:
+        return await compute_hashes(path)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/files/text")
+async def get_local_text(path: str = Query(...)):
+    try:
+        return await read_text_file(path)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/files/text")
+async def save_local_text(req: TextSaveRequest):
+    try:
+        return await save_text_file(req.filepath, req.content, save_as_copy=req.save_as_copy)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/files/edit")
+async def edit_local_file(req: LocalEditRequest):
+    try:
+        return await apply_edit(req.filepath, req.options)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/files/rename")
+async def rename_local_file(path: str = Query(...), req: RenameRequest = Body(...)):
+    try:
+        return await rename_file(path, req.new_filename)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/files/open-folder")
+async def open_local_folder(path: str = Query(...)):
+    p = Path(path)
+    if not p.exists():
+        raise HTTPException(status_code=404, detail="Đường dẫn không tồn tại.")
+    if sys.platform == "win32":
+        if p.is_file():
+            subprocess.Popen(["explorer", "/select,", os.path.normpath(str(p))])
+        else:
+            os.startfile(str(p))
+    else:
+        subprocess.Popen(["xdg-open", str(p.parent if p.is_file() else p)])
+    return {"ok": True}
+
+
+@app.post("/api/files/browse")
+async def browse_local_file():
+    """Open native Windows file picker dialog to choose ANY video/audio/image/text/ZIP file to edit."""
+    loop = asyncio.get_running_loop()
+
+    def _pick() -> str:
+        import tkinter as tk
+        from tkinter import filedialog
+
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes("-topmost", True)
+        try:
+            chosen = filedialog.askopenfilename(
+                title="Chọn tệp / video / ảnh / văn bản để chỉnh sửa trong HyperDM",
+                initialdir=manager.get_settings().download_dir,
+                filetypes=[
+                    ("Tất cả tệp hỗ trợ", "*.mp4 *.mkv *.webm *.mov *.avi *.gif *.mp3 *.wav *.m4a *.ogg *.flac *.png *.jpg *.jpeg *.webp *.bmp *.txt *.md *.json *.csv *.srt *.vtt *.html *.xml *.py *.js *.css *.zip"),
+                    ("Video", "*.mp4 *.mkv *.webm *.mov *.avi *.gif"),
+                    ("Âm thanh", "*.mp3 *.wav *.m4a *.ogg *.flac"),
+                    ("Hình ảnh", "*.png *.jpg *.jpeg *.webp *.bmp"),
+                    ("Văn bản / Phụ đề / Code", "*.txt *.md *.json *.csv *.srt *.vtt *.html *.xml *.py *.js *.css *.log"),
+                    ("Tệp nén ZIP", "*.zip"),
+                    ("Mọi tệp", "*.*"),
+                ],
+            )
+            return chosen or ""
+        finally:
+            root.destroy()
+
+    selected = await loop.run_in_executor(None, _pick)
+    return {"filepath": selected}
+
+
+# --- Automated Format & Feature Test Runner ---
+@app.post("/api/tests/run")
+async def run_tests_endpoint(selected: Optional[list[str]] = Body(default=None, embed=True)):
+    try:
+        return await run_all_tests(selected=selected)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+# --- Browser Extension helpers (dynamically synced from SyncManager) ---
+@app.get("/api/extension/info")
+async def extension_info():
+    sync_mgr.refresh(repackage_if_needed=True)
+    st = sync_mgr.status(include_catalog=False)
+    return {
+        "extension_dir": st["extension_dir"],
+        "exists": st["extension_exists"],
+        "extension_version": st["extension_version"],
+        "ext_hash": st["ext_hash"],
+        "zip_path": st["zip_path"],
+    }
+
+
+@app.post("/api/extension/open-folder")
+async def open_extension_folder():
+    ext_dir = BASE_DIR / "browser_extension"
+    if not ext_dir.exists():
+        raise HTTPException(status_code=404, detail="Không tìm thấy thư mục browser_extension.")
+    if sys.platform == "win32":
+        os.startfile(str(ext_dir))
+    else:
+        subprocess.Popen(["xdg-open", str(ext_dir)])
+    return {"ok": True, "path": str(ext_dir)}
+
+
+@app.get("/api/settings")
+async def get_settings():
+    return manager.get_settings().model_dump()
+
+
+@app.put("/api/settings")
+async def put_settings(settings: SettingsModel):
+    updated = manager.update_settings(settings)
+    return updated.model_dump()
+
+
+@app.websocket("/ws")
+async def websocket_endpoint(ws: WebSocket):
+    await ws.accept()
+    ws_clients.add(ws)
+    try:
+        await ws.send_json(
+            {
+                "event": "snapshot",
+                "data": {
+                    "tasks": [t.model_dump() for t in manager.list_tasks()],
+                    "settings": manager.get_settings().model_dump(),
+                    "sync": sync_mgr.status(include_catalog=False),
+                },
+            }
+        )
+        while True:
+            await ws.receive_text()
+    except WebSocketDisconnect:
+        ws_clients.discard(ws)
+    except Exception:
+        ws_clients.discard(ws)
+
+
+FRONTEND_DIR = BASE_DIR / "frontend"
+if FRONTEND_DIR.exists():
+    app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
+
+
+@app.get("/")
+async def serve_index():
+    index = FRONTEND_DIR / "index.html"
+    if not index.exists():
+        raise HTTPException(status_code=404, detail="Frontend not found")
+    return FileResponse(str(index))

@@ -1,0 +1,787 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HyperDM — Trình Quản Lý Tải Xuống Siêu Tốc &amp; Chỉnh Sửa</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M13 2L3 14h7l-1 8 10-12h-7l1-8z" />
+          </svg>
+        </div>
+        <div>
+          <div class="brand-name">HyperDM</div>
+          <div class="brand-sub">Tải Siêu Tốc • Editor Studio</div>
+        </div>
+      </div>
+
+      <nav class="nav-group">
+        <div class="nav-title">Trạng thái</div>
+        <button class="nav-item active" data-filter="all">
+          <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg></span>
+          <span>Tất cả</span>
+          <span class="nav-badge" id="count-all">0</span>
+        </button>
+        <button class="nav-item" data-filter="active">
+          <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg></span>
+          <span>Đang tải</span>
+          <span class="nav-badge accent" id="count-active">0</span>
+        </button>
+        <button class="nav-item" data-filter="completed">
+          <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 11-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg></span>
+          <span>Hoàn thành</span>
+          <span class="nav-badge" id="count-completed">0</span>
+        </button>
+      </nav>
+
+      <nav class="nav-group">
+        <div class="nav-title">Phân loại theo định dạng</div>
+        <button class="nav-item" data-filter="cat:video">
+          <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg></span>
+          <span>Video &amp; Phim</span>
+          <span class="nav-badge" id="count-video">0</span>
+        </button>
+        <button class="nav-item" data-filter="cat:audio">
+          <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></span>
+          <span>Âm thanh &amp; Nhạc</span>
+          <span class="nav-badge" id="count-audio">0</span>
+        </button>
+        <button class="nav-item" data-filter="cat:presentations">
+          <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21l4-4 4 4"/><path d="M12 17v-4"/></svg></span>
+          <span>Trình chiếu (Slide)</span>
+          <span class="nav-badge" id="count-presentations">0</span>
+        </button>
+        <button class="nav-item" data-filter="cat:documents">
+          <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></span>
+          <span>Văn bản &amp; Tài liệu</span>
+          <span class="nav-badge" id="count-documents">0</span>
+        </button>
+        <button class="nav-item" data-filter="cat:spreadsheets">
+          <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="3" x2="9" y2="21"/></svg></span>
+          <span>Bảng tính &amp; Dữ liệu</span>
+          <span class="nav-badge" id="count-spreadsheets">0</span>
+        </button>
+        <button class="nav-item" data-filter="cat:images">
+          <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg></span>
+          <span>Hình ảnh</span>
+          <span class="nav-badge" id="count-images">0</span>
+        </button>
+        <button class="nav-item" data-filter="cat:compressed">
+          <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/></svg></span>
+          <span>Tệp nén &amp; ISO</span>
+          <span class="nav-badge" id="count-compressed">0</span>
+        </button>
+        <button class="nav-item" data-filter="cat:programs">
+          <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg></span>
+          <span>Phần mềm &amp; App</span>
+          <span class="nav-badge" id="count-programs">0</span>
+        </button>
+        <button class="nav-item" data-filter="cat:code">
+          <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></span>
+          <span>Mã nguồn, Font &amp; 3D</span>
+          <span class="nav-badge" id="count-code">0</span>
+        </button>
+        <button class="nav-item" data-filter="cat:other">
+          <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg></span>
+          <span>Định dạng khác</span>
+          <span class="nav-badge" id="count-other">0</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="ws-indicator" id="ws-indicator">
+          <span class="dot"></span>
+          <span id="ws-text">Đang kết nối...</span>
+        </div>
+        <div class="sidebar-tip">Hỗ trợ Google Drive, Dropbox, GitHub, MediaFire, HLS .m3u8, MXH &amp; chỉnh sửa trực tiếp tệp/video.</div>
+      </div>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="main-area">
+      <!-- Top Toolbar -->
+      <header class="toolbar">
+        <div class="toolbar-actions">
+          <button class="btn btn-primary" id="btn-open-add">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            <span>Thêm URL</span>
+          </button>
+          <button class="btn btn-accent-soft" id="btn-open-studio" title="Mở Trình Chỉnh Sửa nội dung Video, Âm thanh, Hình ảnh, Văn bản từ máy tính">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>
+            <span>Chỉnh sửa tệp/video</span>
+          </button>
+          <button class="btn" id="btn-open-batch" title="Tải nhiều đường dẫn cùng lúc">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+            <span>Hàng loạt</span>
+          </button>
+          <button class="btn" id="btn-open-grabber" title="Quét toàn bộ video, ảnh, PDF, ZIP, .m3u8 từ bất kỳ trang web nào">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z"/></svg>
+            <span>Quét trang web</span>
+          </button>
+          <div class="divider-v"></div>
+          <button class="btn btn-icon-text" id="btn-resume-all" title="Tiếp tục tất cả">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+            <span>Tiếp tục</span>
+          </button>
+          <button class="btn btn-icon-text" id="btn-pause-all" title="Tạm dừng tất cả">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+            <span>Tạm dừng</span>
+          </button>
+          <button class="btn btn-icon-text" id="btn-clear-completed" title="Xóa các mục đã hoàn thành khỏi danh sách">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/></svg>
+            <span>Xóa xong</span>
+          </button>
+          <div class="divider-v"></div>
+          <button class="btn" id="btn-open-tests" title="Chạy bộ kiểm thử tự động">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 3h6"/><path d="M10 3v6.5L4.5 19a2 2 0 001.7 3h11.6a2 2 0 001.7-3L14 9.5V3"/></svg>
+            <span>Chạy Test</span>
+          </button>
+          <button class="btn" id="btn-open-ext" title="Cài Extension sạch vào Chrome / Edge / Brave / Cốc Cốc">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19.4 13a2.5 2.5 0 010-2h.6a2 2 0 002-2V7a2 2 0 00-2-2h-3.1a2.5 2.5 0 01-4.8 0H9a2 2 0 00-2 2v2.1a2.5 2.5 0 010 4.8V17a2 2 0 002 2h2.1a2.5 2.5 0 014.8 0H19a2 2 0 002-2v-2a2 2 0 00-1.6-2z"/></svg>
+            <span>Extension</span>
+          </button>
+        </div>
+
+        <div class="toolbar-right">
+          <div class="search-box">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input type="text" id="search-input" placeholder="Tìm kiếm tệp..." />
+          </div>
+          <button class="btn btn-icon" id="btn-theme" title="Đổi giao diện Sáng / Tối">
+            <svg id="theme-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/></svg>
+          </button>
+          <button class="btn btn-icon" id="btn-settings" title="Cài đặt">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Task List -->
+      <section class="content-area">
+        <div class="list-header">
+          <div class="col-name">Tên tệp / Nguồn</div>
+          <div class="col-progress">Tiến độ</div>
+          <div class="col-size">Dung lượng</div>
+          <div class="col-speed">Tốc độ</div>
+          <div class="col-eta">Còn lại</div>
+          <div class="col-actions">Thao tác</div>
+        </div>
+        <div class="task-list" id="task-list"></div>
+        <div class="empty-state" id="empty-state">
+          <div class="empty-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M13 2L3 14h7l-1 8 10-12h-7l1-8z"/></svg>
+          </div>
+          <h3>Tải mọi nguồn link siêu tốc &amp; Chỉnh sửa nội dung trực tiếp!</h3>
+          <p>Hỗ trợ tải từ mạng xã hội, Google Drive, Dropbox, GitHub, MediaFire, luồng HLS <code>.m3u8</code>, link trực tiếp có chống hotlink — kèm <strong>Editor Studio</strong> chỉnh sửa Video, Âm thanh, Ảnh và Văn bản.</p>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center">
+            <button class="btn btn-primary" id="btn-empty-add">+ Thêm URL tải xuống</button>
+            <button class="btn btn-accent-soft" id="btn-empty-studio">✂️ Mở Trình Chỉnh Sửa tệp/video</button>
+            <button class="btn" id="btn-empty-test">🧪 Chạy Test kiểm chứng</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Status Bar -->
+      <footer class="statusbar">
+        <div class="status-metrics">
+          <div class="metric">
+            <span class="metric-label">Tốc độ tổng</span>
+            <span class="metric-value speed-val" id="total-speed">0 B/s</span>
+          </div>
+          <div class="metric">
+            <span class="metric-label">Đang tải</span>
+            <span class="metric-value" id="active-count">0 tác vụ</span>
+          </div>
+          <div class="metric">
+            <span class="metric-label">Luồng kết nối</span>
+            <span class="metric-value" id="total-conns">0 luồng</span>
+          </div>
+        </div>
+        <div class="sparkline-wrap">
+          <canvas id="speed-chart" width="260" height="34"></canvas>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <!-- Modal: Add URL + Non-social Headers + Optional Post-Download Editor -->
+  <div class="modal-overlay hidden" id="modal-add">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h3>Thêm đường dẫn tải xuống (MXH &amp; Nguồn ngoài)</h3>
+        <button class="modal-close" data-close="modal-add">&times;</button>
+      </div>
+      <div class="modal-body">
+        <label class="field">
+          <span>URL tệp, Cloud (Drive/Dropbox/GitHub/GitLab/HuggingFace/Pixeldrain/MediaFire), Playlist, .m3u8, Data URI hoặc MXH</span>
+          <div class="input-row">
+            <input type="url" id="add-url" placeholder="Dán bất kỳ link tệp, video, playlist, pin.it, Google Drive, HuggingFace..." autocomplete="off" />
+            <button class="btn" id="btn-analyze">Phân tích</button>
+          </div>
+        </label>
+
+        <div id="analyze-status" class="info-banner hidden"></div>
+
+        <!-- Playlist Preview Box -->
+        <div id="playlist-preview" class="grab-box hidden">
+          <div class="grab-toolbar">
+            <strong id="pl-title">Danh sách phát</strong>
+            <div style="display:flex;gap:6px">
+              <button class="btn" id="btn-pl-all" type="button">Chọn hết</button>
+              <button class="btn" id="btn-pl-none" type="button">Bỏ chọn</button>
+            </div>
+          </div>
+          <div class="grab-list" id="pl-list"></div>
+        </div>
+
+        <!-- Video Preview Box -->
+        <div id="video-preview" class="video-preview hidden">
+          <img id="vp-thumb" src="" alt="Thumbnail" />
+          <div class="vp-meta">
+            <div class="vp-platform" id="vp-platform">VIDEO</div>
+            <div class="vp-title" id="vp-title"></div>
+            <div class="vp-sub" id="vp-sub"></div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <label class="field">
+            <span>Chế độ tải theo loại yêu cầu</span>
+            <select id="add-profile">
+              <option value="auto" selected>🤖 Tự động nhận diện (Mọi định dạng)</option>
+              <option value="video">🎬 Video &amp; Phim (MP4 / MKV / WEBM)</option>
+              <option value="audio">🎵 Chỉ tải Âm thanh (MP3 / M4A / WAV / FLAC / OGG)</option>
+              <option value="presentations">📊 Trình chiếu / Slide (PPTX / PDF / ODP)</option>
+              <option value="documents">📄 Văn bản &amp; Tài liệu (DOCX / PDF / MD / TXT / EPUB)</option>
+              <option value="spreadsheets">📈 Bảng tính &amp; Dữ liệu (XLSX / CSV / JSON)</option>
+              <option value="images">🖼️ Hình ảnh (Gốc / PNG / JPG / WebP)</option>
+              <option value="raw">📦 Tải nguyên gốc bất kỳ định dạng nào (Đa luồng HTTP)</option>
+            </select>
+          </label>
+          <label class="field" id="add-audio-fmt-wrap" style="display:none">
+            <span>Định dạng âm thanh muốn xuất</span>
+            <select id="add-audio-fmt">
+              <option value="mp3" selected>MP3 (320 kbps)</option>
+              <option value="m4a">M4A (AAC)</option>
+              <option value="wav">WAV (Lossless)</option>
+              <option value="flac">FLAC (Lossless)</option>
+              <option value="ogg">OGG (Vorbis)</option>
+            </select>
+          </label>
+          <label class="checkbox-field" id="add-sub-wrap" style="align-self:end;padding-bottom:8px">
+            <input type="checkbox" id="add-subtitles" />
+            <span>Tải kèm phụ đề văn bản (.srt VI/EN) nếu có</span>
+          </label>
+        </div>
+
+        <label class="field hidden" id="format-field">
+          <span id="format-field-label">Chọn định dạng / chất lượng tải xuống</span>
+          <select id="add-format"></select>
+        </label>
+
+        <div class="grid-2">
+          <label class="field">
+            <span>Tên tệp (tùy chọn)</span>
+            <input type="text" id="add-filename" placeholder="Tự động nhận diện + đuôi tệp" />
+          </label>
+          <label class="field">
+            <span>Số luồng tăng tốc (Connections)</span>
+            <select id="add-connections">
+              <option value="1">1 luồng (Ổn định cho host hạn chế)</option>
+              <option value="4">4 luồng</option>
+              <option value="8" selected>8 luồng (Khuyên dùng)</option>
+              <option value="16">16 luồng (Siêu tốc)</option>
+              <option value="32">32 luồng (Tối đa)</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="grid-2">
+          <label class="field">
+            <span>Thư mục lưu</span>
+            <input type="text" id="add-savedir" placeholder="Mặc định trong Cài đặt" />
+          </label>
+          <label class="checkbox-field" style="align-self:end;padding-bottom:8px">
+            <input type="checkbox" id="add-organize" />
+            <span>Tự chia thư mục con theo định dạng (Video / Van_ban / Trinh_chieu...)</span>
+          </label>
+        </div>
+
+        <!-- Advanced Headers for strict non-social websites -->
+        <details class="adv-details">
+          <summary>🔧 Tùy chọn nâng cao cho web ngoài MXH (Referer / Cookie chống lỗi 403)</summary>
+          <div class="grid-2" style="margin-top:10px">
+            <label class="field">
+              <span>Referer (trang web chứa link)</span>
+              <input type="url" id="add-referer" placeholder="Tự động lấy theo tên miền gốc" />
+            </label>
+            <label class="field">
+              <span>Cookie (nếu trang yêu cầu đăng nhập)</span>
+              <input type="text" id="add-cookies" placeholder="session=...; token=..." />
+            </label>
+          </div>
+        </details>
+
+        <!-- Post-download Editing Box -->
+        <div class="pp-box">
+          <div class="pp-header">
+            <label class="checkbox-field" style="font-weight:600;color:var(--text)">
+              <input type="checkbox" id="pp-enabled" />
+              <span>✂️ Tự động chỉnh sửa ngay sau khi tải xong</span>
+            </label>
+            <select id="pp-mode" class="mini-select">
+              <option value="video">Công cụ Video</option>
+              <option value="audio">Công cụ Âm thanh</option>
+              <option value="image">Công cụ Hình ảnh</option>
+              <option value="archive">Giải nén ZIP</option>
+            </select>
+          </div>
+
+          <div id="pp-controls" class="pp-body hidden">
+            <div class="pp-panel" data-pp-panel="video">
+              <div class="grid-3">
+                <label class="field"><span>Định dạng xuất</span>
+                  <select id="pp-v-fmt">
+                    <option value="">Giữ nguyên</option><option value="mp4">MP4</option><option value="mkv">MKV</option><option value="webm">WEBM</option><option value="gif">GIF</option><option value="mp3">Tách MP3</option><option value="wav">Tách WAV</option>
+                  </select>
+                </label>
+                <label class="field"><span>Cắt từ (vd: 00:00:05)</span><input type="text" id="pp-v-start" placeholder="Đầu" /></label>
+                <label class="field"><span>Đến (vd: 00:00:30)</span><input type="text" id="pp-v-end" placeholder="Cuối" /></label>
+              </div>
+              <div class="grid-3" style="margin-top:8px">
+                <label class="field"><span>Chèn chữ Watermark</span><input type="text" id="pp-v-wm" placeholder="Vd: © HyperDM" /></label>
+                <label class="field"><span>Tỷ lệ khung (Crop)</span>
+                  <select id="pp-v-crop"><option value="">Gốc</option><option value="16:9">16:9 Ngang</option><option value="9:16">9:16 TikTok/Reels</option><option value="1:1">1:1 Vuông</option><option value="4:3">4:3</option></select>
+                </label>
+                <label class="field"><span>Tốc độ phát</span>
+                  <select id="pp-v-spd"><option value="0.5">0.5x Chậm</option><option value="0.75">0.75x</option><option value="1" selected>1.0x Chuẩn</option><option value="1.25">1.25x</option><option value="1.5">1.5x</option><option value="2">2.0x Nhanh</option></select>
+                </label>
+              </div>
+              <div class="grid-3" style="margin-top:8px">
+                <label class="field"><span>Độ phân giải</span>
+                  <select id="pp-v-res"><option value="">Gốc</option><option value="1080">1080p</option><option value="720">720p</option><option value="480">480p</option><option value="360">360p</option></select>
+                </label>
+                <label class="field"><span>Xoay khung</span>
+                  <select id="pp-v-rot"><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select>
+                </label>
+                <label class="checkbox-field" style="align-self:end;padding-bottom:8px"><input type="checkbox" id="pp-v-mute" /><span>Tắt âm thanh</span></label>
+              </div>
+            </div>
+
+            <div class="pp-panel hidden" data-pp-panel="audio">
+              <div class="grid-3">
+                <label class="field"><span>Định dạng</span><select id="pp-a-fmt"><option value="mp3">MP3</option><option value="m4a">M4A</option><option value="wav">WAV</option><option value="ogg">OGG</option><option value="flac">FLAC</option></select></label>
+                <label class="field"><span>Cắt từ</span><input type="text" id="pp-a-start" placeholder="00:00:00" /></label>
+                <label class="field"><span>Đến</span><input type="text" id="pp-a-end" placeholder="00:00:30" /></label>
+              </div>
+              <div class="grid-3" style="margin-top:8px">
+                <label class="field"><span>Bitrate</span><select id="pp-a-br"><option value="320k">320k</option><option value="192k" selected>192k</option><option value="128k">128k</option></select></label>
+                <label class="field"><span>Tốc độ</span><select id="pp-a-spd"><option value="0.75">0.75x</option><option value="1" selected>1.0x</option><option value="1.25">1.25x</option><option value="1.5">1.5x</option></select></label>
+                <label class="field"><span>Âm lượng (dB)</span><input type="number" id="pp-a-vol" value="0" min="-15" max="15" /></label>
+              </div>
+            </div>
+
+            <div class="pp-panel hidden" data-pp-panel="image">
+              <div class="grid-3">
+                <label class="field"><span>Định dạng</span><select id="pp-i-fmt"><option value="webp">WebP</option><option value="png">PNG</option><option value="jpg">JPG</option><option value="bmp">BMP</option></select></label>
+                <label class="field"><span>Rộng (px)</span><input type="number" id="pp-i-w" placeholder="Giữ tỷ lệ" /></label>
+                <label class="field"><span>Chèn chữ Watermark</span><input type="text" id="pp-i-wm" placeholder="Tùy chọn" /></label>
+              </div>
+              <div class="grid-3" style="margin-top:8px">
+                <label class="field"><span>Chất lượng (10–100)</span><input type="number" id="pp-i-q" value="88" min="10" max="100" /></label>
+                <label class="field"><span>Xoay</span><select id="pp-i-rot"><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select></label>
+                <label class="checkbox-field" style="align-self:end;padding-bottom:8px"><input type="checkbox" id="pp-i-gray" /><span>Đen trắng</span></label>
+              </div>
+            </div>
+
+            <div class="pp-panel hidden" data-pp-panel="archive">
+              <div class="info-banner">Tự động giải nén tệp <strong>.ZIP</strong> sang thư mục con an toàn sau khi tải xong.</div>
+            </div>
+
+            <label class="checkbox-field" style="margin-top:10px;color:var(--text-muted)">
+              <input type="checkbox" id="pp-keep" checked />
+              <span>Giữ lại bản gốc sau khi xuất bản chỉnh sửa</span>
+            </label>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn" data-close="modal-add">Hủy</button>
+        <button class="btn" id="btn-add-paused">Thêm (Chờ)</button>
+        <button class="btn btn-primary" id="btn-add-start">Bắt đầu tải ngay</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: FULL CONTENT EDITOR STUDIO (Works on Downloaded Tasks AND ANY Local File!) -->
+  <div class="modal-overlay hidden" id="modal-editor">
+    <div class="modal modal-xl">
+      <div class="modal-header">
+        <h3 id="ed-title">✂️ Editor Studio — Chỉnh Sửa Nội Dung Tệp &amp; Video</h3>
+        <button class="modal-close" data-close="modal-editor">&times;</button>
+      </div>
+      <div class="modal-body">
+        <!-- File Picker Bar -->
+        <div class="editor-filebar">
+          <input type="text" id="ed-filepath" placeholder="Chọn bất kỳ tệp Video, Âm thanh, Hình ảnh, Văn bản (.txt/.srt/.json/.html), hoặc .ZIP trên máy..." />
+          <button class="btn btn-primary" id="btn-ed-browse">📂 Chọn tệp từ máy</button>
+          <button class="btn" id="btn-ed-load">Tải tệp</button>
+          <button class="btn" id="btn-ed-openfolder" title="Mở thư mục chứa tệp">📁</button>
+        </div>
+
+        <div class="detail-meta hidden" id="ed-meta"></div>
+
+        <!-- Live Preview Stage (Video / Audio / Image) -->
+        <div class="preview-stage hidden" id="ed-preview-stage">
+          <video id="ed-video-player" controls class="hidden"></video>
+          <audio id="ed-audio-player" controls class="hidden"></audio>
+          <img id="ed-img-preview" alt="Xem trước hình ảnh" class="hidden" />
+          <div class="preview-timeline-bar hidden" id="ed-timeline-bar">
+            <span id="ed-cur-time" class="tabular">00:00:00</span>
+            <button class="btn" id="btn-mark-start">⏱️ Đặt mốc Bắt đầu = vị trí đang xem</button>
+            <button class="btn" id="btn-mark-end">⏱️ Đặt mốc Kết thúc = vị trí đang xem</button>
+          </div>
+        </div>
+
+        <!-- Text / Document / Subtitle / Code Direct Content Editor -->
+        <div class="text-editor-wrap hidden" id="ed-text-wrap">
+          <div class="text-toolbar">
+            <input type="text" id="ed-find" placeholder="Tìm chuỗi..." />
+            <input type="text" id="ed-replace" placeholder="Thay thế bằng..." />
+            <button class="btn" id="btn-text-replace">Thay tất cả</button>
+            <button class="btn" id="btn-text-json">Định dạng JSON</button>
+            <span id="ed-text-stats" class="text-stats"></span>
+          </div>
+          <textarea id="ed-text-area" rows="13" spellcheck="false" placeholder="Nội dung tệp văn bản / phụ đề / mã nguồn..."></textarea>
+          <div class="text-save-bar">
+            <button class="btn" id="btn-text-save-copy">📄 Lưu thành bản sao (_edited)</button>
+            <button class="btn btn-primary" id="btn-text-save">💾 Lưu trực tiếp vào tệp gốc</button>
+          </div>
+        </div>
+
+        <!-- Quick Rename & Checksum row -->
+        <div class="grid-2 hidden" id="ed-util-row">
+          <div class="field">
+            <span>Đổi tên tệp nhanh</span>
+            <div class="input-row">
+              <input type="text" id="ed-rename-input" />
+              <button class="btn" id="btn-ed-rename">Đổi tên</button>
+            </div>
+          </div>
+          <div class="field">
+            <span>Kiểm tra toàn vẹn tệp (Checksum)</span>
+            <button class="btn" id="btn-ed-hash">Tính mã SHA-256 &amp; MD5</button>
+          </div>
+        </div>
+        <div id="ed-hash-box" class="info-banner hidden" style="font-family:monospace;font-size:11.5px;word-break:break-all"></div>
+
+        <!-- Dynamic Media / Archive Content Editor Controls -->
+        <div class="pp-box hidden" id="ed-tools-wrap">
+          <div class="pp-header">
+            <strong id="ed-tools-title">Công cụ chỉnh sửa nội dung</strong>
+            <select id="ed-mode" class="mini-select">
+              <option value="video">Video (Cắt / Chữ / Crop / Tốc độ / Màu)</option>
+              <option value="audio">Âm thanh (Cắt / Tốc độ / Âm lượng / Convert)</option>
+              <option value="image">Hình ảnh (Chữ / Crop / Resize / Màu / Convert)</option>
+              <option value="archive">Giải nén ZIP</option>
+            </select>
+          </div>
+
+          <div class="pp-body">
+            <!-- Video Content Editor -->
+            <div class="ed-panel" data-ed-panel="video">
+              <div class="grid-4">
+                <label class="field"><span>Định dạng xuất</span>
+                  <select id="ed-v-fmt">
+                    <option value="mp4">MP4</option><option value="mkv">MKV</option><option value="webm">WEBM</option><option value="gif">GIF động</option><option value="mp3">Tách MP3</option><option value="wav">Tách WAV</option>
+                  </select>
+                </label>
+                <label class="field"><span>Cắt từ (HH:MM:SS)</span><input type="text" id="ed-v-start" placeholder="00:00:00" /></label>
+                <label class="field"><span>Đến (HH:MM:SS)</span><input type="text" id="ed-v-end" placeholder="Hết video" /></label>
+                <label class="field"><span>Tốc độ phát</span>
+                  <select id="ed-v-spd"><option value="0.5">0.5x Chậm</option><option value="0.75">0.75x</option><option value="1" selected>1.0x Chuẩn</option><option value="1.25">1.25x</option><option value="1.5">1.5x</option><option value="2">2.0x Nhanh</option></select>
+                </label>
+              </div>
+              <div class="grid-4" style="margin-top:8px">
+                <label class="field"><span>Chèn chữ / Watermark (tiếng Việt)</span><input type="text" id="ed-v-wm" placeholder="Vd: Kênh của tôi" /></label>
+                <label class="field"><span>Vị trí chữ</span>
+                  <select id="ed-v-wmpos"><option value="bottom-right">Góc dưới phải</option><option value="bottom-left">Góc dưới trái</option><option value="top-right">Góc trên phải</option><option value="top-left">Góc trên trái</option><option value="center">Chính giữa</option></select>
+                </label>
+                <label class="field"><span>Cỡ chữ (px)</span><input type="number" id="ed-v-wmsize" value="28" min="12" max="96" /></label>
+                <label class="field"><span>Màu chữ</span><input type="color" id="ed-v-wmcolor" value="#ffffff" style="height:35px;padding:2px" /></label>
+              </div>
+              <div class="grid-4" style="margin-top:8px">
+                <label class="field"><span>Cắt tỷ lệ (Crop)</span>
+                  <select id="ed-v-crop"><option value="">Giữ nguyên</option><option value="16:9">16:9 YouTube</option><option value="9:16">9:16 TikTok/Reels</option><option value="1:1">1:1 Vuông</option><option value="4:3">4:3</option></select>
+                </label>
+                <label class="field"><span>Độ phân giải</span>
+                  <select id="ed-v-res"><option value="">Gốc</option><option value="1080">1080p</option><option value="720">720p</option><option value="480">480p</option><option value="360">360p</option></select>
+                </label>
+                <label class="field"><span>Xoay khung</span>
+                  <select id="ed-v-rot"><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select>
+                </label>
+                <label class="field"><span>Âm lượng (dB)</span><input type="number" id="ed-v-vol" value="0" min="-15" max="15" /></label>
+              </div>
+              <div class="grid-4" style="margin-top:8px">
+                <label class="field"><span>Độ sáng (-0.5 → 0.5)</span><input type="number" id="ed-v-bright" value="0" min="-0.5" max="0.5" step="0.05" /></label>
+                <label class="field"><span>Tương phản (0.5 → 2.0)</span><input type="number" id="ed-v-contrast" value="1" min="0.5" max="2.0" step="0.1" /></label>
+                <label class="checkbox-field" style="align-self:end;padding-bottom:8px"><input type="checkbox" id="ed-v-fliph" /><span>Lật gương ngang</span></label>
+                <label class="checkbox-field" style="align-self:end;padding-bottom:8px"><input type="checkbox" id="ed-v-mute" /><span>Xóa âm thanh</span></label>
+              </div>
+            </div>
+
+            <!-- Audio Content Editor -->
+            <div class="ed-panel hidden" data-ed-panel="audio">
+              <div class="grid-4">
+                <label class="field"><span>Định dạng</span><select id="ed-a-fmt"><option value="mp3">MP3</option><option value="m4a">M4A</option><option value="wav">WAV</option><option value="ogg">OGG</option><option value="flac">FLAC</option></select></label>
+                <label class="field"><span>Cắt từ</span><input type="text" id="ed-a-start" placeholder="00:00:00" /></label>
+                <label class="field"><span>Đến</span><input type="text" id="ed-a-end" placeholder="Hết bài" /></label>
+                <label class="field"><span>Tốc độ phát</span><select id="ed-a-spd"><option value="0.75">0.75x</option><option value="1" selected>1.0x</option><option value="1.25">1.25x</option><option value="1.5">1.5x</option><option value="2">2.0x</option></select></label>
+              </div>
+              <div class="grid-2" style="margin-top:8px">
+                <label class="field"><span>Bitrate</span><select id="ed-a-br"><option value="320k">320 kbps</option><option value="192k" selected>192 kbps</option><option value="128k">128 kbps</option></select></label>
+                <label class="field"><span>Âm lượng (dB)</span><input type="number" id="ed-a-vol" value="0" min="-15" max="15" /></label>
+              </div>
+            </div>
+
+            <!-- Image Content Editor -->
+            <div class="ed-panel hidden" data-ed-panel="image">
+              <div class="grid-4">
+                <label class="field"><span>Định dạng</span><select id="ed-i-fmt"><option value="webp">WebP</option><option value="png">PNG</option><option value="jpg">JPG</option><option value="bmp">BMP</option></select></label>
+                <label class="field"><span>Cắt tỷ lệ (Crop)</span><select id="ed-i-crop"><option value="">Gốc</option><option value="16:9">16:9</option><option value="9:16">9:16</option><option value="1:1">1:1 Vuông</option><option value="4:3">4:3</option></select></label>
+                <label class="field"><span>Rộng (px)</span><input type="number" id="ed-i-w" placeholder="Giữ tỷ lệ" /></label>
+                <label class="field"><span>Cao (px)</span><input type="number" id="ed-i-h" placeholder="Giữ tỷ lệ" /></label>
+              </div>
+              <div class="grid-4" style="margin-top:8px">
+                <label class="field"><span>Chèn chữ Watermark</span><input type="text" id="ed-i-wm" placeholder="Vd: © HyperDM" /></label>
+                <label class="field"><span>Vị trí chữ</span><select id="ed-i-wmpos"><option value="bottom-right">Dưới phải</option><option value="bottom-left">Dưới trái</option><option value="top-right">Trên phải</option><option value="top-left">Trên trái</option><option value="center">Giữa</option></select></label>
+                <label class="field"><span>Cỡ chữ (px)</span><input type="number" id="ed-i-wmsize" value="28" min="12" max="96" /></label>
+                <label class="field"><span>Màu chữ</span><input type="color" id="ed-i-wmcolor" value="#ffffff" style="height:35px;padding:2px" /></label>
+              </div>
+              <div class="grid-4" style="margin-top:8px">
+                <label class="field"><span>Chất lượng (10–100)</span><input type="number" id="ed-i-q" value="88" min="10" max="100" /></label>
+                <label class="field"><span>Xoay</span><select id="ed-i-rot"><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select></label>
+                <label class="checkbox-field" style="align-self:end;padding-bottom:8px"><input type="checkbox" id="ed-i-fliph" /><span>Lật ngang</span></label>
+                <label class="checkbox-field" style="align-self:end;padding-bottom:8px"><input type="checkbox" id="ed-i-gray" /><span>Đen trắng</span></label>
+              </div>
+            </div>
+
+            <!-- Archive -->
+            <div class="ed-panel hidden" data-ed-panel="archive">
+              <div class="info-banner">Nhấn <strong>Xuất bản chỉnh sửa</strong> để giải nén tệp ZIP này vào thư mục con cùng vị trí.</div>
+            </div>
+
+            <label class="checkbox-field" style="margin-top:10px;color:var(--text-muted)">
+              <input type="checkbox" id="ed-keep" checked />
+              <span>Giữ lại bản gốc (khuyên dùng)</span>
+            </label>
+          </div>
+        </div>
+
+        <div id="ed-result" class="info-banner hidden"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn hidden" id="btn-ed-load-output">👁️ Xem / Sửa tiếp bản mới xuất</button>
+        <button class="btn" data-close="modal-editor">Đóng</button>
+        <button class="btn btn-primary hidden" id="btn-ed-apply">Xuất bản chỉnh sửa</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Automated Multi-Format Test Suite -->
+  <div class="modal-overlay hidden" id="modal-tests">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h3>🧪 Bộ Kiểm Thử Định Dạng &amp; Nguồn Ngoài MXH</h3>
+        <button class="modal-close" data-close="modal-tests">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="info-banner">
+          Chạy kiểm thử thực tế không cần mạng cho cả <strong>tải nguồn ngoài MXH (fallback 403/no-Range, chuyển link Drive/Dropbox/GitHub, trích xuất MediaFire/HTML)</strong> và <strong>chỉnh sửa nội dung Video, Âm thanh, Ảnh, Văn bản, ZIP</strong>.
+        </div>
+        <div class="test-checks">
+          <label class="checkbox-field"><input type="checkbox" class="test-chk" value="http_multithread" checked /> HTTP Đa luồng &amp; SHA-256</label>
+          <label class="checkbox-field"><input type="checkbox" class="test-chk" value="nonsocial_resilience" checked /> Tải nguồn ngoài MXH (Drive/Dropbox/403/No-Range)</label>
+          <label class="checkbox-field"><input type="checkbox" class="test-chk" value="video_edit" checked /> Chỉnh sửa Video (Cắt / Watermark VN / Crop / Tốc độ / GIF)</label>
+          <label class="checkbox-field"><input type="checkbox" class="test-chk" value="audio_edit" checked /> Chỉnh sửa Âm thanh (WAV → MP3 / Tốc độ / +dB / OGG)</label>
+          <label class="checkbox-field"><input type="checkbox" class="test-chk" value="image_edit" checked /> Chỉnh sửa Hình ảnh (Crop / Watermark VN / WebP / JPG)</label>
+          <label class="checkbox-field"><input type="checkbox" class="test-chk" value="text_edit" checked /> Chỉnh sửa nội dung Văn bản / Phụ đề (.srt / .json)</label>
+          <label class="checkbox-field"><input type="checkbox" class="test-chk" value="archive_utils" checked /> Giải nén ZIP, Mã băm &amp; Đổi tên</label>
+          <label class="checkbox-field"><input type="checkbox" class="test-chk" value="extension_mv3" checked /> Kiểm tra Extension Manifest V3</label>
+        </div>
+        <div id="test-summary" class="info-banner hidden"></div>
+        <div id="test-results" class="test-results"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn" data-close="modal-tests">Đóng</button>
+        <button class="btn btn-primary" id="btn-run-tests">▶ Chạy toàn bộ Test</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Clean Browser Extension Setup -->
+  <div class="modal-overlay hidden" id="modal-ext">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h3>🧩 Extension Trình Duyệt Sạch (Chrome / Edge / Brave / Cốc Cốc)</h3>
+        <button class="modal-close" data-close="modal-ext">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="info-banner">
+          Extension chuẩn <strong>Manifest V3</strong> hoàn toàn sạch — <strong>không quảng cáo, không theo dõi</strong>, chỉ kết nối về <code>127.0.0.1:8765</code> trên máy của bạn.
+        </div>
+        <div class="ext-features">
+          <div><strong>⚡ Nút tải nổi trên video &amp; web:</strong> Hiện biểu tượng tải xuống trên YouTube, TikTok, Facebook, Instagram, X, video HTML5 &amp; ảnh lớn.</div>
+          <div><strong>🖱️ Menu chuột phải:</strong> Chuột phải vào mọi Link, Video, Âm thanh, Ảnh → <em>"⚡ Tải ngay bằng HyperDM"</em> hoặc <em>"✂️ Tải &amp; Chỉnh sửa trong HyperDM"</em>.</div>
+          <div><strong>🔍 Quét media trên tab:</strong> Bấm icon Extension để xem toàn bộ video/nhạc/link tệp có trên trang.</div>
+        </div>
+        <div class="ext-steps">
+          <strong>Hướng dẫn cài trong 10 giây:</strong>
+          <ol>
+            <li>Mở <code>chrome://extensions</code> (hoặc <code>edge://extensions</code>).</li>
+            <li>Bật <strong>Developer mode (Chế độ nhà phát triển)</strong>.</li>
+            <li>Nhấn <strong>Load unpacked (Tải tiện ích đã giải nén)</strong> và chọn thư mục dưới đây:</li>
+          </ol>
+          <div class="ext-path" id="ext-path-box">Đang tải đường dẫn...</div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn" id="btn-ext-sync-rebuild">🔄 Đồng bộ &amp; Đóng gói lại</button>
+        <button class="btn" data-close="modal-ext">Đóng</button>
+        <button class="btn btn-primary" id="btn-open-ext-folder">📂 Mở thư mục Extension</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Web Page Link Grabber (IDM Site Grabber) -->
+  <div class="modal-overlay hidden" id="modal-grabber">
+    <div class="modal modal-xl">
+      <div class="modal-header">
+        <h3>🌐 Quét Liên Kết Tải Xuống Từ Trang Web (Link Grabber)</h3>
+        <button class="modal-close" data-close="modal-grabber">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="info-banner">
+          Dán bất kỳ trang web nào (bài báo, trang tài liệu, thư viện ảnh, GitHub Release, Archive.org, trang phim/video nhúng...) để tự động quét toàn bộ <strong>Video, luồng .m3u8, Âm thanh, PDF/DOCX, ZIP/EXE và Hình ảnh</strong>.
+        </div>
+        <div class="input-row">
+          <input type="url" id="grab-url" placeholder="https://example.com/trang-chua-tai-lieu-hoac-video" style="flex:1;padding:8.5px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text)" />
+          <button class="btn btn-primary" id="btn-grab-scan">🔍 Quét trang</button>
+        </div>
+        <div id="grab-status" class="info-banner hidden"></div>
+        <div id="grab-results-wrap" class="grab-box hidden">
+          <div class="grab-toolbar">
+            <div class="grab-filters" id="grab-filters">
+              <button class="btn btn-accent-soft" data-gf="all">Tất cả</button>
+              <button class="btn" data-gf="video">Video</button>
+              <button class="btn" data-gf="audio">Âm thanh</button>
+              <button class="btn" data-gf="presentations">Trình chiếu</button>
+              <button class="btn" data-gf="documents">Văn bản</button>
+              <button class="btn" data-gf="spreadsheets">Bảng tính</button>
+              <button class="btn" data-gf="compressed">Tệp nén</button>
+              <button class="btn" data-gf="programs">Phần mềm</button>
+              <button class="btn" data-gf="images">Hình ảnh</button>
+            </div>
+            <div style="display:flex;gap:6px">
+              <button class="btn" id="btn-grab-all">Chọn hết</button>
+              <button class="btn" id="btn-grab-none">Bỏ chọn</button>
+            </div>
+          </div>
+          <div class="grab-list" id="grab-list"></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn" data-close="modal-grabber">Đóng</button>
+        <button class="btn btn-primary" id="btn-grab-download">⚡ Tải các mục đã chọn</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Batch Add -->
+  <div class="modal-overlay hidden" id="modal-batch">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Tải hàng loạt nhiều URL</h3>
+        <button class="modal-close" data-close="modal-batch">&times;</button>
+      </div>
+      <div class="modal-body">
+        <label class="field">
+          <span>Dán mỗi đường dẫn trên 1 dòng</span>
+          <textarea id="batch-urls" rows="7" placeholder="https://example.com/file1.zip&#10;https://drive.google.com/file/d/...&#10;https://www.youtube.com/watch?v=..."></textarea>
+        </label>
+        <div class="grid-2">
+          <label class="field">
+            <span>Số luồng mỗi tác vụ</span>
+            <select id="batch-connections"><option value="4">4 luồng</option><option value="8" selected>8 luồng</option><option value="16">16 luồng</option></select>
+          </label>
+          <label class="field">
+            <span>Thư mục lưu (tùy chọn)</span>
+            <input type="text" id="batch-savedir" placeholder="Mặc định trong Cài đặt" />
+          </label>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn" data-close="modal-batch">Hủy</button>
+        <button class="btn btn-primary" id="btn-batch-start">Tải tất cả</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Task Details & Multi-Segment Visualizer -->
+  <div class="modal-overlay hidden" id="modal-detail">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h3 id="detail-title">Chi tiết luồng tải</h3>
+        <button class="modal-close" data-close="modal-detail">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="detail-meta" id="detail-meta"></div>
+        <div class="segments-section">
+          <div class="segments-header">
+            <span>Trạng thái các luồng kết nối (Segments)</span>
+            <span id="detail-seg-summary"></span>
+          </div>
+          <div class="segment-grid" id="segment-grid"></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn" data-close="modal-detail">Đóng</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Settings -->
+  <div class="modal-overlay hidden" id="modal-settings">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Cài đặt HyperDM</h3>
+        <button class="modal-close" data-close="modal-settings">&times;</button>
+      </div>
+      <div class="modal-body">
+        <label class="field"><span>Thư mục tải xuống mặc định</span><input type="text" id="set-dir" /></label>
+        <div class="grid-2">
+          <label class="field"><span>Số luồng mặc định (1–32)</span><input type="number" id="set-conns" min="1" max="32" /></label>
+          <label class="field"><span>Tải đồng thời tối đa (1–10)</span><input type="number" id="set-max" min="1" max="10" /></label>
+        </div>
+        <label class="field"><span>Giới hạn tốc độ (KB/s — nhập 0 để không giới hạn)</span><input type="number" id="set-limit" min="0" step="100" /></label>
+        <label class="checkbox-field"><input type="checkbox" id="set-social" /><span>Tự động nhận diện link video mạng xã hội</span></label>
+        <label class="checkbox-field"><input type="checkbox" id="set-organize" /><span>Tự động phân loại tệp vào thư mục con theo định dạng (Video / Am_thanh / Trinh_chieu / Van_ban...)</span></label>
+      </div>
+      <div class="modal-footer">
+        <button class="btn" data-close="modal-settings">Hủy</button>
+        <button class="btn btn-primary" id="btn-save-settings">Lưu cài đặt</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toasts"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

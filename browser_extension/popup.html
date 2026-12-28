@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <title>HyperDM — Quét &amp; Tải MXH / Mọi Định Dạng</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      width: 410px;
+      background: #0b101a;
+      color: #e8eef7;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      font-size: 12.8px;
+      padding: 13px;
+    }
+    .header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding-bottom: 10px; border-bottom: 1px solid #243249; margin-bottom: 10px;
+    }
+    .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14.5px; }
+    .bolt {
+      width: 26px; height: 26px; border-radius: 7px;
+      background: linear-gradient(135deg, #0ea5e9, #22d3ee);
+      display: grid; place-items: center; color: #fff; font-size: 14px;
+    }
+    .status {
+      font-size: 11px; padding: 3px 8px; border-radius: 999px;
+      background: rgba(239,68,68,0.16); color: #f87171; border: 1px solid rgba(239,68,68,0.35);
+    }
+    .status.on {
+      background: rgba(16,185,129,0.16); color: #34d399; border-color: rgba(16,185,129,0.4);
+    }
+    .card {
+      background: #111827; border: 1px solid #1f2b3f; border-radius: 9px;
+      padding: 9px; margin-bottom: 10px;
+    }
+    .card-title {
+      font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em;
+      color: #8ea0ba; font-weight: 700; margin-bottom: 6px;
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    }
+    .target-url {
+      font-size: 11px; color: #38bdf8; white-space: nowrap; overflow: hidden;
+      text-overflow: ellipsis; margin-bottom: 7px; font-family: Consolas, monospace;
+    }
+    .preset-grid { display: flex; flex-direction: column; gap: 5px; }
+    button {
+      border: 1px solid #243249; background: #151e2e; color: #e8eef7;
+      padding: 6.5px 9px; border-radius: 7px; cursor: pointer; font-weight: 500; font-size: 12px;
+      transition: background 0.12s, border-color 0.12s;
+    }
+    button:hover { border-color: #0ea5e9; background: #1c283d; }
+    button.primary {
+      background: linear-gradient(135deg, #0ea5e9, #0284c7); border-color: transparent; color: #fff; font-weight: 600;
+    }
+    button.analyze-btn {
+      background: rgba(16,185,129,0.14); border-color: rgba(16,185,129,0.4); color: #34d399;
+    }
+    button.preset-btn { text-align: left; width: 100%; }
+    .filters { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+    .f-pill {
+      padding: 3px 7px; font-size: 11px; border-radius: 999px;
+      background: #151e2e; border: 1px solid #243249; color: #94a3b8;
+    }
+    .f-pill.active { background: rgba(14,165,233,0.18); border-color: #0ea5e9; color: #38bdf8; font-weight: 600; }
+    .media-list {
+      max-height: 215px; overflow-y: auto; display: flex; flex-direction: column; gap: 5px;
+    }
+    .media-row {
+      background: #0d1422; border: 1px solid #1f2b3f; border-radius: 8px; padding: 6px 8px;
+    }
+    .media-top { display: flex; align-items: center; gap: 7px; }
+    .tag {
+      font-size: 9.5px; font-weight: 700; padding: 2px 5px; border-radius: 4px;
+      background: rgba(255,255,255,0.05); border: 1px solid #334155; flex-shrink: 0;
+    }
+    .media-label { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+    .mini-btn { padding: 3.5px 7px; font-size: 11px; }
+    .inline-picker {
+      margin-top: 6px; padding-top: 6px; border-top: 1px dashed #243249;
+      display: flex; flex-direction: column; gap: 4px;
+    }
+    .inline-picker.hidden { display: none; }
+    .bar-actions { display: flex; gap: 6px; margin-top: 7px; }
+    .bar-actions button { flex: 1; font-size: 11.5px; }
+    .opts {
+      margin-top: 8px; padding-top: 8px; border-top: 1px solid #243249;
+      display: flex; flex-direction: column; gap: 5px; font-size: 11.5px; color: #b7c5da;
+    }
+    .opts label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+    .port-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .port-row input {
+      width: 74px; background: #111827; border: 1px solid #243249; color: #fff;
+      padding: 3px 6px; border-radius: 6px; font-size: 12px;
+    }
+    .empty { color: #64748b; font-size: 12px; text-align: center; padding: 14px 6px; }
+    .msg { margin-top: 7px; font-size: 11.5px; color: #34d399; min-height: 16px; }
+    .msg.err { color: #f87171; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="brand">
+      <div class="bolt">⚡</div>
+      <span>HyperDM v2.2</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:6px">
+      <button class="mini-btn" id="btn-sync-now" title="Đồng bộ danh sách định dạng & tải lại Extension nếu có bản mới">🔄</button>
+      <span class="status" id="status-pill">Đang kiểm tra...</span>
+    </div>
+  </div>
+
+  <!-- Active Video / Page Recommended Formats -->
+  <div class="card">
+    <div class="card-title">
+      <span id="active-target-heading">Video đang xem / Trang hiện tại</span>
+      <button class="mini-btn" id="btn-edit-page">✂️ Chỉnh sửa</button>
+    </div>
+    <div class="target-url" id="active-target-url">Đang nhận diện video / đường dẫn...</div>
+    <div class="preset-grid" id="page-presets">
+      <div class="empty">Đang phân tích...</div>
+    </div>
+  </div>
+
+  <!-- Automatic Multi-Format & Social Feed Scanner -->
+  <div class="card">
+    <div class="card-title">
+      <span>🔍 Video MXH &amp; Tệp quét tự động (<span id="item-count">0</span>)</span>
+      <button class="mini-btn" id="btn-rescan">🔄 Quét lại</button>
+    </div>
+    <div class="filters" id="cat-filters"></div>
+    <div class="media-list" id="media-list">
+      <div class="empty">Đang quét video trên Feed &amp; các định dạng tệp...</div>
+    </div>
+    <div class="bar-actions">
+      <button class="primary" id="btn-dl-filtered">⚡ Tải tất cả mục đang lọc</button>
+    </div>
+  </div>
+
+  <div class="opts">
+    <label><input type="checkbox" id="opt-cookies" /> 🔑 Gửi phiên đăng nhập cục bộ (Cookie) cho FB / IG / TikTok / X</label>
+    <label><input type="checkbox" id="opt-vidbtn" /> ⚡ Hiện nút Tải trực tiếp trên góc mọi video (xuyên lớp phủ MXH)</label>
+    <label><input type="checkbox" id="opt-pill" /> Hiện nút nổi góc dưới &amp; nút rê chuột cho link tệp / ảnh</label>
+    <label><input type="checkbox" id="opt-org" /> Tự chia thư mục con theo định dạng (Video / Trinh_chieu / Van_ban...)</label>
+    <label><input type="checkbox" id="opt-autoreload" /> 🔄 Tự động đồng bộ &amp; reload Extension khi có bản cập nhật mới</label>
+    <div class="port-row">
+      <span>Cổng HyperDM cục bộ:</span>
+      <input type="number" id="opt-port" min="1024" max="65535" value="8765" />
+    </div>
+  </div>
+
+  <div class="msg" id="msg"></div>
+  <script src="formats.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

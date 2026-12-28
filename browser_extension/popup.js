@@ -1,0 +1,316 @@
+const $ = (id) => document.getElementById(id);
+const F = globalThis.HyperDMFormats;
+
+let currentTabUrl = "";
+let activePageItem = null;
+let scannedItems = [];
+let activeFilter = "all";
+
+function setMsg(text, isErr = false) {
+  const el = $("msg");
+  el.textContent = text;
+  el.className = isErr ? "msg err" : "msg";
+}
+
+function escapeHtml(s) {
+  return String(s || "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+}
+
+function fmtBytes(bytes) {
+  if (!bytes || bytes <= 0) return "";
+  const u = ["B", "KB", "MB", "GB"];
+  let i = 0, v = bytes;
+  while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+  return `${v.toFixed(v >= 100 || i === 0 ? 0 : 1)} ${u[i]}`;
+}
+
+function checkHealth() {
+  chrome.runtime.sendMessage({ type: "HYPERDM_HEALTH" }, (res) => {
+    const pill = $("status-pill");
+    if (res?.ok) {
+      pill.textContent = `Online :${res.port}`;
+      pill.className = "status on";
+    } else {
+      pill.textContent = "Chưa mở HyperDM";
+      pill.className = "status";
+    }
+  });
+}
+
+function loadSettings() {
+  chrome.storage.sync.get(
+    {
+      port: 8765,
+      showFloatingPill: true,
+      showVideoOverlayButtons: true,
+      showHoverLinks: true,
+      showHoverImage: true,
+      organizeByCategory: false,
+      sendSocialCookies: true,
+      autoReloadExtension: true,
+    },
+    (cfg) => {
+      $("opt-port").value = cfg.port;
+      $("opt-cookies").checked = cfg.sendSocialCookies;
+      $("opt-vidbtn").checked = cfg.showVideoOverlayButtons;
+      $("opt-pill").checked = cfg.showFloatingPill;
+      $("opt-org").checked = cfg.organizeByCategory;
+      $("opt-autoreload").checked = cfg.autoReloadExtension;
+    }
+  );
+}
+
+function saveSettings() {
+  const pillOn = $("opt-pill").checked;
+  chrome.storage.sync.set(
+    {
+      port: Number($("opt-port").value) || 8765,
+      sendSocialCookies: $("opt-cookies").checked,
+      showVideoOverlayButtons: $("opt-vidbtn").checked,
+      showFloatingPill: pillOn,
+      showHoverLinks: pillOn,
+      showHoverImage: pillOn,
+      organizeByCategory: $("opt-org").checked,
+      autoReloadExtension: $("opt-autoreload").checked,
+    },
+    () => {
+      checkHealth();
+      setMsg("Đã lưu cài đặt Extension.");
+    }
+  );
+}
+
+function sendDownload(url, opts = {}, openEditor = false) {
+  if (F.isFeedHomepage(url)) {
+    setMsg("Đây là trang chủ Feed — hãy chọn 1 video cụ thể trong danh sách bên dưới!", true);
+    return;
+  }
+  const type = openEditor ? "HYPERDM_OPEN_EDITOR" : "HYPERDM_ADD";
+  chrome.runtime.sendMessage({ type, url, opts: { referer: currentTabUrl, ...opts } }, (res) => {
+    if (res?.ok) {
+      setMsg(openEditor ? "Đang mở HyperDM Editor..." : "⚡ Đã chuyển sang HyperDM tải siêu tốc!");
+    } else {
+      setMsg(res?.error ? `Lỗi: ${res.error}` : "Không kết nối được HyperDM — hãy mở ứng dụng HyperDM trước.", true);
+    }
+  });
+}
+
+function renderPagePresets(pageItem) {
+  activePageItem = pageItem;
+  $("active-target-url").textContent = pageItem.url;
+  $("active-target-url").title = pageItem.url;
+
+  const isBareFeed = F.isFeedHomepage(pageItem.url);
+  const wrap = $("page-presets");
+  if (isBareFeed) {
+    $("active-target-heading").textContent = "Đang ở trang Feed MXH";
+    wrap.innerHTML = `<div class="empty">Cuộn tới video bạn muốn xem hoặc chọn từng video trong danh sách quét tự động bên dưới!</div>`;
+    return;
+  }
+
+  $("active-target-heading").textContent =
+    pageItem.special === "social" ? `🎬 Video đang xem (${pageItem.ext || "MXH"})` : "Định dạng đề xuất cho trang";
+
+  const presets = F.getRecommendedFormats(pageItem);
+  const canAnalyze = pageItem.category === "video" || pageItem.special === "social" || pageItem.special === "stream";
+
+  wrap.innerHTML =
+    presets
+      .map((p, i) => `<button class="preset-btn ${i === 0 ? "primary" : ""}" data-pidx="${i}">${escapeHtml(p.label)}</button>`)
+      .join("") +
+    (canAnalyze ? `<button class="preset-btn analyze-btn" id="btn-live-analyze">🔍 Quét chất lượng thật (4K / 2K / 1080p / dung lượng)...</button>` : "");
+
+  wrap.querySelectorAll("[data-pidx]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const chosen = presets[Number(btn.dataset.pidx)];
+      if (chosen) sendDownload(pageItem.url, chosen.opts, false);
+    });
+  });
+
+  $("btn-live-analyze")?.addEventListener("click", (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = "⏳ Đang quét chất lượng thật qua HyperDM...";
+    chrome.runtime.sendMessage({ type: "HYPERDM_ANALYZE", url: pageItem.url }, (res) => {
+      if (chrome.runtime.lastError || !res?.ok || !res.info?.formats?.length) {
+        btn.disabled = false;
+        btn.textContent = `❌ ${res?.error || "Không phân tích được — hãy mở HyperDM"}`;
+        return;
+      }
+      const realFormats = res.info.formats;
+      wrap.innerHTML = realFormats
+        .map(
+          (f, idx) =>
+            `<button class="preset-btn ${idx === 0 ? "primary" : ""}" data-ridx="${idx}">
+              ${escapeHtml(f.label)}${f.filesize ? ` (~${fmtBytes(f.filesize)})` : ""}
+            </button>`
+        )
+        .join("");
+      wrap.querySelectorAll("[data-ridx]").forEach((rb) => {
+        rb.addEventListener("click", () => {
+          const rf = realFormats[Number(rb.dataset.ridx)];
+          if (rf) {
+            sendDownload(pageItem.url, {
+              task_type: res.info.type === "video" ? "video" : "http",
+              format_id: rf.format_id,
+              audio_only: !!rf.audio_only,
+              audio_format: rf.audio_format || null,
+              filename: res.info.suggested_filename || null,
+              thumbnail: res.info.thumbnail || null,
+            });
+          }
+        });
+      });
+    });
+  });
+}
+
+function renderFilters() {
+  const counts = {};
+  scannedItems.forEach((it) => { counts[it.category] = (counts[it.category] || 0) + 1; });
+  const cats = Object.keys(counts);
+  const el = $("cat-filters");
+  el.innerHTML = [
+    `<button class="f-pill ${activeFilter === "all" ? "active" : ""}" data-cat="all">Tất cả (${scannedItems.length})</button>`,
+    ...cats.map((c) => {
+      const m = F.CATEGORY_META[c] || F.CATEGORY_META.other;
+      return `<button class="f-pill ${activeFilter === c ? "active" : ""}" data-cat="${c}">${m.label} (${counts[c]})</button>`;
+    }),
+  ].join("");
+
+  el.querySelectorAll("[data-cat]").forEach((b) => {
+    b.addEventListener("click", () => {
+      activeFilter = b.dataset.cat;
+      renderFilters();
+      renderMediaList();
+    });
+  });
+}
+
+function renderMediaList() {
+  const filtered = activeFilter === "all" ? scannedItems : scannedItems.filter((x) => x.category === activeFilter);
+  const list = $("media-list");
+  if (!filtered.length) {
+    list.innerHTML = `<div class="empty">Chưa phát hiện thêm video/tệp nào thuộc mục này.</div>`;
+    return;
+  }
+
+  list.innerHTML = filtered
+    .map((it, idx) => {
+      const m = F.CATEGORY_META[it.category] || F.CATEGORY_META.other;
+      const presets = F.getRecommendedFormats(it);
+      return `
+        <div class="media-row" data-fidx="${idx}">
+          <div class="media-top">
+            <span class="tag" style="color:${m.color};border-color:${m.color}55">${escapeHtml(it.ext || m.short)}</span>
+            <span class="media-label" title="${escapeHtml(it.url)}">${escapeHtml(it.label)}</span>
+            <button class="mini-btn primary" data-toggle-pick="${idx}">Tải ▾</button>
+            <button class="mini-btn" data-edit-item="${idx}" title="Chỉnh sửa trong HyperDM">✂️</button>
+          </div>
+          <div class="inline-picker hidden" id="picker-${idx}">
+            ${presets
+              .map((p, pi) => `<button class="preset-btn" data-run-fidx="${idx}" data-run-pidx="${pi}">${escapeHtml(p.label)}</button>`)
+              .join("")}
+          </div>
+        </div>`;
+    })
+    .join("");
+
+  list.querySelectorAll("[data-toggle-pick]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const el = $(`picker-${btn.dataset.togglePick}`);
+      if (el) el.classList.toggle("hidden");
+    });
+  });
+  list.querySelectorAll("[data-edit-item]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const it = filtered[Number(btn.dataset.editItem)];
+      if (it) sendDownload(it.url, {}, true);
+    });
+  });
+  list.querySelectorAll("[data-run-fidx]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const it = filtered[Number(btn.dataset.runFidx)];
+      const presets = F.getRecommendedFormats(it);
+      const chosen = presets[Number(btn.dataset.runPidx)];
+      if (it && chosen) sendDownload(it.url, chosen.opts, false);
+    });
+  });
+}
+
+async function scanActiveTab() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab?.id) return;
+  currentTabUrl = tab.url || "";
+
+  const fallbackInfo = F.classifyUrl(currentTabUrl);
+  renderPagePresets({
+    url: currentTabUrl,
+    label: tab.title || currentTabUrl,
+    category: fallbackInfo.category,
+    ext: fallbackInfo.ext,
+    special: fallbackInfo.special,
+  });
+
+  chrome.tabs.sendMessage(tab.id, { type: "HYPERDM_SCAN_PAGE" }, (res) => {
+    if (chrome.runtime.lastError || !res) {
+      scannedItems = [];
+      $("item-count").textContent = "0";
+      $("cat-filters").innerHTML = "";
+      $("media-list").innerHTML = `<div class="empty">Hãy tải lại trang (F5) nếu bạn vừa mới cập nhật Extension.</div>`;
+      return;
+    }
+
+    if (res.pageItem) renderPagePresets(res.pageItem);
+    scannedItems = res.items || [];
+    $("item-count").textContent = String(scannedItems.length);
+    activeFilter = "all";
+    renderFilters();
+    renderMediaList();
+  });
+}
+
+$("btn-edit-page").addEventListener("click", () => {
+  const target = activePageItem?.url || currentTabUrl;
+  if (target) sendDownload(target, {}, true);
+});
+$("btn-rescan").addEventListener("click", () => {
+  setMsg("Đang quét lại toàn bộ video & định dạng...");
+  scanActiveTab();
+});
+$("btn-dl-filtered").addEventListener("click", () => {
+  const filtered = activeFilter === "all" ? scannedItems : scannedItems.filter((x) => x.category === activeFilter);
+  if (!filtered.length) return setMsg("Chưa có mục nào để tải.", true);
+  chrome.runtime.sendMessage(
+    { type: "HYPERDM_BATCH", urls: filtered.map((x) => x.url) },
+    (res) => {
+      if (res?.ok) setMsg(`⚡ Đã chuyển ${filtered.length} mục sang HyperDM tải hàng loạt!`);
+      else setMsg("Không kết nối được HyperDM — hãy mở app HyperDM trước.", true);
+    }
+  );
+});
+
+$("opt-cookies").addEventListener("change", saveSettings);
+$("opt-vidbtn").addEventListener("change", saveSettings);
+$("opt-pill").addEventListener("change", saveSettings);
+$("opt-org").addEventListener("change", saveSettings);
+$("opt-autoreload").addEventListener("change", saveSettings);
+$("opt-port").addEventListener("change", saveSettings);
+$("btn-sync-now").addEventListener("click", () => {
+  setMsg("🔄 Đang đồng bộ định dạng & kiểm tra bản cập nhật...");
+  chrome.runtime.sendMessage({ type: "HYPERDM_SYNC_NOW" }, (res) => {
+    if (res?.ok) {
+      setMsg(
+        res.reloaded
+          ? "🔄 Phát hiện bản mới — đang tự động tải lại Extension!"
+          : `✅ Đã đồng bộ HyperDM v${res.status?.app_version || ""} (Ext v${res.status?.extension_version || ""})`
+      );
+    } else {
+      setMsg("Không kết nối được HyperDM để đồng bộ.", true);
+    }
+  });
+});
+
+loadSettings();
+checkHealth();
+scanActiveTab();

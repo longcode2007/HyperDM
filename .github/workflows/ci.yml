@@ -1,0 +1,73 @@
+name: HyperDM CI — Auto Test & Package Extension
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  verify-and-package:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install fastapi uvicorn aiohttp pydantic yt-dlp imageio-ffmpeg Pillow websockets httpx
+
+      - name: Check Python syntax
+        run: |
+          python -m py_compile launch_desktop.py auto_publish.py backend/*.py
+
+      - name: Check Extension & Frontend JS syntax
+        run: |
+          node --check browser_extension/formats.js
+          node --check browser_extension/background.js
+          node --check browser_extension/content.js
+          node --check browser_extension/popup.js
+          node --check frontend/app.js
+
+      - name: Test Extension social feed & format detector
+        run: |
+          node -e "
+            require('./browser_extension/formats.js');
+            const F = globalThis.HyperDMFormats;
+            if (!F.isFeedHomepage('https://www.tiktok.com/')) throw new Error('TikTok feed failed');
+            if (F.isFeedHomepage('https://www.tiktok.com/@_/video/7723432137080458517')) throw new Error('TikTok video failed');
+            const c = F.classifyUrl('https://docs.google.com/presentation/d/abc/edit');
+            if (c.category !== 'presentations') throw new Error('Slides classify failed');
+            console.log('Extension formats.js checks passed');
+          "
+
+      - name: Run HyperDM 8-category automated test suite
+        run: python -m backend.test_suite
+
+      - name: Build Browser Extension ZIP artifact
+        run: |
+          python -c "
+          from backend.sync_manager import SyncManager
+          sm = SyncManager()
+          st = sm.status(include_catalog=False)
+          print('Packaged:', st['zip_path'], 'version:', st['extension_version'])
+          assert st['zip_path']
+          "
+
+      - name: Upload Extension ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: HyperDM-Browser-Extension
+          path: HyperDM-Extension-v*.zip

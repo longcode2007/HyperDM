@@ -1,0 +1,44 @@
+{
+  "manifest_version": 3,
+  "name": "HyperDM — Tải Siêu Tốc MXH & Mọi Định Dạng",
+  "version": "2.2.0",
+  "description": "Extension sạch kết nối HyperDM cục bộ: tự nhận diện video trên Feed MXH, quét mọi định dạng tự động, đồng bộ cấu hình & tự động reload khi HyperDM có bản cập nhật mới.",
+  "permissions": [
+    "contextMenus",
+    "storage",
+    "activeTab",
+    "cookies",
+    "alarms"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "http://localhost/*",
+    "https://*/*",
+    "http://*/*"
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "HyperDM — Quét & Tải Video MXH / Mọi Định Dạng",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["formats.js", "content.js"],
+      "css": ["content.css"],
+      "run_at": "document_idle"
+    }
+  ]
+}

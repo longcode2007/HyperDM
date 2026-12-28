@@ -1,0 +1,545 @@
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import os
+import subprocess
+import tempfile
+import threading
+import time
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Optional
+
+from PIL import Image, ImageDraw
+
+from .config import BASE_DIR, category_subfolder, detect_category, get_ffmpeg_path
+from .editor import (
+    compute_hashes_sync,
+    edit_audio_sync,
+    edit_image_sync,
+    edit_video_sync,
+    extract_zip_sync,
+    read_text_file_sync,
+    rename_file_sync,
+    save_text_file_sync,
+)
+from .http_engine import run_http_download
+from .models import DownloadTask, PostProcessOptions
+from .url_resolver import (
+    extract_direct_from_html,
+    get_google_export_options,
+    html_to_clean_document,
+    is_stream_url,
+    rewrite_direct_url,
+    save_data_uri_sync,
+    scrape_page_links,
+)
+
+
+def _run_cmd(cmd: list[str]) -> None:
+    proc = subprocess.run(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError((proc.stderr or "").strip() or f"Command failed: {proc.returncode}")
+
+
+async def _test_http_multithread() -> str:
+    payload = os.urandom(2 * 1024 * 1024 + 777)
+    expected = hashlib.sha256(payload).hexdigest()
+
+    class RangeHandler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_HEAD(self):
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Disposition", 'attachment; filename="speed_test.bin"')
+            self.end_headers()
+
+        def do_GET(self):
+            rng = self.headers.get("Range")
+            if rng and rng.startswith("bytes="):
+                s, e = rng[6:].split("-")
+                start = int(s)
+                end = int(e) if e else len(payload) - 1
+                chunk = payload[start : end + 1]
+                self.send_response(206)
+                self.send_header("Content-Range", f"bytes {start}-{end}/{len(payload)}")
+                self.send_header("Content-Length", str(len(chunk)))
+                self.send_header("Accept-Ranges", "bytes")
+                self.end_headers()
+                self.wfile.write(chunk)
+            else:
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(payload)))
+                self.send_header("Accept-Ranges", "bytes")
+                self.end_headers()
+                self.wfile.write(payload)
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), RangeHandler)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            task = DownloadTask(
+                id="test_http_01",
+                url=f"http://127.0.0.1:{port}/speed_test.bin",
+                filename="download_file",
+                save_dir=tmp,
+                connections=8,
+                created_at=time.time(),
+                updated_at=time.time(),
+            )
+
+            async def noop(_):
+                pass
+
+            await run_http_download(
+                task=task,
+                user_agent="HyperDM-SelfTest",
+                speed_limit_kbps=0,
+                should_pause=lambda: False,
+                should_cancel=lambda: False,
+                on_progress=noop,
+            )
+            assert task.status == "completed"
+            assert task.supports_range is True
+            assert task.connections >= 4
+            actual = hashlib.sha256(Path(task.filepath).read_bytes()).hexdigest()
+            assert actual == expected, "SHA-256 không khớp sau khi ghép luồng!"
+            return f"Tải {len(payload):,} B qua {task.connections} luồng song song, ghép tệp & SHA-256 khớp 100%"
+    finally:
+        srv.shutdown()
+
+
+async def _test_nonsocial_resilience() -> str:
+    # 1. Verify cloud & hosting share link rewriting (10+ services)
+    gd, _ = rewrite_direct_url("https://drive.google.com/file/d/1AbCdEfGhIjKlMnOp/view?usp=sharing")
+    assert "drive.usercontent.google.com/download?id=1AbCdEfGhIjKlMnOp" in gd
+    db, _ = rewrite_direct_url("https://www.dropbox.com/s/xyz/report.pdf?dl=0")
+    assert "dl=1" in db
+    gh, _ = rewrite_direct_url("https://github.com/user/repo/blob/main/data/file.csv")
+    assert gh == "https://raw.githubusercontent.com/user/repo/main/data/file.csv"
+    gl, _ = rewrite_direct_url("https://gitlab.com/team/proj/-/blob/main/readme.md")
+    assert "/-/raw/" in gl
+    hf, _ = rewrite_direct_url("https://huggingface.co/org/model/blob/main/weights.bin")
+    assert "/resolve/" in hf and "download=true" in hf
+    pd, _ = rewrite_direct_url("https://pixeldrain.com/u/AbC12345")
+    assert pd == "https://pixeldrain.com/api/file/AbC12345?download"
+    wm, _ = rewrite_direct_url("https://commons.wikimedia.org/wiki/File:Example.jpg")
+    assert "Special:FilePath/Example.jpg" in wm
+    sf, _ = rewrite_direct_url("https://sourceforge.net/projects/demo/files/app-1.0.zip")
+    assert sf.endswith("/download")
+    assert is_stream_url("https://cdn.example.com/live/master.m3u8?token=abc")
+
+    # 2. Verify HTML extraction (MediaFire + Pinterest Image Pin)
+    mf = extract_direct_from_html('<a href="https://download1234.mediafire.com/abc/archive.zip">DL</a>', "https://www.mediafire.com/file/abc")
+    assert mf and mf["kind"] == "http" and "mediafire.com" in mf["url"]
+    pin_img = extract_direct_from_html(
+        '{"url":"https:\\/\\/i.pinimg.com\\/originals\\/ab\\/cd\\/ef\\/photo.jpg"}',
+        "https://www.pinterest.com/pin/123456/",
+    )
+    assert pin_img and pin_img["url"].endswith("/photo.jpg")
+
+    # 3. Verify 10 universal format categories + Google Slides/Docs/Sheets multi-format export + Webpage->MD/TXT + Data URI
+    assert detect_category("lesson.pptx") == "presentations"
+    assert detect_category("deck.odp") == "presentations"
+    assert detect_category("report.docx") == "documents"
+    assert detect_category("book.epub") == "documents"
+    assert detect_category("budget.xlsx") == "spreadsheets"
+    assert detect_category("data.csv") == "spreadsheets"
+    assert detect_category("song.flac") == "audio"
+    assert detect_category("movie.mkv") == "video"
+    assert detect_category("design.psd") == "images"
+    assert detect_category("model.glb") == "code"
+    assert detect_category("archive.7z") == "compressed"
+    assert detect_category("installer.apk") == "programs"
+    assert detect_category("weights.gguf") == "other"
+
+    gslides = get_google_export_options("https://docs.google.com/presentation/d/1SlideIdXYZ/edit")
+    assert gslides and gslides["category"] == "presentations" and any(f["ext"] == "pptx" for f in gslides["formats"])
+    gdocs = get_google_export_options("https://docs.google.com/document/d/1DocIdXYZ/edit")
+    assert gdocs and any(f["ext"] == "pdf" for f in gdocs["formats"]) and any(f["ext"] == "epub" for f in gdocs["formats"])
+    gsheets = get_google_export_options("https://docs.google.com/spreadsheets/d/1SheetIdXYZ/edit")
+    assert gsheets and any(f["ext"] == "csv" for f in gsheets["formats"])
+
+    rw_slide, _ = rewrite_direct_url("https://docs.google.com/presentation/d/1SlideIdXYZ/edit", export_format="pdf")
+    assert "export?format=pdf" in rw_slide
+
+    title_md, md_body = html_to_clean_document("<html><head><title>Bài học</title></head><body><h1>Chào bạn</h1><p>Nội dung văn bản</p></body></html>", "https://demo.local", fmt="md")
+    assert title_md == "Bài học" and "# Chào bạn" in md_body
+
+    with tempfile.TemporaryDirectory() as dtmp:
+        dres = save_data_uri_sync("data:text/plain;base64,SGVsbG8gSHlwZXJETSE=", dtmp, "hello.txt")
+        assert Path(dres["filepath"]).read_text(encoding="utf-8") == "Hello HyperDM!"
+        sub = category_subfolder(dtmp, "presentations")
+        assert Path(sub).name == "Trinh_chieu" and Path(sub).exists()
+
+    # 4. Simulate strict non-social server (blocks HEAD+Range, needs Referer) + Web Page Link Grabber page
+    pdf_bytes = b"%PDF-1.4\n%HyperDM Strict Non-Social Server Test\n" + os.urandom(300 * 1024)
+    expected_hash = hashlib.sha256(pdf_bytes).hexdigest()
+
+    class StrictHostHandler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_HEAD(self):
+            self.send_response(405)
+            self.end_headers()
+
+        def do_GET(self):
+            if self.path == "/gallery":
+                html = (
+                    "<html><head><title>Tài nguyên mẫu</title></head><body>"
+                    '<a href="/files/manual.pdf">Tài liệu PDF</a>'
+                    '<a href="/files/pack.zip">Gói ZIP</a>'
+                    '<video src="/media/clip.mp4"></video>'
+                    '<img src="/img/banner.png" />'
+                    '<script>var u="https://cdn.test/live/index.m3u8";</script>'
+                    "</body></html>"
+                ).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(html)))
+                self.end_headers()
+                self.wfile.write(html)
+                return
+
+            if not self.headers.get("Referer"):
+                self.send_response(403)
+                self.end_headers()
+                return
+            if self.headers.get("Range"):
+                self.send_response(403)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/pdf")
+            self.send_header("Content-Length", str(len(pdf_bytes)))
+            self.end_headers()
+            self.wfile.write(pdf_bytes)
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), StrictHostHandler)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    try:
+        grab = await scrape_page_links(f"http://127.0.0.1:{port}/gallery", user_agent="HyperDM-Test")
+        assert grab["total"] >= 5, f"Expected >=5 links grabbed, got {grab}"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            task = DownloadTask(
+                id="test_strict_01",
+                url=f"http://127.0.0.1:{port}/download?id=999",
+                filename="download_file",
+                save_dir=tmp,
+                connections=8,
+                created_at=time.time(),
+                updated_at=time.time(),
+            )
+
+            async def noop(_):
+                pass
+
+            await run_http_download(
+                task=task,
+                user_agent="HyperDM-Test",
+                speed_limit_kbps=0,
+                should_pause=lambda: False,
+                should_cancel=lambda: False,
+                on_progress=noop,
+            )
+            assert task.status == "completed"
+            assert task.filename.endswith(".pdf"), f"Expected .pdf inferred, got {task.filename}"
+            actual = hashlib.sha256(Path(task.filepath).read_bytes()).hexdigest()
+            assert actual == expected_hash
+            return (
+                f"Drive/Dropbox/GitHub/GitLab/HuggingFace/Pixeldrain/Wikimedia/SourceForge/MediaFire/Pin ảnh/Data URI OK • "
+                f"Quét trang web tìm {grab['total']} link • Vượt server chặn HEAD+Range+cần Referer OK"
+            )
+    finally:
+        srv.shutdown()
+
+
+def _test_video_edit_sync() -> str:
+    ffmpeg = get_ffmpeg_path()
+    if not ffmpeg:
+        raise RuntimeError("Không tìm thấy ffmpeg.")
+    with tempfile.TemporaryDirectory() as tmp:
+        src = Path(tmp) / "sample.mp4"
+        _run_cmd(
+            [
+                ffmpeg,
+                "-y",
+                "-f", "lavfi", "-i", "testsrc=duration=3:size=640x360:rate=24",
+                "-f", "lavfi", "-i", "sine=frequency=440:duration=3",
+                "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-shortest",
+                str(src),
+            ]
+        )
+        # 1. Trim + Vietnamese Watermark + Crop 1:1 + Speed 1.25x + Brightness + Flip -> MP4
+        res_mp4 = edit_video_sync(
+            str(src),
+            PostProcessOptions(
+                enabled=True,
+                mode="video",
+                output_format="mp4",
+                start_time="00:00:00",
+                end_time="00:00:02",
+                watermark_text="© HyperDM Việt Nam",
+                watermark_pos="bottom-right",
+                crop_aspect="1:1",
+                speed=1.25,
+                brightness=0.05,
+                contrast=1.1,
+                flip_h=True,
+                keep_original=True,
+            ),
+        )
+        assert Path(res_mp4["output_path"]).exists() and res_mp4["output_size"] > 1000
+
+        # 2. Convert clip -> GIF
+        res_gif = edit_video_sync(
+            str(src),
+            PostProcessOptions(
+                enabled=True,
+                mode="video",
+                output_format="gif",
+                start_time="0",
+                end_time="1.0",
+                keep_original=True,
+            ),
+        )
+        assert Path(res_gif["output_path"]).exists() and res_gif["output_size"] > 1000
+
+        # 3. Extract MP3 audio
+        res_mp3 = edit_video_sync(
+            str(src),
+            PostProcessOptions(
+                enabled=True,
+                mode="video",
+                output_format="mp3",
+                audio_bitrate="192k",
+                keep_original=True,
+            ),
+        )
+        assert Path(res_mp3["output_path"]).exists() and res_mp3["output_size"] > 1000
+        return (
+            f"Cắt+Watermark VN+Crop 1:1+1.25x+Flip MP4 ({res_mp4['output_size']:,} B), "
+            f"GIF ({res_gif['output_size']:,} B), Tách MP3 ({res_mp3['output_size']:,} B)"
+        )
+
+
+def _test_audio_edit_sync() -> str:
+    ffmpeg = get_ffmpeg_path()
+    if not ffmpeg:
+        raise RuntimeError("Không tìm thấy ffmpeg.")
+    with tempfile.TemporaryDirectory() as tmp:
+        src = Path(tmp) / "tone.wav"
+        _run_cmd([ffmpeg, "-y", "-f", "lavfi", "-i", "sine=frequency=523:duration=3", str(src)])
+        res_mp3 = edit_audio_sync(
+            str(src),
+            PostProcessOptions(
+                enabled=True,
+                mode="audio",
+                output_format="mp3",
+                start_time="0.5",
+                end_time="2.5",
+                speed=1.25,
+                volume_db=3.0,
+                audio_bitrate="320k",
+                keep_original=True,
+            ),
+        )
+        res_ogg = edit_audio_sync(
+            str(src),
+            PostProcessOptions(
+                enabled=True,
+                mode="audio",
+                output_format="ogg",
+                audio_bitrate="192k",
+                keep_original=True,
+            ),
+        )
+        assert Path(res_mp3["output_path"]).exists() and res_mp3["output_size"] > 1000
+        assert Path(res_ogg["output_path"]).exists() and res_ogg["output_size"] > 1000
+        return f"Cắt+1.25x+Tăng +3dB → MP3 320k ({res_mp3['output_size']:,} B) & OGG ({res_ogg['output_size']:,} B)"
+
+
+def _test_image_edit_sync() -> str:
+    with tempfile.TemporaryDirectory() as tmp:
+        src = Path(tmp) / "banner.png"
+        img = Image.new("RGB", (800, 600), (14, 165, 233))
+        draw = ImageDraw.Draw(img)
+        draw.rectangle([100, 100, 700, 500], fill=(15, 23, 42))
+        img.save(src, format="PNG")
+
+        res_webp = edit_image_sync(
+            str(src),
+            PostProcessOptions(
+                enabled=True,
+                mode="image",
+                output_format="webp",
+                crop_aspect="1:1",
+                resize_width=400,
+                watermark_text="© HyperDM Việt Nam",
+                flip_h=True,
+                image_quality=85,
+                keep_original=True,
+            ),
+        )
+        assert res_webp["width"] == 400 and res_webp["height"] == 400, f"Size mismatch: {res_webp}"
+
+        res_jpg = edit_image_sync(
+            str(src),
+            PostProcessOptions(
+                enabled=True,
+                mode="image",
+                output_format="jpg",
+                rotate_deg=90,
+                grayscale=True,
+                image_quality=75,
+                keep_original=True,
+            ),
+        )
+        assert Path(res_jpg["output_path"]).exists() and res_jpg["output_size"] > 500
+        return (
+            f"Crop 1:1+Resize+Watermark VN+Flip → WebP 400x400 ({res_webp['output_size']:,} B) "
+            f"& Xoay 90°+Đen trắng JPG ({res_jpg['output_size']:,} B)"
+        )
+
+
+def _test_text_edit_sync() -> str:
+    with tempfile.TemporaryDirectory() as tmp:
+        srt = Path(tmp) / "subtitle.srt"
+        srt.write_text("1\n00:00:01,000 --> 00:00:04,000\nXin chào thế giới\n", encoding="utf-8")
+        read_res = read_text_file_sync(str(srt))
+        assert "Xin chào" in read_res["content"]
+
+        new_content = read_res["content"].replace("Xin chào thế giới", "Xin chào HyperDM Studio!")
+        save_copy = save_text_file_sync(str(srt), new_content, save_as_copy=True)
+        assert Path(save_copy["output_path"]).exists()
+        assert "HyperDM Studio" in Path(save_copy["output_path"]).read_text(encoding="utf-8")
+
+        save_orig = save_text_file_sync(str(srt), new_content, save_as_copy=False)
+        assert "HyperDM Studio" in srt.read_text(encoding="utf-8")
+        return f"Đọc/Sửa/Lưu đè & Lưu bản sao phụ đề UTF-8 ({save_orig['output_filename']}) thành công"
+
+
+def _test_archive_and_utils_sync() -> str:
+    with tempfile.TemporaryDirectory() as tmp:
+        zip_path = Path(tmp) / "bundle.zip"
+        with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("readme.txt", "HyperDM test archive")
+            zf.writestr("sub/data.json", json.dumps({"ok": True}))
+
+        hashes = compute_hashes_sync(str(zip_path))
+        assert len(hashes["sha256"]) == 64 and len(hashes["md5"]) == 32
+
+        ext_res = extract_zip_sync(str(zip_path))
+        out_dir = Path(ext_res["output_path"])
+        assert (out_dir / "readme.txt").exists()
+        assert (out_dir / "sub" / "data.json").exists()
+
+        ren_res = rename_file_sync(str(zip_path), "bundle_renamed.zip")
+        assert Path(ren_res["output_path"]).name == "bundle_renamed.zip"
+        return f"Giải nén an toàn {ext_res['extracted_count']} mục, SHA-256={hashes['sha256'][:12]}..., Đổi tên OK"
+
+
+def _test_extension_sync() -> str:
+    ext_dir = BASE_DIR / "browser_extension"
+    manifest_path = ext_dir / "manifest.json"
+    assert manifest_path.exists(), "Không tìm thấy browser_extension/manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest.get("manifest_version") == 3
+    required_files = [
+        "manifest.json",
+        "formats.js",
+        "background.js",
+        "content.js",
+        "content.css",
+        "popup.html",
+        "popup.js",
+        "icons/icon16.png",
+        "icons/icon48.png",
+        "icons/icon128.png",
+    ]
+    missing = [f for f in required_files if not (ext_dir / f).exists()]
+    assert not missing, f"Thiếu tệp extension: {missing}"
+    return f"Manifest V3 hợp lệ ({manifest.get('name')} v{manifest.get('version')}), đủ {len(required_files)} tệp sạch"
+
+
+TEST_REGISTRY = [
+    ("http_multithread", "HTTP Đa luồng & SHA-256", "async", _test_http_multithread),
+    ("nonsocial_resilience", "Tải nguồn ngoài MXH (Drive/Dropbox/403/No-Range)", "async", _test_nonsocial_resilience),
+    ("video_edit", "Chỉnh sửa Video (Cắt / Watermark VN / Crop / 1.25x / GIF)", "sync", _test_video_edit_sync),
+    ("audio_edit", "Chỉnh sửa Âm thanh (WAV → MP3 320k / 1.25x / OGG)", "sync", _test_audio_edit_sync),
+    ("image_edit", "Chỉnh sửa Hình ảnh (Crop / Watermark VN / WebP / JPG)", "sync", _test_image_edit_sync),
+    ("text_edit", "Chỉnh sửa nội dung Văn bản / Phụ đề UTF-8", "sync", _test_text_edit_sync),
+    ("archive_utils", "Giải nén ZIP an toàn, Mã băm & Đổi tên", "sync", _test_archive_and_utils_sync),
+    ("extension_mv3", "Kiểm tra Browser Extension sạch (Manifest V3)", "sync", _test_extension_sync),
+]
+
+
+async def run_all_tests(selected: Optional[list[str]] = None) -> dict:
+    loop = asyncio.get_running_loop()
+    results = []
+    t0_all = time.perf_counter()
+
+    for key, label, kind, fn in TEST_REGISTRY:
+        if selected and key not in selected:
+            continue
+        t0 = time.perf_counter()
+        try:
+            if kind == "async":
+                detail = await fn()
+            else:
+                detail = await loop.run_in_executor(None, fn)
+            passed = True
+            error = None
+        except Exception as exc:
+            passed = False
+            detail = ""
+            error = str(exc)
+        elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
+        results.append(
+            {
+                "id": key,
+                "name": label,
+                "passed": passed,
+                "duration_ms": elapsed_ms,
+                "detail": detail,
+                "error": error,
+            }
+        )
+
+    total_ms = round((time.perf_counter() - t0_all) * 1000, 1)
+    passed_count = sum(1 for r in results if r["passed"])
+    return {
+        "total": len(results),
+        "passed": passed_count,
+        "failed": len(results) - passed_count,
+        "duration_ms": total_ms,
+        "results": results,
+    }
+
+
+if __name__ == "__main__":
+    report = asyncio.run(run_all_tests())
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    if report["failed"] > 0:
+        raise SystemExit(1)

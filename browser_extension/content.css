@@ -1,0 +1,176 @@
+#hyperdm-universal-pill {
+  position: fixed;
+  right: 18px;
+  bottom: 20px;
+  z-index: 2147483645;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 999px;
+  background: rgba(11, 16, 26, 0.94);
+  border: 1px solid rgba(34, 211, 238, 0.5);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(8px);
+  font-family: "Segoe UI", system-ui, sans-serif;
+}
+
+#hyperdm-universal-pill button {
+  border: none;
+  background: transparent;
+  color: #e8eef7;
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  border-radius: 999px;
+  padding: 6px 11px;
+  transition: background 0.15s, filter 0.15s;
+}
+
+#hyperdm-universal-pill .hdm-btn-main {
+  background: linear-gradient(135deg, #0ea5e9, #06b6d4);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+#hyperdm-universal-pill .hdm-btn-main:hover { filter: brightness(1.1); }
+#hyperdm-universal-pill .hdm-btn-close:hover { background: rgba(255, 255, 255, 0.14); }
+
+.hdm-pill-count {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(11, 16, 26, 0.78);
+  color: #22d3ee;
+  font-size: 11px;
+  font-weight: 700;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Direct Overlay-Piercing Video Download Buttons */
+#hyperdm-video-overlay-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2147483645;
+}
+
+.hdm-vid-pin-btn {
+  position: fixed;
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(34, 211, 238, 0.7);
+  background: rgba(11, 16, 26, 0.86);
+  color: #fff;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(6px);
+  opacity: 0.88;
+  transition: opacity 0.14s, transform 0.12s, background 0.14s;
+}
+
+.hdm-vid-pin-btn:hover {
+  opacity: 1;
+  background: linear-gradient(135deg, #0ea5e9, #0284c7);
+  transform: scale(1.04);
+}
+
+#hyperdm-hover-badge {
+  position: absolute;
+  z-index: 2147483645;
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 8px;
+  background: rgba(11, 16, 26, 0.92);
+  border: 1px solid rgba(34, 211, 238, 0.55);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-4px);
+  transition: opacity 0.14s, transform 0.14s;
+  font-family: "Segoe UI", system-ui, sans-serif;
+}
+
+#hyperdm-hover-badge.visible { opacity: 1; pointer-events: auto; transform: translateY(0); }
+#hyperdm-hover-badge button {
+  border: none; cursor: pointer; border-radius: 6px; padding: 4px 9px;
+  font-size: 12px; font-weight: 600; color: #fff; background: linear-gradient(135deg, #0ea5e9, #0284c7);
+}
+#hyperdm-hover-badge .hdm-hb-ed { background: rgba(255, 255, 255, 0.14); }
+#hyperdm-hover-badge button:hover { filter: brightness(1.12); }
+
+/* On-Page Smart Recommended Format Picker */
+#hyperdm-format-menu {
+  z-index: 2147483647;
+  width: 328px;
+  max-height: 460px;
+  overflow-y: auto;
+  background: #0b101a;
+  color: #e8eef7;
+  border: 1px solid #243249;
+  border-radius: 12px;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.65);
+  padding: 10px;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 12.5px;
+}
+
+.hdm-fm-header {
+  display: flex; align-items: center; gap: 7px;
+  padding-bottom: 6px; border-bottom: 1px solid #1f2b3f; margin-bottom: 6px;
+}
+.hdm-fm-url {
+  font-size: 10.5px; color: #64748b; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; margin-bottom: 6px; font-family: Consolas, monospace;
+}
+.hdm-fm-badge {
+  font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 5px;
+  background: rgba(255, 255, 255, 0.05); border: 1px solid #334155; flex-shrink: 0;
+}
+.hdm-fm-title { flex: 1; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hdm-fm-x { border: none; background: transparent; color: #94a3b8; font-size: 18px; cursor: pointer; line-height: 1; }
+.hdm-fm-x:hover { color: #fff; }
+
+.hdm-fm-section {
+  font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em;
+  color: #8ea0ba; margin: 7px 0 5px; font-weight: 600;
+}
+
+.hdm-fm-list, .hdm-fm-scanned { display: flex; flex-direction: column; gap: 4px; }
+
+.hdm-fm-opt, .hdm-fm-scan-row {
+  width: 100%; text-align: left; border: 1px solid #1f2b3f; background: #131c2b;
+  color: #e8eef7; border-radius: 7px; padding: 7px 9px; font-size: 12px;
+  font-weight: 500; cursor: pointer; transition: background 0.12s, border-color 0.12s;
+}
+.hdm-fm-opt:hover, .hdm-fm-scan-row:hover { background: #1b283f; border-color: #0ea5e9; }
+.hdm-fm-primary { background: linear-gradient(135deg, #0ea5e9, #0284c7); border-color: transparent; color: #fff; font-weight: 600; }
+.hdm-fm-analyze { background: rgba(16, 185, 129, 0.14); border-color: rgba(16, 185, 129, 0.4); color: #34d399; }
+.hdm-fm-edit { background: rgba(14, 165, 233, 0.12); border-color: rgba(14, 165, 233, 0.35); color: #38bdf8; }
+
+.hdm-fm-scan-row { display: flex; align-items: center; gap: 7px; padding: 5.5px 8px; }
+.hdm-fm-scan-name { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hdm-fm-arrow { color: #64748b; }
+
+.hyperdm-toast {
+  position: fixed; top: 18px; right: 18px; z-index: 2147483647;
+  padding: 10px 14px; border-radius: 10px; background: #0f172a; color: #f8fafc;
+  font-family: "Segoe UI", system-ui, sans-serif; font-size: 13px; font-weight: 500;
+  border: 1px solid #334155; box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+  opacity: 0; transform: translateY(-8px); transition: opacity 0.2s, transform 0.2s; pointer-events: none;
+}
+.hyperdm-toast.show { opacity: 1; transform: translateY(0); }
+.hyperdm-toast.ok { border-left: 4px solid #10b981; }
+.hyperdm-toast.err { border-left: 4px solid #ef4444; }

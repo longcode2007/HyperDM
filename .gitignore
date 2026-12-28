@@ -1,0 +1,44 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# Local HyperDM database, temp & logs
+.hyperdm/
+*.db
+*.sqlite
+*.log
+*.tmp
+
+# Downloaded user media & temporary unpacked extension folders
+Downloaded_Files/
+HyperDM-Extension-v*/
+HyperDM-Extension-v*.zip
+*.mp4
+*.mkv
+*.webm
+*.mov
+*.avi
+*.flv
+*.mp3
+*.wav
+*.m4a
+*.flac
+*.ogg
+*.iso
+*.rar
+*.7z
+*.exe
+*.msi
+*.apk
+
+# OS & Editor junk
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
