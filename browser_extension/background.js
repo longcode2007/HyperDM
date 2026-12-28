@@ -21,6 +21,7 @@ const DEFAULT_CFG = {
   trEnabled: true,
   trMyLang: "device",
   trVoiceGender: "female",
+  trVoiceName: "Trúc Ly",
   trAutoPage: true,
   trAutoVideo: true,
   trVideoSpeak: true,
@@ -1015,6 +1016,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             gender: msg.gender || cfg.trVoiceGender,
             rate: msg.rate || "+12%",
             engine: msg.engine || "auto",
+            voice_name: msg.voice_name || cfg.trVoiceName || "",
           }),
         });
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -1037,6 +1039,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             gender: msg.gender || cfg.trVoiceGender,
             rate: msg.rate || "+12%",
             engine: msg.engine || "auto",
+            voice_name: msg.voice_name || cfg.trVoiceName || "",
           }),
         });
         if (!r.ok) throw new Error(`HTTP ${r.status}`);

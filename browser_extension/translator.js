@@ -330,13 +330,14 @@
     }
   }
 
-  function fetchTtsCached(text, lang, gender, engine = null) {
+  function fetchTtsCached(text, lang, gender, engine = null, voiceName = null) {
     const clean = (text || "").trim();
     const eng = engine || mixer?.voiceEngine || "auto";
-    const key = `${eng}|${lang}|${gender}|${clean}`;
+    const vname = voiceName || mixer?.voiceName || "";
+    const key = `${eng}|${vname}|${lang}|${gender}|${clean}`;
     if (ttsPrefetchCache.has(key)) return ttsPrefetchCache.get(key);
     const p = new Promise((resolve) => {
-      safeMsg({ type: "HYPERTR_TTS", text: clean, lang, gender, engine: eng, rate: "+12%" }, (res) => {
+      safeMsg({ type: "HYPERTR_TTS", text: clean, lang, gender, engine: eng, voice_name: vname, rate: "+12%" }, (res) => {
         resolve(res?.ok && res.audio_data_url ? res : null);
       });
     });
@@ -348,18 +349,19 @@
     return p;
   }
 
-  // Parallel 6-Cue Lookahead Batch Pre-Warmer: synthesizes 6 sentences concurrently in 1 call (~2.5s total -> ZERO stalls!)
+  // Parallel 6-Cue Lookahead Batch Pre-Warmer: synthesizes 6 sentences cleanly so video buffer NEVER stalls!
   function prefetchCueTts(startIdx) {
     const lang = effectiveMyLang();
     const gender = cfg.trVoiceGender;
     const eng = mixer?.voiceEngine || "auto";
+    const vname = mixer?.voiceName || "";
     const uncachedTexts = [];
     const resolvers = new Map();
 
     for (let k = Math.max(0, startIdx + 1); k <= startIdx + 6 && k < videoCues.length; k++) {
       const txt = (videoCues[k]?.translated || "").trim();
       if (!txt) continue;
-      const key = `${eng}|${lang}|${gender}|${txt}`;
+      const key = `${eng}|${vname}|${lang}|${gender}|${txt}`;
       if (ttsPrefetchCache.has(key)) continue;
       uncachedTexts.push(txt);
       let resFn = null;
@@ -369,7 +371,7 @@
     }
     if (!uncachedTexts.length) return;
 
-    safeMsg({ type: "HYPERTR_TTS_BATCH", texts: uncachedTexts, lang, gender, engine: eng, rate: "+12%" }, (res) => {
+    safeMsg({ type: "HYPERTR_TTS_BATCH", texts: uncachedTexts, lang, gender, engine: eng, voice_name: vname, rate: "+12%" }, (res) => {
       const items = Array.isArray(res?.items) ? res.items : [];
       for (let i = 0; i < uncachedTexts.length; i++) {
         const txt = uncachedTexts[i];
@@ -391,7 +393,7 @@
 
     const useLang = lang || effectiveMyLang();
     const useGender = cfg.trVoiceGender;
-    fetchTtsCached(clean, useLang, useGender, opts.engine).then((res) => {
+    fetchTtsCached(clean, useLang, useGender, opts.engine, opts.voiceName).then((res) => {
       if (res?.audio_data_url) {
         const timings = Array.isArray(res.word_timings) ? res.word_timings : [];
         if (opts.karaoke) renderKaraokeWords(clean, timings);
@@ -864,7 +866,8 @@
   // LingTube-style customizable mixer settings
   const mixer = {
     subMode: "bilingual", // "bilingual" | "translated" | "original"
-    voiceEngine: "auto",  // "auto" (Neural Emma/Brian) | "native_fast" (Native Vietnamese 0.5s)
+    voiceEngine: "auto",  // "auto" (VieNeu 48kHz VN) | "edge" (Edge Neural) | "native_fast" (0.5s Google)
+    voiceName: "Trúc Ly", // Authentic VieNeu-TTS 48kHz Vietnamese voice preset
     dubVol: 1.0,          // 0.0 .. 1.0
     origDuckVol: 0.18,    // 0.0 .. 1.0 (original video volume while dubbing speaks)
     dubRate: 1.0,         // 0.85 .. 1.25 (natural human cadence!)
@@ -976,8 +979,24 @@
           <button class="htr-btn" data-subm="original">Chỉ gốc</button>
         </div>
         <div class="htr-mx-modes">
-          <button class="htr-btn pri" data-veng="auto" title="Giọng Microsoft Neural tự nhiên + sáng từng chữ">✨ Neural Mượt</button>
-          <button class="htr-btn" data-veng="native_fast" title="Giọng tiếng Việt bản xứ phản hồi siêu nhanh 0.5s">🇻🇳 Việt Nhanh</button>
+          <button class="htr-btn pri" data-veng="auto" title="Giọng Việt bản xứ 48kHz offline (VieNeu-TTS)">🦜 Việt Thật</button>
+          <button class="htr-btn" data-veng="edge" title="Giọng Microsoft Neural đa ngôn ngữ">✨ Neural</button>
+          <button class="htr-btn" data-veng="native_fast" title="Giọng phản hồi siêu nhanh 0.5s">⚡ 0.5s</button>
+        </div>
+        <div class="htr-mx-row">
+          <span>🎙️ Giọng Việt:</span>
+          <select id="htr-mx-vname" style="flex:1;background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:6px;padding:3px 6px;font-size:11px">
+            <option value="Trúc Ly" selected>Trúc Ly (Nữ · Bắc · Tự nhiên)</option>
+            <option value="Thùy Dung">Thùy Dung (Nữ · Nam · Tin tức)</option>
+            <option value="Ngọc Trân">Ngọc Trân (Nữ · Trung · Tự nhiên)</option>
+            <option value="Ngọc Huyền">Ngọc Huyền (Nữ · Bắc · Truyền cảm)</option>
+            <option value="Mai Anh">Mai Anh (Nữ · Bắc · Tin tức)</option>
+            <option value="Mỹ Duyên">Mỹ Duyên (Nữ · Nam · Kể chuyện)</option>
+            <option value="Hải Đăng">Hải Đăng (Nam · Bắc · Tự nhiên)</option>
+            <option value="Adam">Adam (Nam · Nam · Tự nhiên)</option>
+            <option value="Quang Sơn">Quang Sơn (Nam · Trung · Tự nhiên)</option>
+            <option value="Thiện Minh">Thiện Minh (Nam · Bắc · Kể chuyện)</option>
+          </select>
         </div>
         <div class="htr-mx-row">
           <span>🔊 Lồng tiếng: <strong id="htr-mx-dv-lbl">100%</strong></span>
@@ -1010,6 +1029,11 @@
           vidMixerEl.querySelectorAll("[data-veng]").forEach((x) => { x.className = x === b ? "htr-btn pri" : "htr-btn"; });
           prefetchCueTts(Math.max(-1, lastSpokenCueIdx));
         });
+      });
+      vidMixerEl.querySelector("#htr-mx-vname")?.addEventListener("change", (e) => {
+        mixer.voiceName = e.target.value;
+        chrome.storage.sync.set({ trVoiceName: mixer.voiceName });
+        prefetchCueTts(Math.max(-1, lastSpokenCueIdx));
       });
       vidMixerEl.querySelector("#htr-mx-dv").addEventListener("input", (e) => {
         mixer.dubVol = Number(e.target.value) / 100;
@@ -1475,6 +1499,7 @@
         volume: mixer.dubVol,
         baseRate: effBase,
         engine: mixer.voiceEngine,
+        voiceName: mixer.voiceName,
       }
     );
   }

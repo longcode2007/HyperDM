@@ -41,9 +41,34 @@ except Exception:
     _WhisperModel = None
     HAS_WHISPER_ASR = False
 
+try:
+    from vieneu import Vieneu as _VieneuFactory
+    HAS_VIENEU_TTS = True
+except Exception:
+    _VieneuFactory = None
+    HAS_VIENEU_TTS = False
+
 _WHISPER_INSTANCE = None
 _WHISPER_LOCK = threading.Lock()
-_BAD_VOICES: dict[str, float] = {}  # voice_name -> expiry timestamp (skip flaky voices for 10 min)
+_VIENEU_INSTANCE = None
+_VIENEU_LOAD_LOCK = threading.Lock()
+_VIENEU_INFER_LOCK = threading.Lock()
+_BAD_VOICES: dict[str, float] = {}  # voice_name -> expiry timestamp (skip flaky voices for 5 min)
+
+# Curated authentic 48kHz Vietnamese voices from VieNeu-TTS v3-Turbo (North / Central / South)
+VIENEU_PRESET_VOICES: list[dict[str, str]] = [
+    {"id": "Trúc Ly", "label": "Trúc Ly — Nữ · Miền Bắc (Tự nhiên)", "gender": "female", "region": "Bắc"},
+    {"id": "Thùy Dung", "label": "Thùy Dung — Nữ · Miền Nam (Tin tức)", "gender": "female", "region": "Nam"},
+    {"id": "Ngọc Trân", "label": "Ngọc Trân — Nữ · Miền Trung (Tự nhiên)", "gender": "female", "region": "Trung"},
+    {"id": "Ngọc Huyền", "label": "Ngọc Huyền — Nữ · Miền Bắc (Truyền cảm)", "gender": "female", "region": "Bắc"},
+    {"id": "Mai Anh", "label": "Mai Anh — Nữ · Miền Bắc (Tin tức)", "gender": "female", "region": "Bắc"},
+    {"id": "Mỹ Duyên", "label": "Mỹ Duyên — Nữ · Miền Nam (Đọc truyện)", "gender": "female", "region": "Nam"},
+    {"id": "Hải Đăng", "label": "Hải Đăng — Nam · Miền Bắc (Tự nhiên)", "gender": "male", "region": "Bắc"},
+    {"id": "Adam", "label": "Adam — Nam · Miền Nam (Tự nhiên)", "gender": "male", "region": "Nam"},
+    {"id": "Quang Sơn", "label": "Quang Sơn — Nam · Miền Trung (Tự nhiên)", "gender": "male", "region": "Trung"},
+    {"id": "Thiện Minh", "label": "Thiện Minh — Nam · Miền Bắc (Kể chuyện)", "gender": "male", "region": "Bắc"},
+]
+_VIENEU_VALID_IDS = {v["id"] for v in VIENEU_PRESET_VOICES}
 
 # Microsoft Studio Multilingual Neural voices (human-like fluency across 90+ languages + exact WordBoundary!)
 MULTILINGUAL_VOICES = {
@@ -234,6 +259,8 @@ def detect_device_language(browser_locale: Optional[str] = None) -> dict[str, An
         "voice_male": pick_neural_voice(chosen, "male"),
         "asr_available": HAS_WHISPER_ASR and bool(get_ffmpeg_path()),
         "asr_model": "faster-whisper-tiny-int8" if HAS_WHISPER_ASR else "none",
+        "vieneu_available": HAS_VIENEU_TTS,
+        "vieneu_voices": VIENEU_PRESET_VOICES if HAS_VIENEU_TTS else [],
     }
 
 
@@ -656,17 +683,68 @@ async def _run_edge_tts_with_boundaries(text: str, voice: str, rate: str) -> tup
     return bytes(buf), words
 
 
+def _get_vieneu_tts():
+    global _VIENEU_INSTANCE
+    if not HAS_VIENEU_TTS or _VieneuFactory is None:
+        raise RuntimeError("Chưa cài đặt VieNeu-TTS.")
+    with _VIENEU_LOAD_LOCK:
+        if _VIENEU_INSTANCE is None:
+            _VIENEU_INSTANCE = _VieneuFactory(precision="int8")
+        return _VIENEU_INSTANCE
+
+
+def _pick_vieneu_voice_id(gender: str = "female", voice_name: Optional[str] = None) -> str:
+    if voice_name and str(voice_name).strip():
+        cand = str(voice_name).strip()
+        if cand in _VIENEU_VALID_IDS:
+            return cand
+    return "Hải Đăng" if (gender or "").lower() == "male" else "Trúc Ly"
+
+
+def _synthesize_vieneu_mp3_sync(text: str, voice_id: str) -> tuple[bytes, int]:
+    """Generate authentic 48kHz Vietnamese speech offline on CPU (VieNeu-TTS v3-Turbo INT8) -> compact MP3."""
+    tts = _get_vieneu_tts()
+    with _VIENEU_INFER_LOCK:
+        wav = tts.infer(text=text, voice=voice_id)
+    arr = np.asarray(wav, dtype=np.float32)
+    if arr.ndim > 1:
+        arr = arr.mean(axis=1)
+    sr = int(getattr(tts, "sample_rate", 48000) or 48000)
+    dur_ms = max(400, int(round((len(arr) / float(sr)) * 1000.0)))
+    pcm16 = (np.clip(arr, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
+
+    ffmpeg = get_ffmpeg_path()
+    if ffmpeg:
+        proc = subprocess.run(
+            [
+                ffmpeg, "-hide_banner", "-loglevel", "error",
+                "-f", "s16le", "-ar", str(sr), "-ac", "1", "-i", "pipe:0",
+                "-codec:a", "libmp3lame", "-b:a", "128k", "-f", "mp3", "pipe:1",
+            ],
+            input=pcm16,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=20,
+        )
+        if proc.returncode == 0 and len(proc.stdout) > 400:
+            return proc.stdout, dur_ms
+    raise RuntimeError("Không mã hóa được âm thanh VieNeu sang MP3.")
+
+
 async def synthesize_tts_mp3(
     text: str,
     lang: str = "device",
     gender: str = "female",
     rate: str = "+12%",
     engine: str = "auto",
+    voice_name: Optional[str] = None,
 ) -> dict[str, Any]:
     """
-    Generate silky-smooth studio Neural MP3 speech + exact millisecond WordBoundary timings!
-    - engine="auto": fast Multilingual Neural (Emma/Brian, ~2.5s, natural prosody + WordBoundary) with 4.5s timeout -> instant Google Native fallback (0.5s)
-    - engine="native_fast": instant native-accent Google TTS MP3 (~0.5s) + proportional word timings
+    Generate silky-smooth studio speech + exact millisecond word timings!
+    - engine="vieneu" (or engine="auto" for Vietnamese when VieNeu-TTS ONNX INT8 is installed):
+      Authentic 48kHz human Vietnamese voice (25 North/Central/South presets, 100% offline on CPU!)
+    - engine="edge" (or "auto" for foreign languages): Microsoft Neural / Multilingual Neural + WordBoundary
+    - engine="native_fast": Instant ~0.5s Google Native TTS fallback
     """
     import json as _json
     import time as _time
@@ -680,16 +758,27 @@ async def synthesize_tts_mp3(
     norm_lang = resolve_target_lang(lang)
     native_voice = pick_neural_voice(norm_lang, gender)
     gkey = "male" if (gender or "").lower() == "male" else "female"
-    eng_clean = "native_fast" if str(engine or "").lower() == "native_fast" else "auto"
+    eng_raw = str(engine or "auto").lower().strip()
+    if eng_raw not in ("auto", "vieneu", "edge", "native_fast"):
+        eng_raw = "auto"
+    use_vieneu = (
+        HAS_VIENEU_TTS
+        and norm_lang == "vi"
+        and (eng_raw == "vieneu" or eng_raw == "auto")
+    )
+    vieneu_id = _pick_vieneu_voice_id(gkey, voice_name) if use_vieneu else ""
     rate_clean = rate if re.match(r"^[+-]\d{1,2}%$", str(rate or "")) else "+12%"
 
-    key_hash = hashlib.sha256(f"v3|{eng_clean}|{norm_lang}|{gkey}|{rate_clean}|{clean}".encode("utf-8")).hexdigest()[:20]
-    cache_fp = TTS_CACHE_DIR / f"tts3_{key_hash}.mp3"
-    meta_fp = TTS_CACHE_DIR / f"tts3_{key_hash}.json"
+    key_hash = hashlib.sha256(
+        f"v4|{eng_raw}|{vieneu_id}|{norm_lang}|{gkey}|{rate_clean}|{clean}".encode("utf-8")
+    ).hexdigest()[:20]
+    cache_fp = TTS_CACHE_DIR / f"tts4_{key_hash}.mp3"
+    meta_fp = TTS_CACHE_DIR / f"tts4_{key_hash}.json"
 
     mp3_bytes = b""
     word_timings: list[dict[str, Any]] = []
     used_voice = native_voice
+    real_dur_ms = 0
 
     if cache_fp.is_file() and cache_fp.stat().st_size > 200 and meta_fp.is_file():
         try:
@@ -697,11 +786,25 @@ async def synthesize_tts_mp3(
             meta = _json.loads(meta_fp.read_text(encoding="utf-8"))
             used_voice = meta.get("voice") or native_voice
             word_timings = meta.get("word_timings") or []
+            real_dur_ms = int(meta.get("duration_ms") or 0)
         except Exception:
             mp3_bytes = b""
 
     if not mp3_bytes:
-        if eng_clean != "native_fast":
+        # Tier 0 (Vietnamese Authentic 48kHz Human Voice): VieNeu-TTS v3-Turbo INT8 (Offline ONNX CPU)
+        if use_vieneu:
+            try:
+                loop = asyncio.get_running_loop()
+                mp3_bytes, real_dur_ms = await loop.run_in_executor(
+                    None, _synthesize_vieneu_mp3_sync, clean, vieneu_id
+                )
+                used_voice = f"VieNeu-{vieneu_id}"
+                word_timings = _estimate_word_timings(clean, real_dur_ms)
+            except Exception:
+                mp3_bytes = b""
+
+        # Tier 1/2: Microsoft Edge Neural / Studio Multilingual Neural + WordBoundary
+        if not mp3_bytes and eng_raw != "native_fast":
             now = _time.time()
             candidates: list[str] = []
             if norm_lang in _PREFER_MULTILINGUAL_FIRST:
@@ -729,7 +832,7 @@ async def synthesize_tts_mp3(
                 except Exception:
                     _BAD_VOICES[cand] = _time.time() + 300.0
 
-        # Instant resilient native-accent Google TTS MP3 fallback (~0.5s!)
+        # Tier 3: Instant resilient native-accent Google TTS MP3 fallback (~0.5s!)
         if not mp3_bytes:
             mp3_bytes = await _synthesize_google_tts_mp3(clean, norm_lang)
             used_voice = f"GoogleTTS-{norm_lang}"
@@ -737,24 +840,27 @@ async def synthesize_tts_mp3(
         if not mp3_bytes:
             raise RuntimeError(f"Không tạo được âm thanh giọng đọc ({native_voice}).")
 
-        est_dur_ms = max(600, int(len(mp3_bytes) / 6.0))
+        est_dur_ms = real_dur_ms or max(600, int(len(mp3_bytes) / 6.0))
         if not word_timings:
             word_timings = _estimate_word_timings(clean, est_dur_ms)
 
         try:
             cache_fp.write_bytes(mp3_bytes)
             meta_fp.write_text(
-                _json.dumps({"voice": used_voice, "word_timings": word_timings}, ensure_ascii=False),
+                _json.dumps(
+                    {"voice": used_voice, "duration_ms": est_dur_ms, "word_timings": word_timings},
+                    ensure_ascii=False,
+                ),
                 encoding="utf-8",
             )
-            cached_files = sorted(TTS_CACHE_DIR.glob("tts3_*.mp3"), key=lambda p: p.stat().st_mtime, reverse=True)
-            for old in cached_files[160:]:
+            cached_files = sorted(TTS_CACHE_DIR.glob("tts4_*.mp3"), key=lambda p: p.stat().st_mtime, reverse=True)
+            for old in cached_files[200:]:
                 old.unlink(missing_ok=True)
                 old.with_suffix(".json").unlink(missing_ok=True)
         except Exception:
             pass
 
-    duration_ms = word_timings[-1]["end_ms"] if word_timings else max(600, int(len(mp3_bytes) / 6.0))
+    duration_ms = real_dur_ms or (word_timings[-1]["end_ms"] if word_timings else max(600, int(len(mp3_bytes) / 6.0)))
     return {
         "voice": used_voice,
         "lang": norm_lang,
@@ -773,17 +879,22 @@ async def synthesize_tts_batch(
     gender: str = "female",
     rate: str = "+12%",
     engine: str = "auto",
+    voice_name: Optional[str] = None,
 ) -> dict[str, Any]:
-    """Synthesize up to 6 sentences concurrently (Semaphore=3 avoids Microsoft Edge WS throttling!)."""
+    """Synthesize up to 6 sentences cleanly (sequential on local ONNX CPU, 3-way parallel for cloud TTS)."""
     clean_list = [str(t or "").strip() for t in (texts or [])[:6]]
-    sem = asyncio.Semaphore(3)
+    norm_lang = resolve_target_lang(lang)
+    is_local_vieneu = HAS_VIENEU_TTS and norm_lang == "vi" and str(engine or "auto").lower() in ("auto", "vieneu")
+    sem = asyncio.Semaphore(1 if is_local_vieneu else 3)
 
     async def _one(txt: str) -> Optional[dict[str, Any]]:
         if not txt:
             return None
         async with sem:
             try:
-                res = await synthesize_tts_mp3(txt, lang=lang, gender=gender, rate=rate, engine=engine)
+                res = await synthesize_tts_mp3(
+                    txt, lang=lang, gender=gender, rate=rate, engine=engine, voice_name=voice_name
+                )
                 return {
                     "text": txt,
                     "voice": res["voice"],

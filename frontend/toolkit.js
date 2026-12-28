@@ -1627,13 +1627,17 @@
       if (!tr) return;
       text = tr.translated;
     }
-    const lang = langOverride || $("tr-tgt-lang").value || "vi";
-    tkToast("🔊 Đang tổng hợp giọng đọc Neural bản xứ...");
+    const lang = langOverride || $("tr-tgt-lang").value || "device";
+    const gRaw = $("tr-gender")?.value || "vieneu:Trúc Ly";
+    const isVieneu = gRaw.startsWith("vieneu:");
+    const voiceName = isVieneu ? gRaw.slice(7) : "";
+    const gender = isVieneu ? (["Hải Đăng", "Adam", "Quang Sơn", "Thiện Minh"].includes(voiceName) ? "male" : "female") : gRaw;
+    tkToast(isVieneu ? `🦜 Đang tạo giọng Việt bản xứ 48kHz (${voiceName})...` : "🔊 Đang tổng hợp giọng đọc Neural...");
     try {
       const r = await fetch("/api/translate/tts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, lang, gender: $("tr-gender").value }),
+        body: JSON.stringify({ text, lang, gender, engine: isVieneu ? "auto" : "edge", voice_name: voiceName }),
       });
       const d = await r.json();
       if (!r.ok) throw new Error(d.detail || "Lỗi tạo giọng đọc");

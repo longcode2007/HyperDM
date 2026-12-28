@@ -27,6 +27,8 @@ from .manager import DownloadManager
 from .privacy_guard import INTRUDER_DIR, PrivacyGuardManager
 from .sync_manager import SyncManager
 from .translator import (
+    HAS_VIENEU_TTS,
+    VIENEU_PRESET_VOICES,
     WORLD_LANGUAGES,
     create_dubbed_video,
     detect_device_language,
@@ -797,7 +799,12 @@ async def guard_snapshot(filename: str):
 # --- HyperTranslate Global API (100+ Languages, Neural TTS, Device Language, Audio ASR, Bilingual Chat, Video Dubbing) ---
 @app.get("/api/translate/languages")
 async def translate_languages():
-    return {"languages": WORLD_LANGUAGES, "device": detect_device_language()}
+    return {
+        "languages": WORLD_LANGUAGES,
+        "device": detect_device_language(),
+        "vieneu_available": HAS_VIENEU_TTS,
+        "vieneu_voices": VIENEU_PRESET_VOICES if HAS_VIENEU_TTS else [],
+    }
 
 
 @app.get("/api/translate/device-info")
@@ -874,6 +881,7 @@ async def translate_tts_api(payload: dict = Body(...)):
             gender=str(payload.get("gender") or "female"),
             rate=str(payload.get("rate") or "+12%"),
             engine=str(payload.get("engine") or "auto"),
+            voice_name=str(payload.get("voice_name") or "").strip() or None,
         )
         return {
             "voice": res["voice"],
@@ -897,6 +905,7 @@ async def translate_tts_batch_api(payload: dict = Body(...)):
             gender=str(payload.get("gender") or "female"),
             rate=str(payload.get("rate") or "+12%"),
             engine=str(payload.get("engine") or "auto"),
+            voice_name=str(payload.get("voice_name") or "").strip() or None,
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
