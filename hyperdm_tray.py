@@ -1,9 +1,9 @@
 """
-HyperDM.exe — Windows System Tray Server Keeper & GitHub Auto-Updater.
-- Keeps HyperDM FastAPI server alive 24/7 on http://127.0.0.1:8765 for Browser Extension & Downloads.
-- Single-instance Windows Mutex guard (re-launching opens the UI cleanly).
-- Automatic hot-restart on backend code changes or GitHub updates.
-- 1-click & periodic GitHub Auto-Updater (https://github.com/longcode2007/HyperDM).
+HyperDM.exe — Native Windows Desktop App + System Tray Server Keeper + GitHub Auto-Updater.
+- Runs directly as a native Windows Desktop Window (WebView2) — NO web browser tab needed!
+- Keeps HyperDM server alive 24/7 in Windows System Tray even when window is closed.
+- Single-instance Windows Mutex guard (re-clicking HyperDM.exe focuses/reopens the native desktop app).
+- Automatic hot-restart on backend updates + 1-click & periodic GitHub Auto-Updater.
 - Optional "Start with Windows" (HKCU Run registry key, starts silently in tray).
 """
 from __future__ import annotations
@@ -21,7 +21,6 @@ import sys
 import threading
 import time
 import urllib.request
-import webbrowser
 import winreg
 import zipfile
 from pathlib import Path
@@ -34,6 +33,7 @@ GITHUB_REPO = "longcode2007/HyperDM"
 GITHUB_BRANCH = "main"
 GITHUB_ZIP_URL = f"https://github.com/{GITHUB_REPO}/archive/refs/heads/{GITHUB_BRANCH}.zip"
 DEFAULT_PORT = 8765
+WINDOW_TITLE = "HyperDM — Trình Quản Lý Tải Xuống Siêu Tốc"
 STARTUP_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
 STARTUP_REG_NAME = "HyperDM"
 
@@ -41,6 +41,7 @@ IS_FROZEN = getattr(sys, "frozen", False)
 APP_DIR = Path(sys.executable).resolve().parent if IS_FROZEN else Path(__file__).resolve().parent
 BACKEND_DIR = APP_DIR / "backend"
 RESTART_SIGNAL = APP_DIR / ".hyperdm_restart"
+SHOW_SIGNAL = APP_DIR / ".hyperdm_show"
 LOG_FILE = Path.home() / ".hyperdm" / "server_daemon.log"
 
 
@@ -83,13 +84,27 @@ def wait_for_server(port: int, timeout: float = 12.0) -> bool:
 
 
 def http_json(url: str, method: str = "GET", timeout: int = 12) -> dict:
-    req = urllib.request.Request(url, method=method, headers={"User-Agent": "HyperDM-Tray/1.5"})
+    req = urllib.request.Request(url, method=method, headers={"User-Agent": "HyperDM-Desktop/1.5"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
+def focus_existing_desktop_window() -> bool:
+    """Bring the native HyperDM desktop window to the foreground if already open."""
+    try:
+        user32 = ctypes.windll.user32
+        hwnd = user32.FindWindowW(None, WINDOW_TITLE)
+        if hwnd:
+            SW_RESTORE = 9
+            user32.ShowWindow(hwnd, SW_RESTORE)
+            user32.SetForegroundWindow(hwnd)
+            return True
+    except Exception:
+        pass
+    return False
+
+
 def bootstrap_from_github_if_missing() -> None:
-    """If HyperDM.exe is placed in an empty folder, auto-download source from GitHub."""
     if (APP_DIR / "backend" / "server.py").exists():
         return
     req = urllib.request.Request(GITHUB_ZIP_URL, headers={"User-Agent": "HyperDM-Bootstrap/1.5"})
@@ -146,6 +161,46 @@ def _snapshot_backend_mtimes() -> dict[str, float]:
         except Exception:
             continue
     return snap
+
+
+class DesktopWindowManager:
+    """Opens and manages the native Windows WebView2 Desktop App Window (zero web browser)."""
+
+    def __init__(self, python_exe: str, url: str) -> None:
+        self.python_exe = python_exe
+        self.url = url
+        self.proc: subprocess.Popen | None = None
+        self._lock = threading.Lock()
+
+    def show_or_launch(self) -> None:
+        if focus_existing_desktop_window():
+            return
+        with self._lock:
+            if self.proc and self.proc.poll() is None:
+                focus_existing_desktop_window()
+                return
+            script = APP_DIR / "desktop_window.py"
+            if not script.exists():
+                return
+            creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            self.proc = subprocess.Popen(
+                [self.python_exe, str(script), self.url],
+                cwd=str(APP_DIR),
+                creationflags=creationflags,
+            )
+
+    def close(self) -> None:
+        with self._lock:
+            if self.proc and self.proc.poll() is None:
+                try:
+                    self.proc.terminate()
+                    self.proc.wait(timeout=3)
+                except Exception:
+                    try:
+                        self.proc.kill()
+                    except Exception:
+                        pass
+            self.proc = None
 
 
 class ServerKeeper:
@@ -252,6 +307,7 @@ class ServerKeeper:
 class TrayBridge(QObject):
     notify = pyqtSignal(str, str)
     status_changed = pyqtSignal(str)
+    open_desktop_requested = pyqtSignal()
 
 
 def resolve_icon_path() -> str:
@@ -282,11 +338,15 @@ def main() -> int:
     minimized = "--minimized" in sys.argv or "--no-open" in sys.argv
     url = f"http://127.0.0.1:{DEFAULT_PORT}"
 
-    # Single-instance check: if HyperDM.exe is already running in tray, just open the UI!
+    # Single-instance check: if HyperDM.exe is already running in tray, focus/reopen NATIVE desktop window!
     is_primary, _mutex = acquire_single_instance_mutex()
     if not is_primary:
         if not minimized:
-            webbrowser.open(url)
+            if not focus_existing_desktop_window():
+                try:
+                    SHOW_SIGNAL.write_text(str(time.time()), encoding="utf-8")
+                except Exception:
+                    pass
         return 0
 
     try:
@@ -295,12 +355,13 @@ def main() -> int:
         pass
 
     keeper = ServerKeeper(DEFAULT_PORT)
-    atexit.register(keeper.stop)
+    desktop_win = DesktopWindowManager(keeper.python_exe, url)
+    atexit.register(lambda: (desktop_win.close(), keeper.stop()))
     keeper.start()
     wait_for_server(DEFAULT_PORT, timeout=10.0)
 
     if not minimized:
-        webbrowser.open(url)
+        desktop_win.show_or_launch()
 
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
@@ -310,9 +371,10 @@ def main() -> int:
     tray_icon = QIcon(icon_path) if icon_path else QIcon()
 
     tray = QSystemTrayIcon(tray_icon, app)
-    tray.setToolTip(f"HyperDM — Server đang chạy tại {url}")
+    tray.setToolTip("HyperDM — Ứng dụng Desktop & Server nền (:8765)")
 
     bridge = TrayBridge()
+    bridge.open_desktop_requested.connect(desktop_win.show_or_launch)
 
     menu = QMenu()
     act_status = QAction("⚡ Server: Đang khởi động...", menu)
@@ -320,8 +382,8 @@ def main() -> int:
     menu.addAction(act_status)
     menu.addSeparator()
 
-    act_open = QAction("🌐 Mở giao diện HyperDM", menu)
-    act_open.triggered.connect(lambda: webbrowser.open(url))
+    act_open = QAction("⚡ Mở ứng dụng HyperDM", menu)
+    act_open.triggered.connect(desktop_win.show_or_launch)
     menu.addAction(act_open)
 
     act_update = QAction("⬇️ Kiểm tra & Cập nhật từ GitHub", menu)
@@ -362,6 +424,7 @@ def main() -> int:
 
     def _quit_all() -> None:
         tray.hide()
+        desktop_win.close()
         keeper.stop()
         app.quit()
 
@@ -370,7 +433,7 @@ def main() -> int:
 
     tray.setContextMenu(menu)
     tray.activated.connect(
-        lambda reason: webbrowser.open(url)
+        lambda reason: desktop_win.show_or_launch()
         if reason in (QSystemTrayIcon.ActivationReason.DoubleClick, QSystemTrayIcon.ActivationReason.Trigger)
         else None
     )
@@ -379,6 +442,19 @@ def main() -> int:
         lambda title, msg: tray.showMessage(title, msg, QSystemTrayIcon.MessageIcon.Information, 4000)
     )
     bridge.status_changed.connect(lambda txt: (act_status.setText(txt), tray.setToolTip(txt)))
+
+    # Watch .hyperdm_show signal when user double-clicks HyperDM.exe while already running in tray
+    def check_show_signal() -> None:
+        if SHOW_SIGNAL.exists():
+            try:
+                SHOW_SIGNAL.unlink()
+            except Exception:
+                pass
+            desktop_win.show_or_launch()
+
+    show_timer = QTimer()
+    show_timer.timeout.connect(check_show_signal)
+    show_timer.start(350)
 
     def refresh_status() -> None:
         def _worker() -> None:
@@ -411,7 +487,7 @@ def main() -> int:
                 if res.get("updated"):
                     bridge.notify.emit(
                         "HyperDM — Cập nhật hoàn tất!",
-                        f"{res.get('summary', 'Đã đồng bộ bản mới')} — Server & Extension đang tự tải lại.",
+                        f"{res.get('summary', 'Đã đồng bộ bản mới')} — Server & ứng dụng đang tự tải lại.",
                     )
             except Exception as exc:
                 if not silent_if_latest:
@@ -455,7 +531,6 @@ def main() -> int:
     act_restart.triggered.connect(run_manual_restart)
     act_publish.triggered.connect(run_auto_publish)
 
-    # Periodic health check (15s) & GitHub update check (startup + every 30 min)
     status_timer = QTimer()
     status_timer.timeout.connect(refresh_status)
     status_timer.start(15000)
@@ -468,12 +543,12 @@ def main() -> int:
     QTimer.singleShot(8000, lambda: run_github_update(silent_if_latest=True))
 
     tray.show()
-    if not minimized:
+    if minimized:
         tray.showMessage(
             "HyperDM đang chạy nền",
-            "Server :8765 đã sẵn sàng cho Extension & tải siêu tốc. Nhấp đúp biểu tượng khay hệ thống để mở lại bất cứ lúc nào.",
+            "Server :8765 đã sẵn sàng. Nhấp đúp biểu tượng khay hệ thống để mở ứng dụng Desktop HyperDM.",
             QSystemTrayIcon.MessageIcon.Information,
-            3500,
+            3000,
         )
 
     return app.exec()

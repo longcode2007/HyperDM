@@ -29,7 +29,7 @@
 - **Bộ chạy Test tự động cho nhiều định dạng (`backend/test_suite.py`):** Bấm nút **🧪 Chạy Test** ngay trong giao diện hoặc chạy `python -m backend.test_suite`.
 
 ## Cách chạy ứng dụng
-- **Khuyên dùng (Chạy nền khay hệ thống Windows + Tự cập nhật GitHub):** Nhấp đúp **`HyperDM.exe`** (biểu tượng nằm ở khay hệ thống Windows — duy trì server `127.0.0.1:8765` chạy liên tục 24/7 cho Extension, tự kiểm tra & cập nhật từ GitHub, có tùy chọn **Khởi động cùng Windows**).
+- **Khuyên dùng (Ứng dụng Desktop chạy thẳng bằng `.exe` — không mở qua trình duyệt web):** Nhấp đúp **`HyperDM.exe`** để mở thẳng cửa sổ Desktop Windows độc lập (WebView2 + icon riêng, không thanh địa chỉ web). Khi đóng cửa sổ, `HyperDM.exe` vẫn chạy nền gọn trong khay hệ thống giữ server `127.0.0.1:8765` sống 24/7 cho Extension, tự kiểm tra & cập nhật từ GitHub, có tùy chọn **Khởi động cùng Windows**.
 - **Biên dịch lại `HyperDM.exe` (nếu cần):** Nhấp đúp `build_exe.bat` hoặc chạy `python build_exe.py`.
 - **Chạy chế độ cửa sổ desktop trực tiếp:** Nhấp đúp `launch.bat` hoặc chạy:
 ```powershell

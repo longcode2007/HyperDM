@@ -31,7 +31,7 @@ jobs:
 
       - name: Check Python syntax
         run: |
-          python -m py_compile launch_desktop.py auto_publish.py backend/*.py
+          python -m py_compile launch_desktop.py desktop_window.py hyperdm_tray.py build_exe.py auto_publish.py backend/*.py
 
       - name: Check Extension & Frontend JS syntax
         run: |

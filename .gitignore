@@ -11,6 +11,7 @@ venv/
 .hyperdm/
 .hyperdm_commit
 .hyperdm_restart
+.hyperdm_show
 *.db
 *.sqlite
 *.log

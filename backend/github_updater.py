@@ -32,6 +32,7 @@ SYNCABLE_PREFIXES = (
 )
 SYNCABLE_FILES = {
     "launch_desktop.py",
+    "desktop_window.py",
     "launch.bat",
     "auto_publish.py",
     "auto_publish.bat",

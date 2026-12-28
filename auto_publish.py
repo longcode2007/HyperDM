@@ -36,6 +36,7 @@ def step_python_syntax() -> None:
     print("1/5 Kiểm tra cú pháp Python...")
     py_files = [
         BASE_DIR / "launch_desktop.py",
+        BASE_DIR / "desktop_window.py",
         BASE_DIR / "auto_publish.py",
         BASE_DIR / "hyperdm_tray.py",
         BASE_DIR / "build_exe.py",
