@@ -1277,20 +1277,23 @@
   // =========================================================================
   let guardPollId = null;
 
-  function renderGuardStatus(data) {
+  function renderGuardStatus(data, isPolling = false) {
     if (!data || !data.config) return;
     const c = data.config;
-    $("guard-enabled").checked = !!c.enabled;
-    $("guard-idle-sec").value = c.idle_seconds ?? 15;
-    $("guard-cam-min").value = c.camera_minutes ?? 5;
-    $("guard-pin").value = c.pin_code ?? "1234";
-    $("guard-threshold").value = String(c.threshold ?? 0.72);
-    $("guard-cam-on").checked = c.camera_enabled !== false;
-    $("guard-auto-unlock").checked = c.auto_unlock_owner !== false;
-    $("guard-red-alert").checked = c.red_alert !== false;
-    $("guard-sound-alarm").checked = c.sound_alarm !== false;
-    $("guard-capture").checked = c.capture_intruder !== false;
-    $("guard-unlock-input").checked = !!c.unlock_on_input;
+    // Never overwrite editable form inputs during background polling or while user is typing!
+    if (!isPolling) {
+      $("guard-enabled").checked = !!c.enabled;
+      if (document.activeElement !== $("guard-idle-sec")) $("guard-idle-sec").value = c.idle_seconds ?? 15;
+      if (document.activeElement !== $("guard-cam-min")) $("guard-cam-min").value = c.camera_minutes ?? 5;
+      if (document.activeElement !== $("guard-pin")) $("guard-pin").value = c.pin_code ?? "1234";
+      $("guard-threshold").value = String(c.threshold ?? 0.72);
+      $("guard-cam-on").checked = c.camera_enabled !== false;
+      $("guard-auto-unlock").checked = c.auto_unlock_owner !== false;
+      $("guard-red-alert").checked = c.red_alert !== false;
+      $("guard-sound-alarm").checked = c.sound_alarm !== false;
+      $("guard-capture").checked = c.capture_intruder !== false;
+      $("guard-unlock-input").checked = !!c.unlock_on_input;
+    }
 
     $("guard-master-card")?.classList.toggle("active-guard", !!c.enabled);
     const pill = $("guard-state-pill");
@@ -1356,19 +1359,25 @@
     }
   }
 
-  async function refreshGuardStatus() {
+  async function refreshGuardStatus(isPolling = false) {
     try {
       const r = await fetch("/api/guard/status");
-      if (r.ok) renderGuardStatus(await r.json());
+      if (r.ok) renderGuardStatus(await r.json(), isPolling);
     } catch {}
   }
 
-  async function saveGuardConfig() {
+  async function saveGuardConfig(customSuccessMsg = null) {
+    const rawPin = ($("guard-pin").value || "").trim();
+    if (!rawPin) {
+      tkToast("Mật khẩu / PIN không được để trống!", "error");
+      $("guard-pin").focus();
+      return;
+    }
     const payload = {
       enabled: $("guard-enabled").checked,
       idle_seconds: Number($("guard-idle-sec").value) || 15,
       camera_minutes: Number($("guard-cam-min").value) || 5,
-      pin_code: ($("guard-pin").value || "1234").trim(),
+      pin_code: rawPin,
       threshold: Number($("guard-threshold").value) || 0.72,
       camera_enabled: $("guard-cam-on").checked,
       auto_unlock_owner: $("guard-auto-unlock").checked,
@@ -1384,8 +1393,11 @@
         body: JSON.stringify(payload),
       });
       if (r.ok) {
-        renderGuardStatus(await r.json());
-        tkToast(payload.enabled ? `🛡️ HyperGuard đang bật (tự đen sau ${payload.idle_seconds}s)!` : "Đã lưu cấu hình HyperGuard.", "success");
+        renderGuardStatus(await r.json(), false);
+        tkToast(
+          customSuccessMsg || (payload.enabled ? `🛡️ HyperGuard đang bật (tự đen sau ${payload.idle_seconds}s)!` : "Đã lưu cấu hình HyperGuard."),
+          "success"
+        );
       }
     } catch (e) {
       tkToast(`Lỗi lưu HyperGuard: ${e.message}`, "error");
@@ -1393,9 +1405,22 @@
   }
 
   [
-    "guard-enabled", "guard-idle-sec", "guard-cam-min", "guard-pin", "guard-threshold",
+    "guard-enabled", "guard-idle-sec", "guard-cam-min", "guard-threshold",
     "guard-cam-on", "guard-auto-unlock", "guard-red-alert", "guard-sound-alarm", "guard-capture", "guard-unlock-input",
-  ].forEach((id) => $(id)?.addEventListener("change", saveGuardConfig));
+  ].forEach((id) => $(id)?.addEventListener("change", () => saveGuardConfig()));
+
+  $("guard-pin-save")?.addEventListener("click", () => saveGuardConfig("✅ Đã đổi mật khẩu / PIN mở khóa riêng thành công!"));
+  $("guard-pin")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      saveGuardConfig("✅ Đã đổi mật khẩu / PIN mở khóa riêng thành công!");
+    }
+  });
+  $("guard-pin-eye")?.addEventListener("click", () => {
+    const inp = $("guard-pin");
+    if (!inp) return;
+    inp.type = inp.type === "password" ? "text" : "password";
+  });
 
   $("guard-btn-enroll")?.addEventListener("click", async (e) => {
     const btn = e.currentTarget;
@@ -1466,7 +1491,7 @@
   });
 
   guardPollId = setInterval(() => {
-    if (tk.open && tk.activeTab === "guard") refreshGuardStatus();
+    if (tk.open && tk.activeTab === "guard") refreshGuardStatus(true);
   }, 1500);
 
   // Init default QR fields

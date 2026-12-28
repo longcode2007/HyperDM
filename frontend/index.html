@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>HyperDM — Trình Quản Lý Tải Xuống Siêu Tốc &amp; Chỉnh Sửa</title>
-  <link rel="stylesheet" href="/static/styles.css?v=180" />
+  <link rel="stylesheet" href="/static/styles.css?v=181" />
 </head>
 <body>
   <div class="app-shell">
@@ -912,8 +912,12 @@
                 </div>
                 <div class="grid-2">
                   <label class="field">
-                    <span>Mã PIN mở khóa chủ máy</span>
-                    <input type="text" id="guard-pin" maxlength="12" value="1234" placeholder="1234" />
+                    <span>Mật khẩu / PIN mở khóa riêng</span>
+                    <div style="display:flex;gap:5px">
+                      <input type="password" id="guard-pin" maxlength="32" value="1234" placeholder="Nhập PIN hoặc mật khẩu..." autocomplete="new-password" style="flex:1;min-width:0" />
+                      <button class="btn" id="guard-pin-eye" type="button" title="Hiện / Ẩn mật khẩu" style="padding:6px 8px">👁️</button>
+                      <button class="btn btn-primary" id="guard-pin-save" type="button" style="padding:6px 10px">Lưu</button>
+                    </div>
                   </label>
                   <label class="field">
                     <span>Độ chặt nhận diện mặt</span>
@@ -1634,7 +1638,7 @@
   </div>
 
   <div class="toast-container" id="toasts"></div>
-  <script src="/static/app.js?v=180"></script>
-  <script src="/static/toolkit.js?v=180"></script>
+  <script src="/static/app.js?v=181"></script>
+  <script src="/static/toolkit.js?v=181"></script>
 </body>
 </html>

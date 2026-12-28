@@ -315,7 +315,7 @@ class PrivacyGuardManager:
             elif k == "pin_code":
                 s = str(v or "").strip()
                 if s:
-                    self.config[k] = s[:12]
+                    self.config[k] = s[:32]
             elif k == "camera_index":
                 self.config[k] = max(0, min(5, int(v)))
             else:
