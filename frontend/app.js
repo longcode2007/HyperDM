@@ -248,7 +248,7 @@
       return ["downloading", "queued", "merging", "processing", "paused"].includes(task.status);
     }
     if (state.filter === "completed") return task.status === "completed";
-    if (state.filter.startsWith("cat:")) return task.category === state.filter.slice(4);
+    if (state.filter && state.filter.startsWith("cat:")) return task.category === state.filter.slice(4);
     return true;
   }
 
@@ -942,11 +942,11 @@
   });
 
   // Sidebar filters
-  document.querySelectorAll(".nav-item").forEach((btn) => {
+  document.querySelectorAll(".nav-item[data-filter]").forEach((btn) => {
     btn.addEventListener("click", () => {
       document.querySelectorAll(".nav-item").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
-      state.filter = btn.dataset.filter;
+      state.filter = btn.dataset.filter || "all";
       render();
     });
   });

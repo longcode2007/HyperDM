@@ -110,6 +110,7 @@
   // =========================================================================
   function showDownloadsView() {
     tk.open = false;
+    document.querySelector(".app-shell")?.classList.remove("toolkit-mode");
     $("toolkit-workspace")?.classList.add("hidden");
     $("downloads-content-area")?.classList.remove("hidden");
     document.querySelectorAll(".toolkit-nav-item").forEach((b) => b.classList.remove("active"));
@@ -129,6 +130,7 @@
 
   async function openToolkitWorkspace(tab = "remove-ai") {
     tk.open = true;
+    document.querySelector(".app-shell")?.classList.add("toolkit-mode");
     $("downloads-content-area")?.classList.add("hidden");
     $("toolkit-workspace")?.classList.remove("hidden");
     document.querySelectorAll(".nav-item[data-filter]").forEach((b) => b.classList.remove("active"));
@@ -173,6 +175,11 @@
   $("tk-btn-open-dir")?.addEventListener("click", () => {
     fetch("/api/toolkit/open-folder", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   });
+  // Quick-start empty stage buttons
+  $("tk-ai-quick-pick")?.addEventListener("click", () => $("tk-ai-file-input")?.click());
+  $("tk-ai-quick-recent")?.addEventListener("click", () => $("tk-btn-import-recent")?.click());
+  $("tk-cmp-quick-pick")?.addEventListener("click", () => $("tk-cmp-file-input")?.click());
+  $("tk-cmp-quick-recent")?.addEventListener("click", () => $("tk-btn-import-recent")?.click());
 
   // 1-Click Import Recent Images from HyperDM download folder
   $("tk-btn-import-recent")?.addEventListener("click", async () => {
@@ -640,6 +647,19 @@
   document.querySelectorAll("#tk-qr-submodes .tk-mode-btn").forEach((b) => {
     b.addEventListener("click", () => switchQrSubMode(b.dataset.qrSub));
   });
+  $("tk-qr-dec-back")?.addEventListener("click", () => switchQrSubMode("create"));
+  $("tk-qr-batch-back")?.addEventListener("click", () => switchQrSubMode("create"));
+
+  // Clean 3-tab QR Style switcher (Màu & Kiểu | Khung in | Logo & Xuất)
+  document.querySelectorAll("#tk-qr-style-tabs .tk-mode-btn").forEach((b) => {
+    b.addEventListener("click", () => {
+      const target = b.dataset.qrStab;
+      document.querySelectorAll("#tk-qr-style-tabs .tk-mode-btn").forEach((x) => x.classList.toggle("active", x === b));
+      ["colors", "frame", "export"].forEach((s) => {
+        $(`tk-qr-stab-${s}`)?.classList.toggle("hidden", s !== target);
+      });
+    });
+  });
 
   const QR_TEMPLATES = {
     minimal: { fg: "#0f172a", fg2: "#0f172a", grad: "none", bg: "#ffffff", dot: "square", eye: "square", frame: "none", ftext: "", fsub: "", fcol: "#0f172a" },
@@ -649,6 +669,7 @@
     vietqr: { fg: "#047857", fg2: "#0284c7", grad: "linear-vert", bg: "#ffffff", dot: "rounded", eye: "rounded", frame: "card-modern", ftext: "QUÉT CHUYỂN KHOẢN VIETQR", fsub: "Hỗ trợ mọi app Ngân hàng 24/7", fcol: "#059669" },
     wifi: { fg: "#0f766e", fg2: "#0d9488", grad: "linear-diag", bg: "#ffffff", dot: "rounded", eye: "circle", frame: "top-banner", ftext: "QUÉT KẾT NỐI WI-FI", fsub: "Mở Camera để tự vào mạng", fcol: "#0f766e" },
     luxury: { fg: "#b45309", fg2: "#1e293b", grad: "linear-diag", bg: "#fffbeb", dot: "diamond", eye: "rounded", frame: "card-modern", ftext: "QUÉT MÃ VIP", fsub: "", fcol: "#b45309" },
+    ruby: { fg: "#dc2626", fg2: "#991b1b", grad: "linear-diag", bg: "#ffffff", dot: "rounded", eye: "rounded", frame: "bottom-banner", ftext: "ƯU ĐÃI ĐẶC BIỆT", fsub: "", fcol: "#dc2626" },
   };
 
   function applyQrTemplate(tplKey) {
@@ -841,6 +862,7 @@
         return;
       }
       tk.qrLast = { ...data, fields, style: collectQrStyle() };
+      $("tk-qr-preview-box")?.classList.toggle("is-transparent", $("tk-qr-transparent").checked);
       img.src = data.png_data_url;
       img.style.display = "block";
       ph.style.display = "none";

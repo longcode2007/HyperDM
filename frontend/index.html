@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>HyperDM — Trình Quản Lý Tải Xuống Siêu Tốc &amp; Chỉnh Sửa</title>
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/styles.css?v=171" />
 </head>
 <body>
   <div class="app-shell">
@@ -217,17 +217,33 @@
         <div class="tk-topbar">
           <div class="tk-topbar-left">
             <button class="btn tk-back-btn" id="tk-btn-back" title="Quay lại Trình quản lý tải xuống">
-              ← Tải xuống
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="15 18 9 12 15 6"/></svg>
+              <span>Tải xuống</span>
             </button>
             <div class="tk-seg-tabs" id="tk-tabs">
-              <button class="tk-seg-tab active" data-tk-tab="remove-ai">🛡️ Xóa nhãn AI &amp; Watermark</button>
-              <button class="tk-seg-tab" data-tk-tab="qr">📱 QR Studio &amp; Quét mã</button>
-              <button class="tk-seg-tab" data-tk-tab="compress">🗜️ Nén ảnh Pro</button>
+              <button class="tk-seg-tab active" data-tk-tab="remove-ai">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>
+                <span>Xóa nhãn AI</span>
+              </button>
+              <button class="tk-seg-tab" data-tk-tab="qr">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM18 18h3v3h-3z"/></svg>
+                <span>Tạo &amp; Quét QR</span>
+              </button>
+              <button class="tk-seg-tab" data-tk-tab="compress">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+                <span>Nén ảnh</span>
+              </button>
             </div>
           </div>
           <div class="tk-topbar-right">
-            <button class="btn" id="tk-btn-import-recent" title="Nạp nhanh ảnh vừa tải từ thư mục HyperDM">📂 Nạp ảnh từ HyperDM</button>
-            <button class="btn" id="tk-btn-open-dir" title="Mở thư mục lưu tệp HyperDM">📁 Mở thư mục</button>
+            <button class="btn" id="tk-btn-import-recent" title="Nạp nhanh ảnh vừa tải từ thư mục HyperDM">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+              <span>Ảnh từ HyperDM</span>
+            </button>
+            <button class="btn" id="tk-btn-open-dir" title="Mở thư mục lưu tệp HyperDM">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/></svg>
+              <span>Thư mục</span>
+            </button>
           </div>
         </div>
 
@@ -241,19 +257,22 @@
               <div class="tk-dropzone-compact" id="tk-ai-dropzone">
                 <input type="file" id="tk-ai-file-input" accept="image/*" multiple hidden />
                 <div class="tk-dz-row">
-                  <span class="tk-dz-ico">🛡️</span>
-                  <div>
-                    <div class="tk-dz-title">Thả nhiều ảnh, bấm chọn hoặc dán <code>Ctrl+V</code></div>
-                    <div class="tk-dz-sub">Xóa sạch C2PA, IPTC, XMP, EXIF &amp; PNG Prompt • Lossless 100%</div>
+                  <div class="tk-dz-svg">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>
+                  </div>
+                  <div class="tk-dz-copy">
+                    <div class="tk-dz-title">Thả ảnh, bấm chọn hoặc dán <code>Ctrl+V</code></div>
+                    <div class="tk-dz-sub">Gỡ C2PA, IPTC, XMP, EXIF &amp; Prompt AI • Lossless</div>
                   </div>
                 </div>
               </div>
 
               <div class="tk-card">
-                <div class="tk-card-title">⚙️ Tùy chọn làm sạch</div>
-                <label class="checkbox-field">
+                <div class="tk-card-title">Tùy chọn xử lý</div>
+                <label class="tk-switch">
                   <input type="checkbox" id="tk-ai-compress" />
-                  <span><strong>Nén ảnh luôn</strong> sau khi xóa nhãn AI</span>
+                  <span class="tk-switch-track"></span>
+                  <span class="tk-switch-text"><strong>Nén ảnh luôn</strong> sau khi xóa nhãn AI</span>
                 </label>
                 <div class="tk-subgrid hidden" id="tk-ai-compress-opts">
                   <div class="grid-2">
@@ -267,7 +286,7 @@
                       </select>
                     </label>
                     <label class="field">
-                      <span>Cạnh dài tối đa</span>
+                      <span>Cạnh dài</span>
                       <select id="tk-ai-maxedge">
                         <option value="0">Giữ nguyên</option>
                         <option value="3840">3840 px</option>
@@ -284,9 +303,10 @@
                   </label>
                 </div>
 
-                <label class="checkbox-field" style="margin-top:4px">
+                <label class="tk-switch">
                   <input type="checkbox" id="tk-ai-inpaint" />
-                  <span><strong>Xóa nhanh logo 1 góc</strong> (ngôi sao Gemini / dấu góc)</span>
+                  <span class="tk-switch-track"></span>
+                  <span class="tk-switch-text"><strong>Xóa logo góc AI</strong> (ngôi sao Gemini...)</span>
                 </label>
                 <div class="tk-subgrid hidden" id="tk-ai-inpaint-opts">
                   <div class="grid-2">
@@ -300,14 +320,14 @@
                       </select>
                     </label>
                     <label class="field">
-                      <span>Độ rộng: <strong id="tk-ai-corner-val">8%</strong></span>
+                      <span>Vùng xóa: <strong id="tk-ai-corner-val">8%</strong></span>
                       <input type="range" id="tk-ai-corner-pct" min="4" max="20" value="8" />
                     </label>
                   </div>
                 </div>
 
                 <button class="btn btn-accent-soft hidden" id="tk-ai-reprocess" style="width:100%;justify-content:center">
-                  ↻ Áp dụng cài đặt mới cho tất cả ảnh
+                  ↻ Áp dụng lại cho tất cả ảnh
                 </button>
               </div>
 
@@ -318,40 +338,46 @@
                   <button class="btn-link hidden" id="tk-ai-clear">Xóa hết</button>
                 </div>
                 <div class="tk-queue-list" id="tk-ai-queue">
-                  <div class="tk-queue-empty">Chưa có ảnh nào. Thả ảnh, dán <code>Ctrl+V</code> hoặc bấm <strong>Nạp ảnh từ HyperDM</strong>.</div>
+                  <div class="tk-queue-empty">Chưa có ảnh. Kéo thả hoặc bấm <strong>Ảnh từ HyperDM</strong>.</div>
                 </div>
                 <div class="tk-queue-footer hidden" id="tk-ai-batch-bar">
-                  <button class="btn btn-primary" id="tk-ai-zip-all">📦 Tải tất cả (.ZIP)</button>
-                  <button class="btn" id="tk-ai-save-all">💾 Lưu vào HyperDM</button>
-                  <button class="btn" id="tk-ai-send-cmp" title="Đưa toàn bộ ảnh sạch sang tab Nén ảnh">🗜️ Nén tiếp</button>
+                  <button class="btn btn-primary" id="tk-ai-zip-all">Tải tất cả (.ZIP)</button>
+                  <button class="btn" id="tk-ai-save-all">Lưu HyperDM</button>
+                  <button class="btn" id="tk-ai-send-cmp" title="Đưa toàn bộ ảnh sạch sang Nén ảnh">Nén tiếp →</button>
                 </div>
               </div>
             </div>
 
-            <!-- Right Interactive Stage (Before/After Slider + Brush Eraser + Metadata Inspector) -->
+            <!-- Right Interactive Stage -->
             <div class="tk-stage-col">
               <div class="tk-stage-toolbar">
                 <div class="tk-mode-switch" id="tk-ai-stage-modes">
                   <button class="tk-mode-btn active" data-ai-mode="compare">↔ So sánh Trước / Sau</button>
-                  <button class="tk-mode-btn" data-ai-mode="brush">🖌️ Cọ tô xóa Logo / Watermark bất kỳ</button>
+                  <button class="tk-mode-btn" data-ai-mode="brush">✎ Cọ tô xóa Watermark</button>
                 </div>
                 <div class="tk-brush-controls hidden" id="tk-ai-brush-bar">
                   <label class="tk-inline-range">
                     <span>Cỡ cọ: <strong id="tk-brush-size-val">26px</strong></span>
                     <input type="range" id="tk-brush-size" min="8" max="90" value="26" />
                   </label>
-                  <button class="btn" id="tk-brush-undo">↩ Hoàn tác</button>
+                  <button class="btn" id="tk-brush-undo">Hoàn tác</button>
                   <button class="btn" id="tk-brush-clear">Xóa nét</button>
-                  <button class="btn btn-primary" id="tk-brush-apply">✨ Xóa vùng đã tô</button>
+                  <button class="btn btn-primary" id="tk-brush-apply">Xóa vùng tô</button>
                 </div>
               </div>
 
               <div class="tk-stage-canvas-box" id="tk-ai-stage-box">
                 <div class="tk-stage-empty" id="tk-ai-stage-empty">
-                  <div style="font-size:36px;margin-bottom:8px">🛡️✨</div>
-                  <div style="font-weight:700;font-size:15px">Không gian So sánh &amp; Xóa Watermark AI</div>
-                  <div style="color:var(--muted);font-size:12.5px;max-width:420px;margin-top:4px">
-                    Thêm 1 hoặc nhiều ảnh bên trái (hoặc dán <code>Ctrl+V</code>) để xem toàn bộ nhãn AI ẩn (C2PA, Prompt Stable Diffusion/ComfyUI, EXIF), so sánh Trước/Sau hoặc dùng <strong>Cọ tô</strong> xóa logo AI ở bất kỳ vị trí nào!
+                  <div class="tk-empty-circle">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>
+                  </div>
+                  <div class="tk-empty-title">Xóa nhãn AI &amp; Watermark sạch 100%</div>
+                  <div class="tk-empty-desc">
+                    Tự quét và gỡ bỏ chứng thực C2PA, Prompt AI (Stable Diffusion / ComfyUI / Gemini / Midjourney) không giảm chất lượng, kèm cọ tô xóa logo trực tiếp trên ảnh.
+                  </div>
+                  <div class="tk-empty-actions">
+                    <button class="btn btn-primary" id="tk-ai-quick-pick">+ Chọn ảnh từ máy</button>
+                    <button class="btn" id="tk-ai-quick-recent">Ảnh vừa tải HyperDM</button>
                   </div>
                 </div>
 
@@ -375,7 +401,7 @@
                     <img id="tk-ai-brush-img" alt="Brush base" draggable="false" />
                     <canvas id="tk-ai-brush-canvas"></canvas>
                   </div>
-                  <div class="brush-tip">Giữ chuột trái tô đỏ lên logo / chữ / watermark AI cần xóa, rồi bấm <strong>✨ Xóa vùng đã tô</strong>.</div>
+                  <div class="brush-tip">Giữ chuột trái tô đỏ lên logo / chữ / watermark AI cần xóa, rồi bấm <strong>Xóa vùng tô</strong>.</div>
                 </div>
               </div>
 
@@ -387,14 +413,14 @@
                     <div class="tk-insp-stats" id="tk-ai-insp-stats"></div>
                   </div>
                   <div class="tk-insp-actions">
-                    <button class="btn" id="tk-ai-copy-prompt" title="Sao chép toàn bộ Prompt / Metadata gốc trước khi xóa">📋 Copy Metadata gốc</button>
-                    <button class="btn" id="tk-ai-save-one">💾 Lưu vào HyperDM</button>
-                    <button class="btn btn-primary" id="tk-ai-dl-one">⬇️ Tải ảnh sạch này</button>
+                    <button class="btn" id="tk-ai-copy-prompt">Copy Metadata gốc</button>
+                    <button class="btn" id="tk-ai-save-one">Lưu HyperDM</button>
+                    <button class="btn btn-primary" id="tk-ai-dl-one">Tải ảnh sạch</button>
                   </div>
                 </div>
                 <div class="tk-tags" id="tk-ai-insp-tags"></div>
                 <details class="tk-raw-meta hidden" id="tk-ai-raw-details">
-                  <summary>Xem chi tiết nội dung Metadata / AI Prompt đã phát hiện &amp; gỡ bỏ</summary>
+                  <summary>Xem chi tiết Metadata / AI Prompt đã phát hiện &amp; gỡ bỏ</summary>
                   <pre id="tk-ai-raw-pre"></pre>
                 </details>
               </div>
@@ -403,201 +429,221 @@
         </div>
 
         <!-- ================================================================
-             WORKSPACE 2: QR STUDIO PRO (CREATE 10 TYPES + SCANNER + BATCH)
+             WORKSPACE 2: QR STUDIO PRO (COMPACT 2-COL, FIXED PREVIEW, CLEAN TABS)
              ================================================================ -->
         <div class="tk-ws-pane hidden" id="tk-pane-qr">
-          <div class="tk-qr-subbar">
-            <div class="tk-mode-switch" id="tk-qr-submodes">
-              <button class="tk-mode-btn active" data-qr-sub="create">✨ Tạo mã QR (10 loại)</button>
-              <button class="tk-mode-btn" data-qr-sub="decode">📷 Quét &amp; Giải mã QR từ ảnh</button>
-              <button class="tk-mode-btn" data-qr-sub="batch">📦 Tạo QR hàng loạt (.ZIP)</button>
-            </div>
-          </div>
-
           <!-- QR Submode 1: Studio Creator -->
           <div class="tk-qr-pro-grid" id="tk-qr-sub-create">
             <div class="tk-qr-left">
-              <!-- Content Types -->
+              <!-- Compact Mode Switch + 10 Content Types -->
               <div class="tk-card">
-                <div class="tk-card-title">1. Chọn loại nội dung mã QR</div>
-                <div class="tk-qr-types" id="tk-qr-types">
-                  <button class="tk-pill active" data-qr-type="url">🔗 Link</button>
-                  <button class="tk-pill" data-qr-type="text">📝 Văn bản</button>
-                  <button class="tk-pill" data-qr-type="wifi">📶 Wi-Fi</button>
-                  <button class="tk-pill" data-qr-type="vcard">👤 Danh thiếp</button>
-                  <button class="tk-pill" data-qr-type="vietqr">🏦 VietQR Ngân hàng</button>
-                  <button class="tk-pill" data-qr-type="email">✉️ Email</button>
-                  <button class="tk-pill" data-qr-type="phone">📞 Điện thoại</button>
-                  <button class="tk-pill" data-qr-type="sms">💬 SMS</button>
-                  <button class="tk-pill" data-qr-type="geo">📍 Vị trí GPS</button>
-                  <button class="tk-pill" data-qr-type="event">📅 Sự kiện lịch</button>
+                <div class="tk-card-head">
+                  <span class="tk-card-title">1. Nội dung mã QR</span>
+                  <div class="tk-mode-switch" id="tk-qr-submodes">
+                    <button class="tk-mode-btn active" data-qr-sub="create">Tạo mã</button>
+                    <button class="tk-mode-btn" data-qr-sub="decode">Quét từ ảnh</button>
+                    <button class="tk-mode-btn" data-qr-sub="batch">Hàng loạt ZIP</button>
+                  </div>
+                </div>
+                <div class="tk-qr-types-grid" id="tk-qr-types">
+                  <button class="tk-pill active" data-qr-type="url">Link URL</button>
+                  <button class="tk-pill" data-qr-type="text">Văn bản</button>
+                  <button class="tk-pill" data-qr-type="wifi">Wi-Fi</button>
+                  <button class="tk-pill" data-qr-type="vcard">Danh thiếp</button>
+                  <button class="tk-pill" data-qr-type="vietqr">VietQR Bank</button>
+                  <button class="tk-pill" data-qr-type="email">Email</button>
+                  <button class="tk-pill" data-qr-type="phone">Điện thoại</button>
+                  <button class="tk-pill" data-qr-type="sms">Tin nhắn SMS</button>
+                  <button class="tk-pill" data-qr-type="geo">Vị trí GPS</button>
+                  <button class="tk-pill" data-qr-type="event">Sự kiện lịch</button>
                 </div>
                 <div class="tk-qr-fields-inner" id="tk-qr-fields"></div>
               </div>
 
-              <!-- 1-Click Design Templates -->
+              <!-- 8 Balanced 1-Click Design Templates (4x2 Grid) -->
               <div class="tk-card">
-                <div class="tk-card-title">2. Mẫu thiết kế đẹp 1 chạm</div>
+                <div class="tk-card-title">2. Mẫu thiết kế 1 chạm</div>
                 <div class="qr-tpl-grid" id="tk-qr-templates">
-                  <button class="qr-tpl-btn active" data-qr-tpl="minimal"><span class="qr-swatch" style="background:#0f172a"></span>Tối giản</button>
-                  <button class="qr-tpl-btn" data-qr-tpl="ocean"><span class="qr-swatch" style="background:linear-gradient(135deg,#0284c7,#2563eb)"></span>Xanh Doanh nghiệp</button>
-                  <button class="qr-tpl-btn" data-qr-tpl="sunset"><span class="qr-swatch" style="background:linear-gradient(135deg,#f97316,#e11d48)"></span>Hoàng hôn Gradient</button>
-                  <button class="qr-tpl-btn" data-qr-tpl="cyber"><span class="qr-swatch" style="background:linear-gradient(135deg,#7c3aed,#06b6d4)"></span>Tím Neon</button>
-                  <button class="qr-tpl-btn" data-qr-tpl="vietqr"><span class="qr-swatch" style="background:linear-gradient(135deg,#059669,#0284c7)"></span>Thẻ VietQR</button>
-                  <button class="qr-tpl-btn" data-qr-tpl="wifi"><span class="qr-swatch" style="background:#0f766e"></span>Thẻ Wi-Fi Quán</button>
-                  <button class="qr-tpl-btn" data-qr-tpl="luxury"><span class="qr-swatch" style="background:linear-gradient(135deg,#b45309,#1e293b)"></span>Sang trọng Vàng-Đen</button>
+                  <button class="qr-tpl-btn active" data-qr-tpl="minimal"><span class="qr-swatch" style="background:#0f172a"></span><span>Tối giản</span></button>
+                  <button class="qr-tpl-btn" data-qr-tpl="ocean"><span class="qr-swatch" style="background:linear-gradient(135deg,#0284c7,#2563eb)"></span><span>Xanh biển</span></button>
+                  <button class="qr-tpl-btn" data-qr-tpl="sunset"><span class="qr-swatch" style="background:linear-gradient(135deg,#f97316,#e11d48)"></span><span>Hoàng hôn</span></button>
+                  <button class="qr-tpl-btn" data-qr-tpl="cyber"><span class="qr-swatch" style="background:linear-gradient(135deg,#7c3aed,#06b6d4)"></span><span>Tím Neon</span></button>
+                  <button class="qr-tpl-btn" data-qr-tpl="vietqr"><span class="qr-swatch" style="background:linear-gradient(135deg,#059669,#0284c7)"></span><span>Thẻ VietQR</span></button>
+                  <button class="qr-tpl-btn" data-qr-tpl="wifi"><span class="qr-swatch" style="background:#0f766e"></span><span>Thẻ Wi-Fi</span></button>
+                  <button class="qr-tpl-btn" data-qr-tpl="luxury"><span class="qr-swatch" style="background:linear-gradient(135deg,#b45309,#1e293b)"></span><span>Vàng Đen</span></button>
+                  <button class="qr-tpl-btn" data-qr-tpl="ruby"><span class="qr-swatch" style="background:linear-gradient(135deg,#dc2626,#991b1b)"></span><span>Đỏ nổi bật</span></button>
                 </div>
               </div>
 
-              <!-- Styling & Frame Controls -->
+              <!-- Clean 3-Subtab Customizer (Zero Clutter!) -->
               <div class="tk-card">
-                <div class="tk-card-title">3. Tùy chỉnh Màu sắc, Gradient, Khung in &amp; Logo</div>
-                <div class="grid-4">
-                  <label class="field">
-                    <span>Màu chính</span>
-                    <div class="tk-color-row">
-                      <input type="color" id="tk-qr-fg" value="#0f172a" />
-                      <input type="text" id="tk-qr-fg-hex" value="#0f172a" />
-                    </div>
-                  </label>
-                  <label class="field">
-                    <span>Màu chuyển sắc 2</span>
-                    <div class="tk-color-row">
-                      <input type="color" id="tk-qr-fg2" value="#0284c7" />
-                      <input type="text" id="tk-qr-fg2-hex" value="#0284c7" />
-                    </div>
-                  </label>
-                  <label class="field">
-                    <span>Hướng Gradient</span>
-                    <select id="tk-qr-grad">
-                      <option value="none" selected>Đơn sắc</option>
-                      <option value="linear-diag">Chéo (↘)</option>
-                      <option value="linear-vert">Dọc (↓)</option>
-                      <option value="radial">Tỏa tròn (◎)</option>
-                    </select>
-                  </label>
-                  <label class="field">
-                    <span>Màu nền</span>
-                    <div class="tk-color-row">
-                      <input type="color" id="tk-qr-bg" value="#ffffff" />
-                      <input type="text" id="tk-qr-bg-hex" value="#ffffff" />
-                    </div>
-                  </label>
+                <div class="tk-card-head">
+                  <span class="tk-card-title">3. Tùy chỉnh chi tiết</span>
+                  <div class="tk-mode-switch" id="tk-qr-style-tabs">
+                    <button class="tk-mode-btn active" data-qr-stab="colors">Màu &amp; Kiểu</button>
+                    <button class="tk-mode-btn" data-qr-stab="frame">Khung in</button>
+                    <button class="tk-mode-btn" data-qr-stab="export">Logo &amp; Xuất</button>
+                  </div>
                 </div>
 
-                <div class="grid-4">
-                  <label class="field">
-                    <span>Kiểu chấm QR</span>
-                    <select id="tk-qr-dot">
-                      <option value="square">Vuông chuẩn</option>
-                      <option value="rounded" selected>Bo góc hiện đại</option>
-                      <option value="circle">Chấm tròn</option>
-                      <option value="diamond">Kim cương</option>
-                    </select>
-                  </label>
-                  <label class="field">
-                    <span>Kiểu mắt 3 góc</span>
-                    <select id="tk-qr-eye">
-                      <option value="square">Vuông</option>
-                      <option value="rounded" selected>Bo tròn</option>
-                      <option value="circle">Tròn mềm</option>
-                    </select>
-                  </label>
-                  <label class="field">
-                    <span>Mức sửa lỗi</span>
-                    <select id="tk-qr-ecc">
-                      <option value="L">L (7%)</option>
-                      <option value="M" selected>M (15%)</option>
-                      <option value="Q">Q (25%)</option>
-                      <option value="H">H (30% - Logo)</option>
-                    </select>
-                  </label>
-                  <label class="field">
-                    <span>Kích thước &amp; Lề</span>
-                    <div style="display:flex;gap:5px">
-                      <select id="tk-qr-size" style="flex:1">
-                        <option value="512">512px</option>
-                        <option value="1024" selected>1024px</option>
-                        <option value="2048">2048px</option>
-                        <option value="4096">4096px</option>
+                <!-- Subtab A: Colors & Shapes -->
+                <div class="tk-qr-stab-pane" id="tk-qr-stab-colors">
+                  <div class="grid-3">
+                    <label class="field">
+                      <span>Màu chính</span>
+                      <div class="tk-color-row">
+                        <input type="color" id="tk-qr-fg" value="#0f172a" />
+                        <input type="text" id="tk-qr-fg-hex" value="#0f172a" />
+                      </div>
+                    </label>
+                    <label class="field">
+                      <span>Màu Gradient 2</span>
+                      <div class="tk-color-row">
+                        <input type="color" id="tk-qr-fg2" value="#0284c7" />
+                        <input type="text" id="tk-qr-fg2-hex" value="#0284c7" />
+                      </div>
+                    </label>
+                    <label class="field">
+                      <span>Màu nền</span>
+                      <div class="tk-color-row">
+                        <input type="color" id="tk-qr-bg" value="#ffffff" />
+                        <input type="text" id="tk-qr-bg-hex" value="#ffffff" />
+                      </div>
+                    </label>
+                  </div>
+                  <div class="grid-3">
+                    <label class="field">
+                      <span>Chuyển sắc Gradient</span>
+                      <select id="tk-qr-grad">
+                        <option value="none" selected>Đơn sắc</option>
+                        <option value="linear-diag">Chéo (↘)</option>
+                        <option value="linear-vert">Dọc (↓)</option>
+                        <option value="radial">Tỏa tròn</option>
                       </select>
-                      <select id="tk-qr-margin" title="Lề (Margin)" style="width:62px">
-                        <option value="0">Lề 0</option>
-                        <option value="1">Lề 1</option>
-                        <option value="2" selected>Lề 2</option>
-                        <option value="3">Lề 3</option>
-                        <option value="4">Lề 4</option>
-                        <option value="6">Lề 6</option>
+                    </label>
+                    <label class="field">
+                      <span>Kiểu chấm QR</span>
+                      <select id="tk-qr-dot">
+                        <option value="square">Vuông</option>
+                        <option value="rounded" selected>Bo góc</option>
+                        <option value="circle">Chấm tròn</option>
+                        <option value="diamond">Kim cương</option>
                       </select>
-                    </div>
-                  </label>
-                </div>
-
-                <div class="grid-4">
-                  <label class="field">
-                    <span>Khung in có chữ</span>
-                    <select id="tk-qr-frame">
-                      <option value="none" selected>Không khung</option>
-                      <option value="bottom-banner">Banner phía dưới</option>
-                      <option value="top-banner">Banner phía trên</option>
-                      <option value="card-modern">Thẻ bo viền cao cấp</option>
-                    </select>
-                  </label>
-                  <label class="field">
-                    <span>Chữ tiêu đề khung</span>
-                    <input type="text" id="tk-qr-frame-text" placeholder="QUÉT MÃ QR" />
-                  </label>
-                  <label class="field">
-                    <span>Dòng phụ (STK / Wi-Fi)</span>
-                    <input type="text" id="tk-qr-frame-sub" placeholder="Tùy chọn..." />
-                  </label>
-                  <label class="field">
-                    <span>Màu khung</span>
-                    <div class="tk-color-row">
-                      <input type="color" id="tk-qr-frame-color" value="#0284c7" />
-                      <input type="text" id="tk-qr-frame-color-hex" value="#0284c7" />
-                    </div>
-                  </label>
-                </div>
-
-                <div class="tk-toggle-row" style="margin-top:4px">
-                  <label class="checkbox-field">
+                    </label>
+                    <label class="field">
+                      <span>Kiểu mắt 3 góc</span>
+                      <select id="tk-qr-eye">
+                        <option value="square">Vuông</option>
+                        <option value="rounded" selected>Bo tròn</option>
+                        <option value="circle">Tròn mềm</option>
+                      </select>
+                    </label>
+                  </div>
+                  <label class="tk-switch" style="margin-top:2px">
                     <input type="checkbox" id="tk-qr-transparent" />
-                    <span>Nền trong suốt (PNG / SVG)</span>
+                    <span class="tk-switch-track"></span>
+                    <span class="tk-switch-text">Nền trong suốt (cho PNG &amp; SVG)</span>
                   </label>
-                  <div class="tk-logo-picker">
+                </div>
+
+                <!-- Subtab B: Printable Frame -->
+                <div class="tk-qr-stab-pane hidden" id="tk-qr-stab-frame">
+                  <div class="grid-2">
+                    <label class="field">
+                      <span>Kiểu khung in</span>
+                      <select id="tk-qr-frame">
+                        <option value="none" selected>Không dùng khung</option>
+                        <option value="bottom-banner">Banner phía dưới</option>
+                        <option value="top-banner">Banner phía trên</option>
+                        <option value="card-modern">Thẻ bo viền cao cấp</option>
+                      </select>
+                    </label>
+                    <label class="field">
+                      <span>Màu khung</span>
+                      <div class="tk-color-row">
+                        <input type="color" id="tk-qr-frame-color" value="#0284c7" />
+                        <input type="text" id="tk-qr-frame-color-hex" value="#0284c7" />
+                      </div>
+                    </label>
+                  </div>
+                  <div class="grid-2">
+                    <label class="field">
+                      <span>Chữ tiêu đề khung</span>
+                      <input type="text" id="tk-qr-frame-text" placeholder="VD: QUÉT MÃ QR" />
+                    </label>
+                    <label class="field">
+                      <span>Dòng phụ (tùy chọn)</span>
+                      <input type="text" id="tk-qr-frame-sub" placeholder="VD: Tên Wi-Fi hoặc Số TK" />
+                    </label>
+                  </div>
+                </div>
+
+                <!-- Subtab C: Logo & Export Params -->
+                <div class="tk-qr-stab-pane hidden" id="tk-qr-stab-export">
+                  <div class="grid-3">
+                    <label class="field">
+                      <span>Kích thước PNG</span>
+                      <select id="tk-qr-size">
+                        <option value="512">512 × 512 px</option>
+                        <option value="1024" selected>1024 × 1024 px</option>
+                        <option value="2048">2048 × 2048 px</option>
+                        <option value="4096">4096 × 4096 px</option>
+                      </select>
+                    </label>
+                    <label class="field">
+                      <span>Lề (Margin)</span>
+                      <select id="tk-qr-margin">
+                        <option value="0">0 ô</option>
+                        <option value="1">1 ô</option>
+                        <option value="2" selected>2 ô</option>
+                        <option value="3">3 ô</option>
+                        <option value="4">4 ô</option>
+                        <option value="6">6 ô</option>
+                      </select>
+                    </label>
+                    <label class="field">
+                      <span>Mức sửa lỗi</span>
+                      <select id="tk-qr-ecc">
+                        <option value="L">L (7%)</option>
+                        <option value="M" selected>M (15%)</option>
+                        <option value="Q">Q (25%)</option>
+                        <option value="H">H (30% - Logo)</option>
+                      </select>
+                    </label>
+                  </div>
+                  <div class="tk-logo-picker" style="margin-top:4px">
                     <input type="file" id="tk-qr-logo-input" accept="image/*" hidden />
-                    <button class="btn" id="tk-qr-logo-btn" type="button">🖼️ Gắn Logo giữa QR</button>
+                    <button class="btn" id="tk-qr-logo-btn" type="button">+ Gắn Logo giữa mã QR</button>
                     <button class="btn hidden" id="tk-qr-logo-clear" type="button">✕ Bỏ logo</button>
                   </div>
                 </div>
               </div>
             </div>
 
-            <!-- Right Live Preview + Saved History -->
+            <!-- Right FIXED Preview + Compact History (ALWAYS VISIBLE, NEVER CLIPS!) -->
             <div class="tk-qr-right-pro">
               <div class="tk-qr-preview-card">
                 <div class="tk-qr-preview-box-lg" id="tk-qr-preview-box">
                   <img id="tk-qr-preview-img" alt="QR Preview" />
-                  <div class="tk-qr-placeholder" id="tk-qr-placeholder">Nhập nội dung bên trái để xem trước mã QR trực tiếp...</div>
+                  <div class="tk-qr-placeholder" id="tk-qr-placeholder">Nhập nội dung bên trái để tạo mã QR...</div>
                 </div>
                 <div class="tk-qr-meta" id="tk-qr-meta"></div>
                 <div class="tk-qr-actions">
-                  <button class="btn btn-primary" id="tk-qr-dl-png" disabled>⬇️ Tải PNG</button>
-                  <button class="btn" id="tk-qr-dl-svg" disabled>📐 Tải SVG (Vector)</button>
-                  <button class="btn" id="tk-qr-copy" disabled>📋 Sao chép ảnh</button>
-                  <button class="btn" id="tk-qr-save" disabled>💾 Lưu vào HyperDM</button>
+                  <button class="btn btn-primary" id="tk-qr-dl-png" disabled>Tải PNG</button>
+                  <button class="btn" id="tk-qr-dl-svg" disabled>Tải SVG</button>
+                  <button class="btn" id="tk-qr-copy" disabled>Sao chép ảnh</button>
+                  <button class="btn" id="tk-qr-save" disabled>Lưu HyperDM</button>
                 </div>
                 <div class="tk-qr-payload-box hidden" id="tk-qr-payload-box"></div>
               </div>
 
-              <div class="tk-card">
+              <div class="tk-card tk-qr-hist-card">
                 <div class="tk-card-head">
-                  <span class="tk-card-title">🕒 Lịch sử QR đã tạo</span>
+                  <span class="tk-card-title">Lịch sử gần đây</span>
                   <button class="btn-link" id="tk-qr-hist-clear">Xóa</button>
                 </div>
                 <div class="tk-qr-history" id="tk-qr-history">
-                  <div class="tk-queue-empty">Các mã QR bạn tải/lưu sẽ xuất hiện ở đây để mở sửa lại nhanh.</div>
+                  <div class="tk-queue-empty">Các mã QR bạn tải/lưu sẽ hiện ở đây.</div>
                 </div>
               </div>
             </div>
@@ -605,21 +651,26 @@
 
           <!-- QR Submode 2: Built-in QR Scanner / Decoder -->
           <div class="tk-qr-sub-pane hidden" id="tk-qr-sub-decode">
-            <div class="tk-card" style="max-width:760px;margin:0 auto;width:100%">
-              <div class="tk-card-title">📷 Quét &amp; Giải mã QR từ ảnh chụp màn hình / tệp ảnh</div>
+            <div class="tk-card" style="max-width:740px;margin:0 auto;width:100%">
+              <div class="tk-card-head">
+                <span class="tk-card-title">Quét &amp; Giải mã QR từ ảnh / ảnh chụp màn hình</span>
+                <button class="btn" id="tk-qr-dec-back">← Quay lại Tạo mã QR</button>
+              </div>
               <div class="tk-dropzone" id="tk-qr-dec-dropzone">
                 <input type="file" id="tk-qr-dec-input" accept="image/*" hidden />
-                <div class="tk-dz-icon">📷</div>
-                <div class="tk-dz-title">Thả ảnh chứa mã QR vào đây, bấm chọn hoặc dán trực tiếp (<code>Ctrl+V</code>)</div>
-                <div class="tk-dz-sub">Tự nhận diện Link, mật khẩu Wi-Fi, Danh thiếp vCard, mã VietQR ngân hàng &amp; Văn bản</div>
+                <div class="tk-empty-circle" style="margin:0 auto 8px">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7V5a2 2 0 012-2h2M17 3h2a2 2 0 012 2v2M21 17v2a2 2 0 01-2 2h-2M7 21H5a2 2 0 01-2-2v-2"/><rect x="7" y="7" width="10" height="10" rx="1"/></svg>
+                </div>
+                <div class="tk-dz-title">Thả ảnh mã QR vào đây, bấm chọn hoặc dán trực tiếp (<code>Ctrl+V</code>)</div>
+                <div class="tk-dz-sub">Tự nhận diện Link, Wi-Fi, Danh thiếp vCard, VietQR &amp; Văn bản</div>
               </div>
               <div class="tk-dec-result hidden" id="tk-qr-dec-result">
                 <div class="tk-dec-badge" id="tk-qr-dec-kind"></div>
                 <pre class="tk-dec-text" id="tk-qr-dec-text"></pre>
                 <div class="tk-batch-actions">
-                  <button class="btn btn-primary" id="tk-qr-dec-copy">📋 Sao chép nội dung</button>
-                  <button class="btn hidden" id="tk-qr-dec-download-link">⚡ Gửi link sang HyperDM tải ngay</button>
-                  <button class="btn" id="tk-qr-dec-edit">✏️ Nạp vào trình tạo QR để sửa</button>
+                  <button class="btn btn-primary" id="tk-qr-dec-copy">Sao chép nội dung</button>
+                  <button class="btn hidden" id="tk-qr-dec-download-link">⚡ Gửi link tải qua HyperDM</button>
+                  <button class="btn" id="tk-qr-dec-edit">Mở sửa trong Tạo QR</button>
                 </div>
               </div>
             </div>
@@ -627,63 +678,68 @@
 
           <!-- QR Submode 3: Batch QR Generator -->
           <div class="tk-qr-sub-pane hidden" id="tk-qr-sub-batch">
-            <div class="tk-card" style="max-width:760px;margin:0 auto;width:100%">
-              <div class="tk-card-title">📦 Tạo hàng loạt nhiều mã QR cùng lúc (Xuất 1 tệp ZIP)</div>
-              <div class="tk-hint">Dùng đúng màu sắc, Gradient, logo &amp; khung in bạn đã thiết kế ở tab Tạo mã QR. Nhập mỗi dòng 1 đường link/nội dung hoặc theo dạng <code>TênFile | Nội dung</code> (tên file cũng làm chữ trên khung nếu có khung).</div>
+            <div class="tk-card" style="max-width:740px;margin:0 auto;width:100%">
+              <div class="tk-card-head">
+                <span class="tk-card-title">Tạo hàng loạt nhiều mã QR (Xuất 1 tệp ZIP)</span>
+                <button class="btn" id="tk-qr-batch-back">← Quay lại Tạo mã QR</button>
+              </div>
+              <div class="tk-hint">Áp dụng đúng màu sắc, Gradient, logo &amp; khung bạn đã chọn ở tab Tạo mã. Mỗi dòng 1 link/nội dung hoặc dạng <code>TênFile | Nội dung</code>.</div>
               <label class="field">
-                <span>Danh sách nội dung (mỗi dòng 1 mã QR)</span>
+                <span>Danh sách nội dung</span>
                 <textarea id="tk-qr-batch-lines" rows="8" placeholder="Ban_01 | https://menu.quancafe.vn/ban-1&#10;Ban_02 | https://menu.quancafe.vn/ban-2&#10;Trang_Chu | https://github.com/longcode2007/HyperDM"></textarea>
               </label>
               <div class="tk-batch-bar">
                 <label class="field" style="flex-direction:row;align-items:center;gap:8px;margin:0">
-                  <span>Định dạng trong ZIP:</span>
+                  <span>Định dạng:</span>
                   <select id="tk-qr-batch-fmt" style="width:120px">
                     <option value="png" selected>PNG sắc nét</option>
                     <option value="svg">SVG Vector</option>
                   </select>
                 </label>
-                <button class="btn btn-primary" id="tk-qr-batch-run">📦 Tạo hàng loạt &amp; Tải ZIP</button>
+                <button class="btn btn-primary" id="tk-qr-batch-run">Tạo hàng loạt &amp; Tải ZIP</button>
               </div>
             </div>
           </div>
         </div>
 
         <!-- ================================================================
-             WORKSPACE 3: SMART IMAGE COMPRESSOR PRO (WITH BEFORE/AFTER SLIDER)
+             WORKSPACE 3: SMART IMAGE COMPRESSOR (COMPACT 3x2 PRESETS + SLIDER)
              ================================================================ -->
         <div class="tk-ws-pane hidden" id="tk-pane-compress">
           <div class="tk-studio-grid">
-            <!-- Left Controls & Queue -->
+            <!-- Left Controls & Queue (Independent Smooth Scroll) -->
             <div class="tk-rail">
               <div class="tk-dropzone-compact" id="tk-cmp-dropzone">
                 <input type="file" id="tk-cmp-file-input" accept="image/*" multiple hidden />
                 <div class="tk-dz-row">
-                  <span class="tk-dz-ico">🗜️</span>
-                  <div>
+                  <div class="tk-dz-svg">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+                  </div>
+                  <div class="tk-dz-copy">
                     <div class="tk-dz-title">Thả nhiều ảnh, bấm chọn hoặc dán <code>Ctrl+V</code></div>
-                    <div class="tk-dz-sub">Tự xóa EXIF/GPS/C2PA • Nén chuẩn theo dung lượng KB mục tiêu</div>
+                    <div class="tk-dz-sub">Tự xóa EXIF/C2PA • Nén chuẩn theo KB mục tiêu</div>
                   </div>
                 </div>
               </div>
 
               <div class="tk-card">
-                <div class="tk-card-title">⚡ Mẫu nén nhanh (6 Presets)</div>
-                <div class="tk-presets" id="tk-cmp-presets">
-                  <button class="tk-pill active" data-cmp-preset="website">🌐 Website</button>
-                  <button class="tk-pill" data-cmp-preset="social">💬 Zalo / FB</button>
-                  <button class="tk-pill" data-cmp-preset="email">📧 Email ≤300KB</button>
-                  <button class="tk-pill" data-cmp-preset="shopee">🛒 Shopee 1:1</button>
-                  <button class="tk-pill" data-cmp-preset="doc">🪪 Hồ sơ ≤200KB</button>
-                  <button class="tk-pill" data-cmp-preset="tiny">⚡ Siêu nhẹ ≤100KB</button>
+                <div class="tk-card-title">Mẫu nén nhanh</div>
+                <div class="tk-presets-grid" id="tk-cmp-presets">
+                  <button class="tk-pill active" data-cmp-preset="website">Website</button>
+                  <button class="tk-pill" data-cmp-preset="social">Zalo / FB</button>
+                  <button class="tk-pill" data-cmp-preset="email">Email 300KB</button>
+                  <button class="tk-pill" data-cmp-preset="shopee">Shopee 1:1</button>
+                  <button class="tk-pill" data-cmp-preset="doc">Hồ sơ 200KB</button>
+                  <button class="tk-pill" data-cmp-preset="tiny">Nhẹ 100KB</button>
                 </div>
 
                 <div class="grid-2">
                   <label class="field">
                     <span>Định dạng</span>
                     <select id="tk-cmp-fmt">
-                      <option value="webp" selected>WebP (nhẹ &amp; trong suốt)</option>
-                      <option value="jpg">JPG (phổ biến nhất)</option>
-                      <option value="png">PNG (nén giữ nền)</option>
+                      <option value="webp" selected>WebP</option>
+                      <option value="jpg">JPG</option>
+                      <option value="png">PNG</option>
                     </select>
                   </label>
                   <label class="field">
@@ -703,37 +759,41 @@
                   </label>
                 </div>
 
-                <label class="field">
-                  <span>Chất lượng: <strong id="tk-cmp-q-val">80</strong></span>
-                  <input type="range" id="tk-cmp-q" min="10" max="100" value="80" />
-                </label>
-
-                <div class="grid-2">
+                <div class="grid-2" style="align-items:end">
                   <label class="field">
-                    <span>Giới hạn tối đa (KB)</span>
-                    <input type="number" id="tk-cmp-maxkb" min="10" step="10" placeholder="Không giới hạn" />
+                    <span>Chất lượng: <strong id="tk-cmp-q-val">80</strong></span>
+                    <input type="range" id="tk-cmp-q" min="10" max="100" value="80" />
                   </label>
                   <label class="field">
-                    <span>Khung vuông 1:1 (TMĐT)</span>
-                    <select id="tk-cmp-square">
-                      <option value="none" selected>Giữ tỉ lệ gốc</option>
-                      <option value="pad">Đệm trắng vuông 1:1</option>
-                      <option value="crop">Cắt giữa vuông 1:1</option>
-                    </select>
+                    <span>Tối đa (KB)</span>
+                    <input type="number" id="tk-cmp-maxkb" min="10" step="10" placeholder="Không giới hạn" />
                   </label>
                 </div>
 
-                <label class="field">
-                  <span>Tiền tố tên file (tùy chọn)</span>
-                  <input type="text" id="tk-cmp-prefix" placeholder="VD: sp_ hoặc web_" />
-                </label>
+                <details class="tk-more-opts">
+                  <summary>Tùy chọn nâng cao (Khung vuông 1:1, Tiền tố tên file)</summary>
+                  <div class="grid-2" style="margin-top:8px">
+                    <label class="field">
+                      <span>Khung vuông 1:1</span>
+                      <select id="tk-cmp-square">
+                        <option value="none" selected>Tỉ lệ gốc</option>
+                        <option value="pad">Đệm trắng 1:1</option>
+                        <option value="crop">Cắt giữa 1:1</option>
+                      </select>
+                    </label>
+                    <label class="field">
+                      <span>Tiền tố tên file</span>
+                      <input type="text" id="tk-cmp-prefix" placeholder="VD: sp_" />
+                    </label>
+                  </div>
+                </details>
 
                 <button class="btn btn-accent-soft hidden" id="tk-cmp-recompress" style="width:100%;justify-content:center">
                   ↻ Nén lại tất cả theo cấu hình trên
                 </button>
               </div>
 
-              <!-- Queue & Total Savings -->
+              <!-- Queue & Total Savings (Always Visible Above the Fold!) -->
               <div class="tk-card tk-queue-card">
                 <div class="tk-card-head">
                   <span class="tk-card-title" id="tk-cmp-summary">Danh sách nén (0)</span>
@@ -743,11 +803,11 @@
                   <div class="tk-savings-fill" id="tk-cmp-savings-fill" style="width:0%"></div>
                 </div>
                 <div class="tk-queue-list" id="tk-cmp-queue">
-                  <div class="tk-queue-empty">Thả nhiều ảnh vào đây để nén tức thì và kéo thanh so sánh độ nét bên phải!</div>
+                  <div class="tk-queue-empty">Thả ảnh vào để nén ngay và kéo thanh so sánh độ nét.</div>
                 </div>
                 <div class="tk-queue-footer hidden" id="tk-cmp-batch-bar">
-                  <button class="btn btn-primary" id="tk-cmp-zip-all">📦 Tải tất cả (.ZIP)</button>
-                  <button class="btn" id="tk-cmp-save-all">💾 Lưu vào HyperDM</button>
+                  <button class="btn btn-primary" id="tk-cmp-zip-all">Tải tất cả (.ZIP)</button>
+                  <button class="btn" id="tk-cmp-save-all">Lưu HyperDM</button>
                 </div>
               </div>
             </div>
@@ -755,19 +815,25 @@
             <!-- Right Interactive Before/After Stage -->
             <div class="tk-stage-col">
               <div class="tk-stage-toolbar">
-                <div class="tk-card-title" style="margin:0">🔍 Soi độ nét Trước / Sau (Kéo thanh giữa sang trái/phải)</div>
+                <div class="tk-card-title" style="margin:0">So sánh độ nét Trước / Sau (kéo thanh giữa)</div>
                 <div class="tk-insp-actions hidden" id="tk-cmp-stage-actions">
-                  <button class="btn" id="tk-cmp-save-one">💾 Lưu vào HyperDM</button>
-                  <button class="btn btn-primary" id="tk-cmp-dl-one">⬇️ Tải ảnh đã nén</button>
+                  <button class="btn" id="tk-cmp-save-one">Lưu HyperDM</button>
+                  <button class="btn btn-primary" id="tk-cmp-dl-one">Tải ảnh đã nén</button>
                 </div>
               </div>
 
               <div class="tk-stage-canvas-box" id="tk-cmp-stage-box">
                 <div class="tk-stage-empty" id="tk-cmp-stage-empty">
-                  <div style="font-size:36px;margin-bottom:8px">🗜️🔍</div>
-                  <div style="font-weight:700;font-size:15px">So sánh trực quan Ảnh gốc vs Ảnh sau nén</div>
-                  <div style="color:var(--muted);font-size:12.5px;max-width:420px;margin-top:4px">
-                    Chọn mẫu nén phù hợp (Website, Zalo/FB, Email, Shopee 1:1...) và thả ảnh vào bên trái để xem ngay tỷ lệ giảm dung lượng và kéo thanh so sánh độ nét!
+                  <div class="tk-empty-circle">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+                  </div>
+                  <div class="tk-empty-title">Nén ảnh siêu gọn &amp; Soi độ nét trực tiếp</div>
+                  <div class="tk-empty-desc">
+                    Chọn mẫu nén (Website, Zalo/FB, Email, Shopee 1:1...) và thêm ảnh để xem tỷ lệ giảm dung lượng ngay lập tức.
+                  </div>
+                  <div class="tk-empty-actions">
+                    <button class="btn btn-primary" id="tk-cmp-quick-pick">+ Chọn ảnh từ máy</button>
+                    <button class="btn" id="tk-cmp-quick-recent">Ảnh vừa tải HyperDM</button>
                   </div>
                 </div>
 
@@ -1431,7 +1497,7 @@
   </div>
 
   <div class="toast-container" id="toasts"></div>
-  <script src="/static/app.js"></script>
-  <script src="/static/toolkit.js"></script>
+  <script src="/static/app.js?v=171"></script>
+  <script src="/static/toolkit.js?v=171"></script>
 </body>
 </html>
