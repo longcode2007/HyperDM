@@ -1596,8 +1596,75 @@
         $("tr-detected-pill").textContent = `📱 Thiết bị: ${dev.device_lang_name}${dev.asr_available ? " • Whisper AI" : ""}`;
       }
       trLangsLoaded = true;
+      loadStudioLlmConfig();
     } catch {}
   }
+
+  async function loadStudioLlmConfig() {
+    try {
+      const r = await fetch("/api/translate/llm-config");
+      if (!r.ok) return;
+      const d = await r.json();
+      const c = d.config || {};
+      if ($("tr-llm-enabled")) $("tr-llm-enabled").checked = !!c.enabled;
+      if ($("tr-llm-provider")) $("tr-llm-provider").value = c.provider || "ollama";
+      if ($("tr-llm-model")) $("tr-llm-model").value = c.model || "qwen2.5:7b";
+      if ($("tr-llm-base")) $("tr-llm-base").value = c.api_base || "http://127.0.0.1:11434/v1";
+      if ($("tr-llm-key")) $("tr-llm-key").value = c.api_key || "";
+      if ($("tr-style") && c.default_style) $("tr-style").value = c.default_style;
+    } catch {}
+  }
+
+  function collectStudioLlmPayload() {
+    return {
+      enabled: !!$("tr-llm-enabled")?.checked,
+      provider: $("tr-llm-provider")?.value || "ollama",
+      model: ($("tr-llm-model")?.value || "").trim(),
+      api_base: ($("tr-llm-base")?.value || "").trim(),
+      api_key: ($("tr-llm-key")?.value || "").trim(),
+      default_style: $("tr-style")?.value || "auto",
+    };
+  }
+
+  $("tr-llm-save")?.addEventListener("click", async () => {
+    try {
+      const r = await fetch("/api/translate/llm-config", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(collectStudioLlmPayload()),
+      });
+      if (r.ok) {
+        $("tr-llm-status").textContent = "✅ Đã lưu cấu hình dịch ngữ cảnh LLM!";
+        tkToast("✅ Đã lưu cấu hình LLM dịch ngữ cảnh!", "success");
+      }
+    } catch (e) {
+      tkToast(e.message, "error");
+    }
+  });
+
+  $("tr-llm-test")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    $("tr-llm-status").textContent = "⏳ Đang gửi câu mẫu kiểm tra kết nối LLM...";
+    try {
+      const r = await fetch("/api/translate/llm-test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(collectStudioLlmPayload()),
+      });
+      const d = await r.json();
+      if (d.ok) {
+        $("tr-llm-status").textContent = `✅ Kết nối thành công (${d.provider}/${d.model}): "${d.sample_translated}"`;
+        tkToast("✅ Kết nối LLM thành công!", "success");
+      } else {
+        $("tr-llm-status").textContent = `❌ ${d.error || "Chưa kết nối được"}`;
+      }
+    } catch (err) {
+      $("tr-llm-status").textContent = `❌ ${err.message}`;
+    } finally {
+      btn.disabled = false;
+    }
+  });
 
   async function runStudioTranslate() {
     const text = ($("tr-input").value || "").trim();
@@ -1606,7 +1673,12 @@
       const r = await fetch("/api/translate/text", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, source_lang: $("tr-src-lang").value, target_lang: $("tr-tgt-lang").value }),
+        body: JSON.stringify({
+          text,
+          source_lang: $("tr-src-lang").value,
+          target_lang: $("tr-tgt-lang").value,
+          style: $("tr-style")?.value || "auto",
+        }),
       });
       const d = await r.json();
       if (!r.ok) throw new Error(d.detail || "Lỗi dịch");
@@ -1669,7 +1741,7 @@
       const r = await fetch("/api/translate/video-captions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url, target_lang: $("tr-tgt-lang").value || "device" }),
+        body: JSON.stringify({ url, target_lang: $("tr-tgt-lang").value || "device", style: $("tr-style")?.value || "auto" }),
       });
       const d = await r.json();
       if (!r.ok) throw new Error(d.detail || "Không trích được phụ đề/âm thanh");

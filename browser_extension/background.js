@@ -858,6 +858,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             auto_match_gender: msg.auto_match_gender !== false,
             mute_during_music: msg.mute_during_music !== false,
             prev_gender: msg.prev_gender || "",
+            style: msg.style || "auto",
+            title: msg.title || "",
             include_tts: msg.include_tts !== false,
             previous_text: msg.previous_text || "",
             browser_locale: msg.browser_locale || "",
@@ -927,6 +929,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         region: msg.region,
         autoMatchGender: msg.autoMatchGender,
         muteDuringMusic: msg.muteDuringMusic,
+        style: msg.style,
       },
       () => { void chrome.runtime.lastError; sendResponse({ ok: true }); }
     );
@@ -974,7 +977,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           const r = await fetch(`${baseUrl(cfg.port)}/api/translate/batch`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ texts: msg.texts || [], target_lang: effLang }),
+            body: JSON.stringify({
+              texts: msg.texts || [],
+              target_lang: effLang,
+              style: msg.style || "auto",
+              title: msg.title || "",
+              prev_lines: msg.prev_lines || [],
+            }),
           });
           if (r.ok) return sendResponse({ ok: true, ...(await r.json()) });
         } catch {}
@@ -1083,6 +1092,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             url: msg.url || "",
             stream_url: streamUrl,
             target_lang: effLang,
+            region: msg.region || "bac",
+            style: msg.style || "auto",
             browser_locale: msg.browser_locale || "",
           }),
         });

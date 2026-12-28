@@ -875,6 +875,7 @@
     voiceEngine: "auto",  // "auto" (VieNeu 48kHz VN) | "edge" (Edge Neural) | "native_fast" (0.5s Google)
     voiceName: "Trúc Ly", // Authentic VieNeu-TTS 48kHz Vietnamese voice preset
     voiceRegion: "bac",   // "bac" | "nam" | "trung" when auto-matching Male/Female speakers
+    trStyle: "auto",      // "auto" | "dialogue" | "tech" | "lyrics" | "news"
     muteDuringMusic: true,// Automatically stay silent during singing/music so original song plays untouched!
     autoMatchGender: true,// Automatically match Male vs Female speaker voices from video audio pitch!
     dubVol: 1.0,          // 0.0 .. 1.0
@@ -1009,6 +1010,16 @@
           </select>
         </div>
         <div class="htr-mx-row">
+          <span>🎭 Phong cách dịch:</span>
+          <select id="htr-mx-style" style="flex:1;background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:6px;padding:3px 6px;font-size:11px">
+            <option value="auto" selected>🧠 Tự động theo ngữ cảnh</option>
+            <option value="dialogue">💬 Hội thoại / Phim / Vlog</option>
+            <option value="tech">💻 Review / Công nghệ</option>
+            <option value="lyrics">🎵 Lời bài hát / Thơ</option>
+            <option value="news">📰 Tin tức / Tài liệu</option>
+          </select>
+        </div>
+        <div class="htr-mx-row">
           <span>🗺️ Vùng khớp giọng:</span>
           <select id="htr-mx-region" style="flex:1;background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:6px;padding:3px 6px;font-size:11px">
             <option value="bac" selected>Miền Bắc (Trúc Ly / Hải Đăng)</option>
@@ -1066,11 +1077,16 @@
           safeMsg({
             type: "HYPERTR_SET_TAB_VOICE",
             region: mixer.voiceRegion,
+            style: mixer.trStyle,
             autoMatchGender: mixer.autoMatchGender,
             muteDuringMusic: mixer.muteDuringMusic,
           });
         }
       };
+      vidMixerEl.querySelector("#htr-mx-style")?.addEventListener("change", (e) => {
+        mixer.trStyle = e.target.value;
+        pushCtxOptsToOffscreen();
+      });
       vidMixerEl.querySelector("#htr-mx-region")?.addEventListener("change", (e) => {
         mixer.voiceRegion = e.target.value;
         pushCtxOptsToOffscreen();
@@ -1276,7 +1292,17 @@
       new Promise((resolve) => {
         const slice = stitched.slice(fromIdx, toIdx);
         if (!slice.length) return resolve();
-        safeMsg({ type: "HYPERTR_BATCH", texts: slice.map((c) => c.orig), target_lang: tgtLang }, (res) => {
+        const prev = stitched.slice(Math.max(0, fromIdx - 2), fromIdx).map((c) => c.orig);
+        safeMsg(
+          {
+            type: "HYPERTR_BATCH",
+            texts: slice.map((c) => c.orig),
+            target_lang: tgtLang,
+            style: mixer.trStyle,
+            title: document.title || "",
+            prev_lines: prev,
+          },
+          (res) => {
           if (res?.ok && Array.isArray(res.items)) {
             res.items.forEach((it, idx) => {
               if (it?.translated) slice[idx].translated = it.translated;
@@ -1484,6 +1510,8 @@
         url: location.href,
         stream_url: directSrc,
         target_lang: tgt,
+        region: mixer.voiceRegion,
+        style: mixer.trStyle,
         browser_locale: navigator.languages ? navigator.languages.join(",") : navigator.language,
       },
       (res) => {

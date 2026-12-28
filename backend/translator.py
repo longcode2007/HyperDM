@@ -31,6 +31,17 @@ from .audio_context import (
     detect_text_music_hint,
     pick_contextual_voice,
 )
+from .context_translator import (
+    STYLE_LABELS,
+    detect_content_style,
+    load_llm_config,
+    polish_natural_vietnamese,
+    protect_terminology,
+    restore_terminology,
+    save_llm_config,
+    test_llm_connection,
+    translate_lines_via_llm,
+)
 from .config import DATA_DIR, get_ffmpeg_path, sanitize_filename
 
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
@@ -348,11 +359,14 @@ async def translate_text(
     target_lang: str = "device",
     source_lang: str = "auto",
     browser_locale: Optional[str] = None,
+    style: str = "auto",
+    title: str = "",
 ) -> dict[str, Any]:
-    """Translate text across 100+ world languages using a resilient 3-engine cascade (Clients5 -> GTX -> MyMemory)."""
+    """Translate text across 100+ world languages with context-aware natural phrasing & terminology shield."""
     clean = (text or "").strip()
     tgt = resolve_target_lang(target_lang, browser_locale=browser_locale)
     src = normalize_lang_code(source_lang)
+    eff_style = style if style in ("dialogue", "tech", "lyrics", "news") else detect_content_style([clean], title=title)
 
     if not clean:
         return {
@@ -448,6 +462,10 @@ async def translate_text(
     if not translated:
         translated = clean
 
+    # Naturalize Vietnamese phrasing (strip stiff "AI-ese" phrasing while preserving protected terms!)
+    if tgt == "vi" and normalize_lang_code(detected) != "vi":
+        translated = polish_natural_vietnamese(translated, orig=clean, style=eff_style)
+
     _cache_put(cache_key, (translated, detected))
     return {
         "original": clean,
@@ -456,6 +474,7 @@ async def translate_text(
         "detected_name": get_lang_label(detected),
         "target_lang": tgt,
         "target_name": get_lang_label(tgt),
+        "style": eff_style,
         "same_language": normalize_lang_code(detected) == tgt,
     }
 
@@ -464,12 +483,24 @@ async def translate_batch(
     texts: list[str],
     target_lang: str = "device",
     source_lang: str = "auto",
+    style: str = "auto",
+    title: str = "",
+    prev_lines: Optional[list[str]] = None,
+    audio_contexts: Optional[list[str]] = None,
 ) -> dict[str, Any]:
-    """Translate multiple snippets in minimal batched requests (for web pages, comments, video captions)."""
+    """
+    Context-aware batch translation (Step 3):
+    - Auto-detects content style (dialogue / tech / lyrics / news)
+    - Tier A: Optional Pro LLM context-window batching (Ollama / Gemini / OpenAI-compat) when enabled
+    - Tier B: Terminology-shielded batched translation + natural spoken Vietnamese polisher!
+    """
     tgt = resolve_target_lang(target_lang)
     src = normalize_lang_code(source_lang)
     if not texts:
-        return {"items": [], "target_lang": tgt}
+        return {"items": [], "target_lang": tgt, "style": "dialogue"}
+
+    eff_style = style if style in ("dialogue", "tech", "lyrics", "news") else detect_content_style(texts, title=title, audio_contexts=audio_contexts)
+    tgt_name = get_lang_label(tgt)
 
     results: list[Optional[dict[str, Any]]] = [None] * len(texts)
     pending_indices: list[int] = []
@@ -479,20 +510,49 @@ async def translate_batch(
         if not clean:
             results[i] = {"original": "", "translated": "", "detected_lang": tgt}
             continue
-        cached = _cache_get((src, tgt, clean))
+        cached = _cache_get((src, f"{tgt}:{eff_style}", clean))
         if cached:
             results[i] = {"original": clean, "translated": cached[0], "detected_lang": cached[1]}
         else:
             pending_indices.append(i)
 
-    # Group pending texts into ~2800-char batches using a distinct delimiter
+    # Tier A: Try optional LLM Context-Window Batch Translator (up to 12 lines per window, zero "AI-ese"!)
+    llm_cfg = load_llm_config()
+    if pending_indices and llm_cfg.get("enabled"):
+        still_pending: list[int] = []
+        rolling_prev = list(prev_lines or [])[-2:]
+        for w_start in range(0, len(pending_indices), 12):
+            w_idx = pending_indices[w_start : w_start + 12]
+            w_lines = [texts[i].strip() for i in w_idx]
+            llm_out = await translate_lines_via_llm(
+                w_lines,
+                target_lang=tgt,
+                target_name=tgt_name,
+                style=eff_style,
+                title=title,
+                prev_lines=rolling_prev,
+                llm_cfg=llm_cfg,
+            )
+            if llm_out and len(llm_out) == len(w_idx):
+                for idx, tr_line in zip(w_idx, llm_out):
+                    orig = texts[idx].strip()
+                    det = _detect_script_lang(orig) or (src if src != "auto" else "en")
+                    final_tr = polish_natural_vietnamese(tr_line, orig=orig, style=eff_style) if tgt == "vi" else tr_line
+                    _cache_put((src, f"{tgt}:{eff_style}", orig), (final_tr, det))
+                    results[idx] = {"original": orig, "translated": final_tr, "detected_lang": det}
+                rolling_prev = w_lines[-2:]
+            else:
+                still_pending.extend(w_idx)
+        pending_indices = still_pending
+
+    # Tier B: Free Zero-Key Context-Batched Translation + Terminology Shield + Natural Vietnamese Polisher!
     DELIM = "\n⟪HDM_SEP⟫\n"
     batch_groups: list[list[int]] = []
     cur_group: list[int] = []
     cur_len = 0
     for idx in pending_indices:
         tlen = len(texts[idx].strip())
-        if cur_group and (cur_len + tlen > 2600 or len(cur_group) >= 18):
+        if cur_group and (cur_len + tlen > 2500 or len(cur_group) >= 16):
             batch_groups.append(cur_group)
             cur_group = []
             cur_len = 0
@@ -504,22 +564,31 @@ async def translate_batch(
     for group in batch_groups:
         if len(group) == 1:
             idx = group[0]
-            res = await translate_text(texts[idx], target_lang=tgt, source_lang=src)
-            results[idx] = {"original": res["original"], "translated": res["translated"], "detected_lang": res["detected_lang"]}
+            orig = texts[idx].strip()
+            shielded, tmap = protect_terminology(orig) if eff_style == "tech" else (orig, {})
+            res = await translate_text(shielded, target_lang=tgt, source_lang=src, style=eff_style, title=title)
+            final_tr = restore_terminology(res["translated"], tmap)
+            if tgt == "vi" and normalize_lang_code(res["detected_lang"]) != "vi":
+                final_tr = polish_natural_vietnamese(final_tr, orig=orig, style=eff_style)
+            _cache_put((src, f"{tgt}:{eff_style}", orig), (final_tr, res["detected_lang"]))
+            results[idx] = {"original": orig, "translated": final_tr, "detected_lang": res["detected_lang"]}
             continue
 
-        joined = DELIM.join(texts[i].strip() for i in group)
-        res = await translate_text(joined, target_lang=tgt, source_lang=src)
-        parts = re.split(r"\s*⟪\s*HDM_SEP\s*⟫\s*", res["translated"])
+        raw_joined = DELIM.join(texts[i].strip() for i in group)
+        shielded, tmap = protect_terminology(raw_joined) if eff_style == "tech" else (raw_joined, {})
+        res = await translate_text(shielded, target_lang=tgt, source_lang=src, style=eff_style, title=title)
+        restored = restore_terminology(res["translated"], tmap)
+        parts = re.split(r"\s*⟪\s*HDM_SEP\s*⟫\s*", restored)
         if len(parts) == len(group):
             for idx, tr_part in zip(group, parts):
                 orig = texts[idx].strip()
                 tr_clean = tr_part.strip() or orig
-                _cache_put((src, tgt, orig), (tr_clean, res["detected_lang"]))
+                if tgt == "vi" and normalize_lang_code(res["detected_lang"]) != "vi":
+                    tr_clean = polish_natural_vietnamese(tr_clean, orig=orig, style=eff_style)
+                _cache_put((src, f"{tgt}:{eff_style}", orig), (tr_clean, res["detected_lang"]))
                 results[idx] = {"original": orig, "translated": tr_clean, "detected_lang": res["detected_lang"]}
         else:
-            # Safe individual fallback if delimiter got altered
-            tasks = [translate_text(texts[i], target_lang=tgt, source_lang=src) for i in group]
+            tasks = [translate_text(texts[i], target_lang=tgt, source_lang=src, style=eff_style, title=title) for i in group]
             sub_res = await asyncio.gather(*tasks, return_exceptions=True)
             for idx, sr in zip(group, sub_res):
                 if isinstance(sr, dict):
@@ -528,7 +597,7 @@ async def translate_batch(
                     orig = texts[idx].strip()
                     results[idx] = {"original": orig, "translated": orig, "detected_lang": tgt}
 
-    return {"items": results, "target_lang": tgt, "target_name": get_lang_label(tgt)}
+    return {"items": results, "target_lang": tgt, "target_name": tgt_name, "style": eff_style, "llm_used": bool(llm_cfg.get("enabled"))}
 
 
 async def smart_chat_translate(
@@ -1148,6 +1217,8 @@ async def transcribe_and_translate_audio_chunk(
     auto_match_gender: bool = True,
     mute_during_music: bool = True,
     prev_gender: Optional[str] = None,
+    style: str = "auto",
+    title: str = "",
 ) -> dict[str, Any]:
     """
     Real-Time Video Audio Speech Recognition + Audio Context Analysis (Music/Singing vs Male/Female Speech)
@@ -1198,14 +1269,24 @@ async def transcribe_and_translate_audio_chunk(
         det = normalize_lang_code(script_hint)
 
     same_lang = normalize_lang_code(det) == normalize_lang_code(tgt)
+    eff_style = "lyrics" if ctx["context"] in ("singing", "music") else style
     if same_lang:
         translated = orig
     else:
         src_for_tr = det if (det != "auto" and asr["confidence"] >= 0.75) else "auto"
-        tr = await translate_text(orig, target_lang=tgt, source_lang=src_for_tr)
-        translated = tr["translated"]
-        if tr.get("detected_lang") and tr["detected_lang"] != "auto":
-            det = normalize_lang_code(tr["detected_lang"])
+        tr_b = await translate_batch(
+            [orig],
+            target_lang=tgt,
+            source_lang=src_for_tr,
+            style=eff_style,
+            title=title,
+            prev_lines=[previous_text] if previous_text else None,
+            audio_contexts=[ctx["context"]],
+        )
+        tr0 = (tr_b.get("items") or [{}])[0] or {}
+        translated = tr0.get("translated") or orig
+        if tr0.get("detected_lang") and tr0["detected_lang"] != "auto":
+            det = normalize_lang_code(tr0["detected_lang"])
             same_lang = det == normalize_lang_code(tgt)
 
     skip_dub = bool(ctx["skip_dub"] and mute_during_music)
@@ -1263,6 +1344,7 @@ async def extract_and_translate_video_captions(
     max_asr_seconds: int = 180,
     browser_locale: Optional[str] = None,
     region: str = "bac",
+    style: str = "auto",
 ) -> dict[str, Any]:
     """
     Extract captions from YouTube/TikTok/Facebook/Vimeo/etc. AND automatically fall back to
@@ -1414,7 +1496,14 @@ async def extract_and_translate_video_captions(
         for c in cues:
             c["translated"] = c["orig"]
     else:
-        tr = await translate_batch([c["orig"] for c in cues], target_lang=tgt, source_lang="auto")
+        tr = await translate_batch(
+            [c["orig"] for c in cues],
+            target_lang=tgt,
+            source_lang="auto",
+            style=style,
+            title=title,
+            audio_contexts=[c.get("context", "speech") for c in cues],
+        )
         for c, item in zip(cues, tr["items"]):
             c["translated"] = item["translated"] if item else c["orig"]
 

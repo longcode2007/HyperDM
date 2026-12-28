@@ -1075,6 +1075,16 @@
                   </label>
                 </div>
                 <label class="field">
+                  <span>🎭 Phong cách dịch ngữ cảnh (chống văn phong máy)</span>
+                  <select id="tr-style">
+                    <option value="auto" selected>🧠 Tự động nhận diện ngữ cảnh</option>
+                    <option value="dialogue">💬 Hội thoại / Phim / Vlog tự nhiên</option>
+                    <option value="tech">💻 Review / Công nghệ / Giữ thuật ngữ chuẩn</option>
+                    <option value="lyrics">🎵 Lời bài hát / Thơ giàu cảm xúc</option>
+                    <option value="news">📰 Tin tức / Báo chí / Học thuật</option>
+                  </select>
+                </label>
+                <label class="field">
                   <span>Nội dung gốc (bất kỳ ngôn ngữ nào trên thế giới)</span>
                   <textarea id="tr-input" rows="4" placeholder="Nhập hoặc dán đoạn văn bản, tin nhắn từ người nước ngoài..."></textarea>
                 </label>
@@ -1105,6 +1115,45 @@
                   <button class="btn btn-primary" id="tr-btn-dub" style="flex:1;justify-content:center">🎙️ Xuất Video Lồng Tiếng MP4</button>
                 </div>
                 <div class="tk-hint" id="tr-vid-status"></div>
+                <details style="margin-top:8px;border-top:1px dashed var(--border);padding-top:8px">
+                  <summary style="cursor:pointer;font-size:12px;font-weight:600;color:var(--accent)">🧠 Kết nối LLM dịch ngữ cảnh Pro (Tùy chọn: Ollama cục bộ / Gemini / OpenAI / Groq)</summary>
+                  <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
+                    <label class="tk-switch">
+                      <input type="checkbox" id="tr-llm-enabled" />
+                      <span class="tk-switch-track"></span>
+                      <span class="tk-switch-text"><strong>Bật dịch ngữ cảnh LLM</strong> (mặc định dùng bộ dịch miễn phí + khử văn phong máy)</span>
+                    </label>
+                    <div class="grid-2">
+                      <label class="field">
+                        <span>Nhà cung cấp</span>
+                        <select id="tr-llm-provider">
+                          <option value="ollama">Ollama cục bộ (Miễn phí)</option>
+                          <option value="gemini">Google Gemini API</option>
+                          <option value="openai_compat">OpenAI / OpenRouter / Groq / DeepSeek</option>
+                        </select>
+                      </label>
+                      <label class="field">
+                        <span>Tên Model</span>
+                        <input type="text" id="tr-llm-model" placeholder="qwen2.5:7b / gemini-2.5-flash" />
+                      </label>
+                    </div>
+                    <div class="grid-2">
+                      <label class="field">
+                        <span>API Base URL (Ollama / OpenAI)</span>
+                        <input type="text" id="tr-llm-base" placeholder="http://127.0.0.1:11434/v1" />
+                      </label>
+                      <label class="field">
+                        <span>API Key (để trống nếu dùng Ollama)</span>
+                        <input type="password" id="tr-llm-key" placeholder="AIza... / sk-..." />
+                      </label>
+                    </div>
+                    <div style="display:flex;gap:8px">
+                      <button class="btn btn-primary" id="tr-llm-save" style="flex:1;justify-content:center">💾 Lưu cấu hình LLM</button>
+                      <button class="btn" id="tr-llm-test">⚡ Kiểm tra kết nối</button>
+                    </div>
+                    <div class="tk-hint" id="tr-llm-status"></div>
+                  </div>
+                </details>
               </div>
 
               <div class="tk-card tk-queue-card" style="min-height:200px">
@@ -1752,7 +1801,7 @@
   </div>
 
   <div class="toast-container" id="toasts"></div>
-  <script src="/static/app.js?v=240"></script>
-  <script src="/static/toolkit.js?v=240"></script>
+  <script src="/static/app.js?v=260"></script>
+  <script src="/static/toolkit.js?v=260"></script>
 </body>
 </html>

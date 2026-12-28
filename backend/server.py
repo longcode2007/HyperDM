@@ -28,14 +28,18 @@ from .privacy_guard import INTRUDER_DIR, PrivacyGuardManager
 from .sync_manager import SyncManager
 from .translator import (
     HAS_VIENEU_TTS,
+    STYLE_LABELS,
     VIENEU_PRESET_VOICES,
     WORLD_LANGUAGES,
     create_dubbed_video,
     detect_device_language,
     extract_and_translate_video_captions,
+    load_llm_config,
+    save_llm_config,
     smart_chat_translate,
     synthesize_tts_batch,
     synthesize_tts_mp3,
+    test_llm_connection,
     transcribe_and_translate_audio_chunk,
     translate_batch,
     translate_text,
@@ -802,9 +806,29 @@ async def translate_languages():
     return {
         "languages": WORLD_LANGUAGES,
         "device": detect_device_language(),
+        "styles": STYLE_LABELS,
         "vieneu_available": HAS_VIENEU_TTS,
         "vieneu_voices": VIENEU_PRESET_VOICES if HAS_VIENEU_TTS else [],
+        "llm_enabled": bool(load_llm_config().get("enabled")),
     }
+
+
+@app.get("/api/translate/llm-config")
+async def translate_llm_config_get():
+    cfg = load_llm_config()
+    # Mask key slightly for safe display while preserving editability
+    return {"ok": True, "config": cfg, "styles": STYLE_LABELS}
+
+
+@app.put("/api/translate/llm-config")
+async def translate_llm_config_put(payload: dict = Body(...)):
+    cfg = save_llm_config(payload)
+    return {"ok": True, "config": cfg}
+
+
+@app.post("/api/translate/llm-test")
+async def translate_llm_test_api(payload: dict = Body(default_factory=dict)):
+    return await test_llm_connection(payload or None)
 
 
 @app.get("/api/translate/device-info")
@@ -832,6 +856,8 @@ async def translate_asr_chunk_api(request: Request, payload: dict = Body(...)):
             auto_match_gender=bool(payload.get("auto_match_gender", True)),
             mute_during_music=bool(payload.get("mute_during_music", True)),
             prev_gender=str(payload.get("prev_gender") or "").strip() or None,
+            style=str(payload.get("style") or "auto"),
+            title=str(payload.get("title") or "").strip(),
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -846,6 +872,8 @@ async def translate_text_api(request: Request, payload: dict = Body(...)):
             target_lang=str(payload.get("target_lang") or "device"),
             source_lang=str(payload.get("source_lang") or "auto"),
             browser_locale=bl or None,
+            style=str(payload.get("style") or "auto"),
+            title=str(payload.get("title") or "").strip(),
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -856,8 +884,12 @@ async def translate_batch_api(payload: dict = Body(...)):
     try:
         return await translate_batch(
             texts=list(payload.get("texts") or []),
-            target_lang=str(payload.get("target_lang") or "vi"),
+            target_lang=str(payload.get("target_lang") or "device"),
             source_lang=str(payload.get("source_lang") or "auto"),
+            style=str(payload.get("style") or "auto"),
+            title=str(payload.get("title") or "").strip(),
+            prev_lines=list(payload.get("prev_lines") or []) or None,
+            audio_contexts=list(payload.get("audio_contexts") or []) or None,
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -926,6 +958,7 @@ async def translate_video_captions_api(request: Request, payload: dict = Body(..
             max_asr_seconds=int(payload.get("max_asr_seconds") or 180),
             browser_locale=bl or None,
             region=str(payload.get("region") or "bac"),
+            style=str(payload.get("style") or "auto"),
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))

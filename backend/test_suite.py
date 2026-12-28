@@ -698,9 +698,18 @@ async def _test_hyper_translate() -> str:
     music_pcm = (0.35 * np.sin(2 * np.pi * 220 * t_arr) + 0.25 * np.sin(2 * np.pi * 277.2 * t_arr)).astype(np.float32)
     m_ctx = analyze_audio_context(music_pcm, "La la la")
     assert m_ctx["skip_dub"] is True and m_ctx["context"] == "singing", f"Music detection failed: {m_ctx}"
+
+    # 6. Step 3 Context-Aware Translation: tech terminology preservation & natural Vietnamese polish!
+    from .context_translator import detect_content_style, polish_natural_vietnamese, protect_terminology, restore_terminology
+    assert detect_content_style(["Testing Windows 11 Dark Mode UI settings update"]) == "tech"
+    assert detect_content_style(["♪ Never gonna give you up ♪"]) == "lyrics"
+    sh, tmap = protect_terminology("Windows 11 Dark Mode UI")
+    assert restore_terminology(sh, tmap) == "Windows 11 Dark Mode UI"
+    nat = polish_natural_vietnamese("Vì vậy nếu các bạn thích những video như thế này thì xin vui lòng đừng quên nhấn nút đăng ký.", style="dialogue")
+    assert "xin vui lòng" not in nat.lower() and "bấm đăng ký" in nat.lower()
     return (
-        f"Thiết bị={dev['device_lang_name']} | Giọng={asr.get('voice')} ({len(asr['word_timings'])} mốc từng chữ) | "
-        f"Ngữ cảnh Hát/Nhạc & Nam/Nữ ({asr.get('speaker_gender')}) OK"
+        f"Thiết bị={dev['device_lang_name']} | Giọng={asr.get('voice')} | "
+        f"Ngữ cảnh Hát/Nhạc + Dịch tự nhiên không AI-hóa OK"
     )
 
 

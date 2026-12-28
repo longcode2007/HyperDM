@@ -18,6 +18,7 @@ let currentTabId = null;
 let targetLang = "device";
 let voiceGender = "female";
 let voiceRegion = "bac";
+let trStyle = "auto";
 let autoMatchGender = true;
 let muteDuringMusic = true;
 let lastSpeakerGender = "";
@@ -230,6 +231,7 @@ function drainAsrQueue() {
       auto_match_gender: autoMatchGender,
       mute_during_music: muteDuringMusic,
       prev_gender: lastSpeakerGender,
+      style: trStyle,
       include_tts: false,
       previous_text: lastRecognizedText,
       browser_locale: navigator.languages ? navigator.languages.join(",") : navigator.language,
@@ -410,6 +412,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg.targetLang) targetLang = msg.targetLang;
     if (msg.gender) voiceGender = msg.gender;
     if (msg.region) voiceRegion = msg.region;
+    if (msg.style) trStyle = msg.style;
     if (typeof msg.autoMatchGender === "boolean") autoMatchGender = msg.autoMatchGender;
     if (typeof msg.muteDuringMusic === "boolean") muteDuringMusic = msg.muteDuringMusic;
     if (typeof msg.speak === "boolean") {
