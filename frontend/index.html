@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>HyperDM — Trình Quản Lý Tải Xuống Siêu Tốc &amp; Chỉnh Sửa</title>
-  <link rel="stylesheet" href="/static/styles.css?v=171" />
+  <link rel="stylesheet" href="/static/styles.css?v=180" />
 </head>
 <body>
   <div class="app-shell">
@@ -96,7 +96,7 @@
       </nav>
 
       <nav class="nav-group">
-        <div class="nav-title">Bộ công cụ Ảnh &amp; QR</div>
+        <div class="nav-title">Công cụ &amp; Bảo vệ</div>
         <button class="nav-item toolkit-nav-item" data-toolkit-tab="remove-ai">
           <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg></span>
           <span>Xóa nhãn AI khỏi ảnh</span>
@@ -108,6 +108,10 @@
         <button class="nav-item toolkit-nav-item" data-toolkit-tab="compress">
           <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg></span>
           <span>Nén ảnh thông minh</span>
+        </button>
+        <button class="nav-item toolkit-nav-item" data-toolkit-tab="guard">
+          <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></span>
+          <span>Chống nhìn trộm</span>
         </button>
       </nav>
 
@@ -232,6 +236,10 @@
               <button class="tk-seg-tab" data-tk-tab="compress">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
                 <span>Nén ảnh</span>
+              </button>
+              <button class="tk-seg-tab" data-tk-tab="guard">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                <span>Chống nhìn trộm</span>
               </button>
             </div>
           </div>
@@ -858,6 +866,135 @@
                     <div class="tk-insp-stats" id="tk-cmp-insp-stats"></div>
                   </div>
                   <div class="tk-tags" id="tk-cmp-insp-tags"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ================================================================
+             WORKSPACE 4: HYPERGUARD — ANTI-PEEK PRIVACY SHIELD + CAMERA AI
+             ================================================================ -->
+        <div class="tk-ws-pane hidden" id="tk-pane-guard">
+          <div class="tk-studio-grid">
+            <!-- Left Controls Rail -->
+            <div class="tk-rail">
+              <div class="tk-card guard-master-card" id="guard-master-card">
+                <div class="tk-card-head">
+                  <span class="tk-card-title">Bảo vệ màn hình tự động</span>
+                  <span class="tk-tag" id="guard-state-pill">Đang tắt</span>
+                </div>
+                <label class="tk-switch">
+                  <input type="checkbox" id="guard-enabled" />
+                  <span class="tk-switch-track"></span>
+                  <span class="tk-switch-text"><strong>Bật HyperGuard</strong> — Tự đen màn hình khi rời máy</span>
+                </label>
+                <div class="guard-live-meter">
+                  <span>Không thao tác chuột/phím:</span>
+                  <strong id="guard-idle-now">0.0s / 15s</strong>
+                </div>
+                <div style="display:flex;gap:8px;margin-top:2px">
+                  <button class="btn btn-primary" id="guard-lock-now" style="flex:1;justify-content:center">🔒 Bật màn hình đen ngay</button>
+                </div>
+              </div>
+
+              <div class="tk-card">
+                <div class="tk-card-title">Cấu hình thời gian &amp; Cảnh báo</div>
+                <div class="grid-2">
+                  <label class="field">
+                    <span>Tự đen màn hình sau (giây)</span>
+                    <input type="number" id="guard-idle-sec" min="5" max="600" value="15" />
+                  </label>
+                  <label class="field">
+                    <span>Bật Camera trực (phút)</span>
+                    <input type="number" id="guard-cam-min" min="1" max="30" value="5" />
+                  </label>
+                </div>
+                <div class="grid-2">
+                  <label class="field">
+                    <span>Mã PIN mở khóa chủ máy</span>
+                    <input type="text" id="guard-pin" maxlength="12" value="1234" placeholder="1234" />
+                  </label>
+                  <label class="field">
+                    <span>Độ chặt nhận diện mặt</span>
+                    <select id="guard-threshold">
+                      <option value="0.65">Thoải mái (65%)</option>
+                      <option value="0.72" selected>Cân bằng (72%)</option>
+                      <option value="0.80">Nghiêm ngặt (80%)</option>
+                    </select>
+                  </label>
+                </div>
+
+                <label class="tk-switch">
+                  <input type="checkbox" id="guard-cam-on" checked />
+                  <span class="tk-switch-track"></span>
+                  <span class="tk-switch-text">Bật Camera nhận diện chủ máy &amp; người lạ</span>
+                </label>
+                <label class="tk-switch">
+                  <input type="checkbox" id="guard-auto-unlock" checked />
+                  <span class="tk-switch-track"></span>
+                  <span class="tk-switch-text">Tự động mở khóa khi nhận ra chủ sở hữu</span>
+                </label>
+                <label class="tk-switch">
+                  <input type="checkbox" id="guard-red-alert" checked />
+                  <span class="tk-switch-track"></span>
+                  <span class="tk-switch-text">Nhấp nháy ĐỎ toàn màn hình khi có người lạ</span>
+                </label>
+                <label class="tk-switch">
+                  <input type="checkbox" id="guard-sound-alarm" checked />
+                  <span class="tk-switch-track"></span>
+                  <span class="tk-switch-text">Hú còi cảnh báo âm thanh khi có người lạ</span>
+                </label>
+                <label class="tk-switch">
+                  <input type="checkbox" id="guard-capture" checked />
+                  <span class="tk-switch-track"></span>
+                  <span class="tk-switch-text">Tự chụp ảnh lưu nhật ký khi phát hiện nhìn trộm</span>
+                </label>
+                <label class="tk-switch">
+                  <input type="checkbox" id="guard-unlock-input" />
+                  <span class="tk-switch-track"></span>
+                  <span class="tk-switch-text">Cho phép chạm chuột/phím để mở nhanh (không cần PIN)</span>
+                </label>
+                <div class="tk-hint">Mẹo an toàn: Phím tắt khẩn cấp <code>Ctrl + Alt + Shift + Q</code> luôn thoát màn hình khóa bất kỳ lúc nào.</div>
+              </div>
+            </div>
+
+            <!-- Right Stage: Owner Face Enrollment + Live Test + Intruder Log -->
+            <div class="tk-stage-col">
+              <div class="tk-card guard-face-card">
+                <div class="tk-card-head">
+                  <span class="tk-card-title">Nhận diện Khuôn mặt Chủ sở hữu (100% cục bộ trên máy)</span>
+                  <span class="tk-tag" id="guard-owner-badge">Chưa đăng ký</span>
+                </div>
+                <div class="guard-face-row">
+                  <div class="guard-avatar-box" id="guard-avatar-box">
+                    <img id="guard-owner-img" alt="Chủ sở hữu" class="hidden" />
+                    <div id="guard-avatar-ph" class="guard-avatar-ph">👤</div>
+                  </div>
+                  <div class="guard-face-body">
+                    <div class="guard-face-desc" id="guard-owner-desc">
+                      Hãy nhìn thẳng vào webcam đủ ánh sáng và bấm <strong>Đăng ký khuôn mặt chủ máy</strong> (chụp 12 mẫu trong 3 giây). Dữ liệu lưu hoàn toàn cục bộ trên máy bạn.
+                    </div>
+                    <div class="guard-face-actions">
+                      <button class="btn btn-primary" id="guard-btn-enroll">📸 Đăng ký khuôn mặt chủ máy</button>
+                      <button class="btn" id="guard-btn-testcam">🎥 Thử nhận diện Camera</button>
+                      <button class="btn hidden" id="guard-btn-clear-owner">Xóa mẫu mặt</button>
+                    </div>
+                    <div class="guard-test-result hidden" id="guard-test-result">
+                      <img id="guard-test-img" alt="Camera test" />
+                      <div id="guard-test-msg"></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="tk-card tk-queue-card" style="min-height:180px">
+                <div class="tk-card-head">
+                  <span class="tk-card-title">Nhật ký bảo vệ &amp; Ảnh cảnh báo người lạ</span>
+                  <button class="btn-link" id="guard-clear-events">Xóa nhật ký</button>
+                </div>
+                <div class="guard-events-list" id="guard-events-list">
+                  <div class="tk-queue-empty">Chưa có sự kiện nào. Khi phát hiện người lạ nhìn trộm, ảnh chụp và thời điểm sẽ hiện ngay tại đây.</div>
                 </div>
               </div>
             </div>
@@ -1497,7 +1634,7 @@
   </div>
 
   <div class="toast-container" id="toasts"></div>
-  <script src="/static/app.js?v=171"></script>
-  <script src="/static/toolkit.js?v=171"></script>
+  <script src="/static/app.js?v=180"></script>
+  <script src="/static/toolkit.js?v=180"></script>
 </body>
 </html>

@@ -39,6 +39,7 @@ def step_python_syntax() -> None:
         BASE_DIR / "desktop_window.py",
         BASE_DIR / "auto_publish.py",
         BASE_DIR / "hyperdm_tray.py",
+        BASE_DIR / "guard_overlay.py",
         BASE_DIR / "build_exe.py",
     ] + sorted((BASE_DIR / "backend").glob("*.py"))
     for pf in py_files:
@@ -54,6 +55,7 @@ def step_js_syntax() -> None:
         "browser_extension/background.js",
         "browser_extension/content.js",
         "browser_extension/adblock.js",
+        "browser_extension/page_sniffer.js",
         "browser_extension/popup.js",
         "frontend/app.js",
         "frontend/toolkit.js",
@@ -75,7 +77,7 @@ def step_sync_extension() -> dict:
 
 
 def step_full_test_suite() -> None:
-    print("4/5 Chạy bộ kiểm thử tự động 9 hạng mục (HTTP đa luồng, MXH, Video/Audio/Ảnh/Text/ZIP, Ảnh & QR, Extension)...")
+    print("4/5 Chạy bộ kiểm thử tự động 10 hạng mục (HTTP đa luồng, MXH, Video/Audio/Ảnh/Text/ZIP, Ảnh & QR, Chống nhìn trộm, Extension)...")
     from backend.test_suite import run_all_tests
 
     report = asyncio.run(run_all_tests())

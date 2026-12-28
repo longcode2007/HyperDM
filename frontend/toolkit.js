@@ -146,12 +146,15 @@
     document.querySelectorAll(".toolkit-nav-item").forEach((b) => {
       b.classList.toggle("active", b.dataset.toolkitTab === tab);
     });
-    ["remove-ai", "qr", "compress"].forEach((t) => {
+    ["remove-ai", "qr", "compress", "guard"].forEach((t) => {
       $(`tk-pane-${t}`)?.classList.toggle("hidden", t !== tab);
     });
     if (tab === "qr") {
       renderQrHistory();
       if (!tk.qrLast) scheduleQrGenerate(40);
+    }
+    if (tab === "guard") {
+      refreshGuardStatus();
     }
   }
 
@@ -1268,6 +1271,203 @@
     saveItemsToHyperDM(tk.cmpItems.map((x) => ({ filename: x.result.filename, data_url: x.result.data_url })), true);
   });
   wireDropzone("tk-cmp-dropzone", "tk-cmp-file-input", handleCompressFiles);
+
+  // =========================================================================
+  // WORKSPACE 4: HYPERGUARD ANTI-PEEK PRIVACY SHIELD + CAMERA AI
+  // =========================================================================
+  let guardPollId = null;
+
+  function renderGuardStatus(data) {
+    if (!data || !data.config) return;
+    const c = data.config;
+    $("guard-enabled").checked = !!c.enabled;
+    $("guard-idle-sec").value = c.idle_seconds ?? 15;
+    $("guard-cam-min").value = c.camera_minutes ?? 5;
+    $("guard-pin").value = c.pin_code ?? "1234";
+    $("guard-threshold").value = String(c.threshold ?? 0.72);
+    $("guard-cam-on").checked = c.camera_enabled !== false;
+    $("guard-auto-unlock").checked = c.auto_unlock_owner !== false;
+    $("guard-red-alert").checked = c.red_alert !== false;
+    $("guard-sound-alarm").checked = c.sound_alarm !== false;
+    $("guard-capture").checked = c.capture_intruder !== false;
+    $("guard-unlock-input").checked = !!c.unlock_on_input;
+
+    $("guard-master-card")?.classList.toggle("active-guard", !!c.enabled);
+    const pill = $("guard-state-pill");
+    if (data.state === "alert") {
+      pill.textContent = "🚨 CẢNH BÁO NGƯỜI LẠ";
+      pill.className = "tk-tag ai";
+    } else if (data.state === "locked") {
+      pill.textContent = "🔒 Đang che đen màn hình";
+      pill.className = "tk-tag warn";
+    } else if (c.enabled) {
+      pill.textContent = "🛡️ Đang canh gác";
+      pill.className = "tk-tag clean";
+    } else {
+      pill.textContent = "Đang tắt";
+      pill.className = "tk-tag";
+    }
+
+    $("guard-idle-now").textContent = `${data.idle_seconds_now ?? 0}s / ${c.idle_seconds ?? 15}s`;
+
+    const badge = $("guard-owner-badge");
+    const img = $("guard-owner-img");
+    const ph = $("guard-avatar-ph");
+    const clrBtn = $("guard-btn-clear-owner");
+    if (data.owner_enrolled) {
+      badge.textContent = `✅ Đã đăng ký (${data.owner_samples} mẫu)`;
+      badge.className = "tk-tag clean";
+      clrBtn.classList.remove("hidden");
+      if (data.owner_preview_url) {
+        img.src = data.owner_preview_url;
+        img.classList.remove("hidden");
+        ph.classList.add("hidden");
+      }
+      $("guard-owner-desc").innerHTML = `Đã lưu hồ sơ sinh trắc chủ sở hữu cục bộ (${data.owner_samples} mẫu). Khi màn hình tối đen, camera sẽ nhận diện đúng bạn để tự mở khóa và hú còi + báo đỏ nếu gặp người lạ.`;
+    } else {
+      badge.textContent = "Chưa đăng ký";
+      badge.className = "tk-tag warn";
+      clrBtn.classList.add("hidden");
+      img.classList.add("hidden");
+      ph.classList.remove("hidden");
+    }
+
+    const evList = $("guard-events-list");
+    const events = data.events || [];
+    if (!events.length) {
+      evList.innerHTML = `<div class="tk-queue-empty">Chưa có sự kiện nào. Khi phát hiện người lạ nhìn trộm, ảnh chụp và thời điểm sẽ hiện ngay tại đây.</div>`;
+    } else {
+      evList.innerHTML = events
+        .map((ev) => {
+          const snapHtml = ev.snapshot
+            ? `<img class="guard-ev-snap" src="/api/guard/snapshot/${encodeURIComponent(ev.snapshot)}" alt="Intruder" title="Bấm xem ảnh lớn" onclick="window.open(this.src,'_blank')" />`
+            : "";
+          const scoreTxt = ev.score !== null && ev.score !== undefined ? ` • Độ khớp chủ máy: ${ev.score}%` : "";
+          return `
+            <div class="guard-ev-row ${ev.kind === "intruder" ? "intruder" : ""}">
+              ${snapHtml}
+              <div class="guard-ev-body">
+                <div class="guard-ev-msg">${esc(ev.message)}</div>
+                <div class="guard-ev-time">${esc(ev.time)}${scoreTxt}</div>
+              </div>
+            </div>`;
+        })
+        .join("");
+    }
+  }
+
+  async function refreshGuardStatus() {
+    try {
+      const r = await fetch("/api/guard/status");
+      if (r.ok) renderGuardStatus(await r.json());
+    } catch {}
+  }
+
+  async function saveGuardConfig() {
+    const payload = {
+      enabled: $("guard-enabled").checked,
+      idle_seconds: Number($("guard-idle-sec").value) || 15,
+      camera_minutes: Number($("guard-cam-min").value) || 5,
+      pin_code: ($("guard-pin").value || "1234").trim(),
+      threshold: Number($("guard-threshold").value) || 0.72,
+      camera_enabled: $("guard-cam-on").checked,
+      auto_unlock_owner: $("guard-auto-unlock").checked,
+      red_alert: $("guard-red-alert").checked,
+      sound_alarm: $("guard-sound-alarm").checked,
+      capture_intruder: $("guard-capture").checked,
+      unlock_on_input: $("guard-unlock-input").checked,
+    };
+    try {
+      const r = await fetch("/api/guard/config", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (r.ok) {
+        renderGuardStatus(await r.json());
+        tkToast(payload.enabled ? `🛡️ HyperGuard đang bật (tự đen sau ${payload.idle_seconds}s)!` : "Đã lưu cấu hình HyperGuard.", "success");
+      }
+    } catch (e) {
+      tkToast(`Lỗi lưu HyperGuard: ${e.message}`, "error");
+    }
+  }
+
+  [
+    "guard-enabled", "guard-idle-sec", "guard-cam-min", "guard-pin", "guard-threshold",
+    "guard-cam-on", "guard-auto-unlock", "guard-red-alert", "guard-sound-alarm", "guard-capture", "guard-unlock-input",
+  ].forEach((id) => $(id)?.addEventListener("change", saveGuardConfig));
+
+  $("guard-btn-enroll")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = "⏳ Nhìn thẳng webcam (3 giây)...";
+    tkToast("📸 Đang bật camera thu thập 12 mẫu khuôn mặt chủ sở hữu...");
+    try {
+      const r = await fetch("/api/guard/enroll", { method: "POST" });
+      const data = await r.json();
+      if (!r.ok) throw new Error(data.detail || "Không đăng ký được");
+      renderGuardStatus(data);
+      tkToast("✅ Đã đăng ký khuôn mặt chủ máy thành công!", "success");
+    } catch (err) {
+      tkToast(err.message, "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "📸 Đăng ký khuôn mặt chủ máy";
+    }
+  });
+
+  $("guard-btn-testcam")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = "⏳ Đang quét...";
+    try {
+      const r = await fetch("/api/guard/test-camera", { method: "POST" });
+      const data = await r.json();
+      if (!r.ok) throw new Error(data.detail || "Không mở được camera");
+      const box = $("guard-test-result");
+      $("guard-test-img").src = data.preview_url;
+      $("guard-test-msg").textContent =
+        data.status === "owner"
+          ? `✅ NHẬN DIỆN ĐÚNG CHỦ MÁY (${data.score}% ≥ ${data.threshold}%)`
+          : data.status === "stranger"
+          ? `🚨 PHÁT HIỆN NGƯỜI LẠ (${data.score}% < ${data.threshold}%) — Sẽ hú còi & báo đỏ khi khóa!`
+          : data.status === "unregistered"
+          ? `⚠️ Đã thấy khuôn mặt nhưng bạn chưa bấm Đăng ký khuôn mặt chủ máy.`
+          : "Không phát hiện khuôn mặt trước camera.";
+      box.classList.remove("hidden");
+    } catch (err) {
+      tkToast(err.message, "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "🎥 Thử nhận diện Camera";
+    }
+  });
+
+  $("guard-btn-clear-owner")?.addEventListener("click", async () => {
+    const r = await fetch("/api/guard/clear-owner", { method: "POST" });
+    if (r.ok) {
+      renderGuardStatus(await r.json());
+      tkToast("Đã xóa dữ liệu khuôn mặt chủ máy.", "info");
+    }
+  });
+
+  $("guard-lock-now")?.addEventListener("click", async () => {
+    tkToast("🔒 Đang bật màn hình đen chống nhìn trộm & kích hoạt Camera...");
+    const r = await fetch("/api/guard/lock-now", { method: "POST" });
+    if (r.ok) renderGuardStatus(await r.json());
+  });
+
+  $("guard-clear-events")?.addEventListener("click", async () => {
+    const r = await fetch("/api/guard/clear-events", { method: "POST" });
+    if (r.ok) {
+      renderGuardStatus(await r.json());
+      tkToast("Đã xóa sạch nhật ký cảnh báo.", "info");
+    }
+  });
+
+  guardPollId = setInterval(() => {
+    if (tk.open && tk.activeTab === "guard") refreshGuardStatus();
+  }, 1500);
 
   // Init default QR fields
   renderQrFields();

@@ -1,15 +1,16 @@
 {
   "manifest_version": 3,
   "name": "HyperDM — Tải Siêu Tốc MXH & Chặn Quảng Cáo HyperShield",
-  "version": "2.4.0",
-  "description": "Extension sạch đồng bộ trực tiếp với ứng dụng Desktop HyperDM.exe: tải video MXH & mọi định dạng, tích hợp HyperShield chặn quảng cáo trên mọi trang web & mạng xã hội (YouTube, Facebook, TikTok, X, Instagram, Reddit, Pinterest).",
+  "version": "2.5.0",
+  "description": "Extension sạch đồng bộ trực tiếp với ứng dụng Desktop HyperDM.exe: bắt mọi video ngang/dọc/nhúng/HLS .m3u8 (Facebook Feed, TikTok, YouTube, mọi web) chuẩn IDM + tích hợp HyperShield chặn quảng cáo.",
   "permissions": [
     "contextMenus",
     "storage",
     "activeTab",
     "cookies",
     "alarms",
-    "declarativeNetRequest"
+    "declarativeNetRequest",
+    "webRequest"
   ],
   "host_permissions": [
     "http://127.0.0.1/*",
@@ -51,8 +52,16 @@
     },
     {
       "matches": ["http://*/*", "https://*/*"],
+      "js": ["page_sniffer.js"],
+      "world": "MAIN",
+      "all_frames": true,
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["http://*/*", "https://*/*"],
       "js": ["formats.js", "content.js"],
       "css": ["content.css"],
+      "all_frames": true,
       "run_at": "document_idle"
     }
   ]

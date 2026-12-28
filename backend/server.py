@@ -24,6 +24,7 @@ from .editor import (
 )
 from .github_updater import apply_github_update, check_github_update, request_server_restart
 from .manager import DownloadManager
+from .privacy_guard import INTRUDER_DIR, PrivacyGuardManager
 from .sync_manager import SyncManager
 from .models import (
     AddDownloadRequest,
@@ -69,6 +70,7 @@ async def _no_cache_frontend(request, call_next):
 
 manager = DownloadManager()
 sync_mgr = SyncManager()
+privacy_guard = PrivacyGuardManager()
 ws_clients: Set[WebSocket] = set()
 _loop: asyncio.AbstractEventLoop | None = None
 _watch_task: asyncio.Task | None = None
@@ -102,12 +104,14 @@ async def _on_startup() -> None:
         _broadcast({"event": "system_updated", "data": {"scopes": scopes, **status}})
 
     _watch_task = asyncio.create_task(sync_mgr.watch_loop(_on_files_changed, interval_sec=2.0))
+    await privacy_guard.start_monitor()
 
 
 @app.on_event("shutdown")
 async def _on_shutdown() -> None:
     if _watch_task:
         _watch_task.cancel()
+    await privacy_guard.stop_monitor()
 
 
 @app.get("/api/health")
@@ -695,6 +699,67 @@ async def toolkit_open_folder(payload: dict = Body(default_factory=dict)):
     else:
         subprocess.Popen(["xdg-open", str(p.parent if p.is_file() else p)])
     return {"ok": True}
+
+
+# --- HyperGuard Privacy Shield & Face-Recognition Anti-Peek API ---
+@app.get("/api/guard/status")
+async def guard_status():
+    return privacy_guard.get_status()
+
+
+@app.put("/api/guard/config")
+async def guard_update_config(payload: dict = Body(...)):
+    try:
+        return privacy_guard.update_config(payload)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/guard/enroll")
+async def guard_enroll():
+    loop = asyncio.get_running_loop()
+    try:
+        return await loop.run_in_executor(None, privacy_guard.enroll_owner_face_sync, 12)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/guard/clear-owner")
+async def guard_clear_owner():
+    return privacy_guard.clear_owner_face()
+
+
+@app.post("/api/guard/test-camera")
+async def guard_test_camera():
+    loop = asyncio.get_running_loop()
+    try:
+        return await loop.run_in_executor(None, privacy_guard.test_camera_check_sync)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/guard/lock-now")
+async def guard_lock_now():
+    return privacy_guard.lock_screen(reason="manual")
+
+
+@app.post("/api/guard/unlock")
+async def guard_unlock():
+    return privacy_guard.unlock_screen(reason="api")
+
+
+@app.post("/api/guard/clear-events")
+async def guard_clear_events():
+    return privacy_guard.clear_events()
+
+
+@app.get("/api/guard/snapshot/{filename}")
+async def guard_snapshot(filename: str):
+    safe = Path(filename).name
+    fp = INTRUDER_DIR / safe
+    if not fp.is_file():
+        raise HTTPException(status_code=404, detail="Không tìm thấy ảnh cảnh báo.")
+    return FileResponse(str(fp), media_type="image/jpeg")
 
 
 # --- Automated Format & Feature Test Runner ---

@@ -13,6 +13,45 @@
   };
 
   let lastScannedItems = [];
+  let sniffedMainStreams = [];
+
+  // Receive live HLS / DASH / MP4 URLs captured by Main-World page_sniffer.js
+  window.addEventListener("HYPERDM_MEDIA_SNIFFED", (ev) => {
+    const d = ev?.detail;
+    if (!d?.url) return;
+    if (!sniffedMainStreams.some((x) => x.url === d.url)) {
+      sniffedMainStreams.unshift({
+        url: d.url,
+        label: document.title ? `${document.title.slice(0, 50)} (Luồng phát)` : "Luồng video phát trực tiếp",
+        category: "video",
+        ext: d.url.toLowerCase().includes(".m3u8") ? "M3U8" : d.url.toLowerCase().includes(".mpd") ? "MPD" : "MP4",
+        special: d.kind === "stream" ? "stream" : "direct",
+      });
+      if (sniffedMainStreams.length > 20) sniffedMainStreams.pop();
+    }
+  });
+
+  /**
+   * Synchronous bridge into Main-World React Fiber inspector (page_sniffer.js)
+   * Resolves horizontal Facebook Feed videos even when <a href="#"> is obfuscated!
+   */
+  function probeVideoInMainWorld(el) {
+    if (!el || !(el instanceof Element)) return null;
+    const token = `hdm_${Math.random().toString(36).slice(2, 10)}`;
+    let found = null;
+    const onRes = (ev) => {
+      if (ev?.detail?.token === token) found = ev.detail.info || null;
+    };
+    window.addEventListener("HYPERDM_PROBE_VIDEO_RES", onRes);
+    try {
+      el.setAttribute("data-hdm-probe", token);
+      window.dispatchEvent(new CustomEvent("HYPERDM_PROBE_VIDEO_REQ", { detail: { token } }));
+    } catch {} finally {
+      el.removeAttribute("data-hdm-probe");
+      window.removeEventListener("HYPERDM_PROBE_VIDEO_RES", onRes);
+    }
+    return found;
+  }
 
   let contextAlive = true;
   let mainIntervalId = null;
@@ -205,14 +244,68 @@
       }
     }
 
-    // 3. FACEBOOK (Feed, Watch, Reels)
+    // 3. FACEBOOK (Feed horizontal/vertical, Watch, Reels, Groups, Permalink)
     if (host.includes("facebook.com")) {
-      const card = el.closest('[role="article"], [data-pagelet*="FeedUnit"], [data-pagelet*="Reels"]') ||
-        findAncestor(el, (n) => n.querySelector && n.querySelector('a[href*="/reel/"], a[href*="/videos/"], a[href*="/watch/?v="], a[href*="/posts/"]'), 14);
+      // 3a. FIRST query Main-World React Fiber (catches horizontal Feed videos even when <a href="#"> is hidden!)
+      const fiber = probeVideoInMainWorld(el);
+      if (fiber) {
+        if (fiber.videoId) {
+          return {
+            url: `https://www.facebook.com/watch/?v=${fiber.videoId}`,
+            label: fiber.title || "Facebook Video",
+            category: "video",
+            ext: "FB",
+            special: "social",
+          };
+        }
+        if (fiber.permalink) {
+          return {
+            url: F.cleanSocialUrl(fiber.permalink),
+            label: fiber.title || "Facebook Video",
+            category: "video",
+            ext: "FB",
+            special: "social",
+          };
+        }
+        if (fiber.hdUrl || fiber.sdUrl) {
+          return {
+            url: fiber.hdUrl || fiber.sdUrl,
+            label: fiber.title || "Facebook Video HD",
+            category: "video",
+            ext: "MP4",
+            special: "direct",
+          };
+        }
+      }
+
+      // 3b. Expanded DOM permalink & group post selectors (supports horizontal feed posts!)
+      const fbSel = [
+        'a[href*="/reel/"]',
+        'a[href*="/videos/"]',
+        'a[href*="/watch/?v="]',
+        'a[href*="/watch?v="]',
+        'a[href*="/share/v/"]',
+        'a[href*="/share/r/"]',
+        'a[href*="permalink.php"]',
+        'a[href*="story.php"]',
+        'a[href*="/posts/"]',
+        'a[href*="/permalink/"]',
+        'a[href*="pfbid"]',
+        'a[href*="fbid="]',
+      ].join(",");
+
+      const card =
+        el.closest('[role="article"], [data-pagelet*="FeedUnit"], [data-pagelet*="Reels"], [aria-posinset]') ||
+        findAncestor(el, (n) => n.querySelector && n.querySelector(fbSel), 18);
+
       if (card) {
-        const a = card.querySelector('a[href*="/reel/"], a[href*="/videos/"], a[href*="/watch/?v="], a[href*="/share/v/"], a[href*="/share/r/"], a[href*="/posts/"]');
-        if (a?.href) {
-          const clean = F.cleanSocialUrl(a.href);
+        const links = Array.from(card.querySelectorAll(fbSel));
+        // Prefer direct video/reel/watch links over generic post links
+        const bestLink =
+          links.find((a) => /\/(?:videos|reel|watch|share\/[vr])\b/i.test(a.href)) ||
+          links.find((a) => /(?:permalink\.php|story\.php|\/posts\/|\/permalink\/|pfbid|fbid=)/i.test(a.href));
+        if (bestLink?.href && bestLink.href.startsWith("http")) {
+          const clean = F.cleanSocialUrl(bestLink.href);
           const cap = card.querySelector('[data-ad-preview="message"], [dir="auto"]')?.textContent?.trim() || "Facebook Video";
           return { url: clean, label: cap.slice(0, 75), category: "video", ext: "FB", special: "social" };
         }
@@ -295,12 +388,21 @@
       if (a?.href) return { url: a.href, label: a.title || "Bilibili Video", category: "video", ext: "BILI", special: "social" };
     }
 
-    // Generic HTML5 video with direct non-blob src
+    // Generic HTML5 video with direct non-blob src OR Main-World sniffed HLS/DASH/MP4 stream!
     if (el.tagName === "VIDEO" || el.tagName === "AUDIO") {
       const src = el.currentSrc || el.src || el.querySelector("source")?.src;
       if (src && !src.startsWith("blob:") && !src.startsWith("data:")) {
         const info = F.classifyUrl(src, el.tagName === "AUDIO" ? "audio" : "video");
         return { url: src, label: document.title || "Media", ...info };
+      }
+      const fiber = probeVideoInMainWorld(el);
+      if (fiber && (fiber.hdUrl || fiber.sdUrl)) {
+        const u = fiber.hdUrl || fiber.sdUrl;
+        const info = F.classifyUrl(u, "video");
+        return { url: u, label: fiber.title || document.title || "Video HD", ...info };
+      }
+      if (sniffedMainStreams.length > 0) {
+        return { ...sniffedMainStreams[0] };
       }
     }
 
@@ -399,6 +501,11 @@
     document.querySelectorAll("video").forEach((v) => {
       const resolved = resolveSocialPostFromElement(v);
       if (resolved) addItem(resolved.url, resolved.label, "video", "video", resolved);
+    });
+
+    // 3b. Main-World sniffed HLS / DASH / MP4 streams (custom players, horizontal embeds)
+    sniffedMainStreams.forEach((s) => {
+      addItem(s.url, s.label, s.category, "stream", s);
     });
 
     // 4. Social feed post links (TikTok / YouTube / FB / IG / X / Pinterest / Reddit cards in view)
@@ -526,7 +633,7 @@
 
     const videos = Array.from(document.querySelectorAll("video")).filter((v) => {
       const r = v.getBoundingClientRect();
-      return r.width >= 180 && r.height >= 130 && r.bottom > 50 && r.top < window.innerHeight - 30 && r.right > 50 && r.left < window.innerWidth - 30;
+      return r.width >= 150 && r.height >= 95 && r.bottom > 40 && r.top < window.innerHeight - 25 && r.right > 40 && r.left < window.innerWidth - 25;
     });
 
     layer.innerHTML = "";
@@ -551,12 +658,31 @@
       btn.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
+        const rect = btn.getBoundingClientRect();
         const resolved = resolveSocialPostFromElement(v) || findActiveViewportSocialVideo();
-        if (!resolved) {
-          showToast("Không tìm thấy đường dẫn video cụ thể — hãy bấm mở trang chi tiết video này!", false);
+        if (resolved && !F.isFeedHomepage(resolved.url)) {
+          openFormatMenuForItem(resolved, rect, false);
           return;
         }
-        openFormatMenuForItem(resolved, btn.getBoundingClientRect(), false);
+        // Fallback: ask background.js webRequest IDM Media Sniffer for real playing stream on this tab!
+        safeSendMessage({ type: "HYPERDM_GET_SNIFFED_MEDIA" }, (sRes) => {
+          const sniffed = sRes?.items?.[0];
+          if (sniffed?.url) {
+            openFormatMenuForItem(
+              {
+                url: sniffed.url,
+                label: document.title || "Video đang phát (IDM Sniffer)",
+                category: sniffed.category || "video",
+                ext: sniffed.ext || "MP4",
+                special: sniffed.special || "stream",
+              },
+              rect,
+              false
+            );
+          } else {
+            showToast("Hãy bấm phát video 1 giây hoặc bấm mở trang chi tiết video để HyperDM bắt luồng!", false);
+          }
+        });
       });
 
       layer.appendChild(btn);

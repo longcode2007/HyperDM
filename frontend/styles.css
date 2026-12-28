@@ -977,3 +977,71 @@ input[type="checkbox"] { accent-color: var(--accent); }
   .tk-qr-types-grid { grid-template-columns: repeat(3, 1fr); }
   .qr-tpl-grid { grid-template-columns: repeat(2, 1fr); }
 }
+
+
+/* =========================================================================
+   HYPERGUARD PRIVACY SHIELD & FACE RECOGNITION UI
+   ========================================================================= */
+.guard-master-card.active-guard {
+  border-color: rgba(16, 185, 129, 0.55);
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.1), rgba(14, 165, 233, 0.06));
+}
+.guard-live-meter {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 7px 10px;
+}
+.guard-live-meter strong { color: var(--accent); font-family: ui-monospace, Consolas, monospace; }
+
+.guard-face-row { display: flex; gap: 14px; align-items: flex-start; flex-wrap: wrap; }
+.guard-avatar-box {
+  width: 112px;
+  height: 112px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.guard-avatar-box img { width: 100%; height: 100%; object-fit: cover; }
+.guard-avatar-ph { font-size: 40px; opacity: 0.45; }
+.guard-face-body { flex: 1; min-width: 220px; display: flex; flex-direction: column; gap: 9px; }
+.guard-face-desc { font-size: 12.2px; color: var(--muted); line-height: 1.45; }
+.guard-face-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.guard-test-result {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 8px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  font-weight: 600;
+}
+.guard-test-result img { width: 140px; height: 105px; object-fit: cover; border-radius: 7px; border: 1px solid var(--border); }
+
+.guard-events-list { display: flex; flex-direction: column; gap: 7px; overflow-y: auto; flex: 1; }
+.guard-ev-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+.guard-ev-row.intruder { border-color: rgba(239, 68, 68, 0.45); background: rgba(239, 68, 68, 0.08); }
+.guard-ev-snap { width: 64px; height: 48px; border-radius: 6px; object-fit: cover; border: 1px solid var(--border); cursor: pointer; }
+.guard-ev-body { flex: 1; min-width: 0; }
+.guard-ev-msg { font-size: 12.3px; font-weight: 600; }
+.guard-ev-time { font-size: 11px; color: var(--muted); margin-top: 2px; }

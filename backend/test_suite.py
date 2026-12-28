@@ -473,6 +473,7 @@ def _test_extension_sync() -> str:
         "content.js",
         "content.css",
         "adblock.js",
+        "page_sniffer.js",
         "rules_adblock.json",
         "popup.html",
         "popup.js",
@@ -583,6 +584,42 @@ def _test_image_qr_toolkit_sync() -> str:
     )
 
 
+from .privacy_guard import compare_face_to_owner, extract_face_descriptor, get_system_idle_seconds
+
+
+def _test_privacy_guard_sync() -> str:
+    import numpy as np
+
+    idle = get_system_idle_seconds()
+    assert isinstance(idle, float) and idle >= 0.0
+
+    # Synthetic owner face vs distinctly different stranger face -> verify biometric separation!
+    rng = np.random.default_rng(42)
+    owner_img = np.full((160, 160, 3), 180, dtype=np.uint8)
+    owner_img[45:65, 45:65] = 35
+    owner_img[45:65, 95:115] = 35
+    owner_img[80:105, 72:88] = 90
+    owner_img[118:130, 55:105] = 45
+
+    # Slightly shifted/brighter owner sample (same person)
+    owner_var = np.clip(owner_img.astype(np.int16) + 12, 0, 255).astype(np.uint8)
+
+    # Distinct stranger pattern
+    stranger_img = rng.integers(0, 255, size=(160, 160, 3), dtype=np.uint8)
+
+    d1 = extract_face_descriptor(owner_img, (10, 10, 140, 140))
+    d2 = extract_face_descriptor(owner_var, (12, 10, 138, 140))
+    ds = extract_face_descriptor(stranger_img, (10, 10, 140, 140))
+    owner_db = {"lbp": np.stack([d1[0]]), "hog": np.stack([d1[1]]), "patch": np.stack([d1[2]])}
+
+    same_score = compare_face_to_owner(d2, owner_db)
+    diff_score = compare_face_to_owner(ds, owner_db)
+    assert same_score > 0.85, f"Owner self-match too low: {same_score}"
+    assert diff_score < same_score - 0.15, f"Stranger separation too weak: same={same_score}, diff={diff_score}"
+    assert (BASE_DIR / "guard_overlay.py").exists()
+    return f"Win32 Idle={idle:.1f}s | Khớp chủ máy={same_score*100:.1f}% vs Người lạ={diff_score*100:.1f}% | Overlay sẵn sàng"
+
+
 TEST_REGISTRY = [
     ("http_multithread", "HTTP Đa luồng & SHA-256", "async", _test_http_multithread),
     ("nonsocial_resilience", "Tải nguồn ngoài MXH (Drive/Dropbox/403/No-Range)", "async", _test_nonsocial_resilience),
@@ -592,6 +629,7 @@ TEST_REGISTRY = [
     ("text_edit", "Chỉnh sửa nội dung Văn bản / Phụ đề UTF-8", "sync", _test_text_edit_sync),
     ("archive_utils", "Giải nén ZIP an toàn, Mã băm & Đổi tên", "sync", _test_archive_and_utils_sync),
     ("image_qr_toolkit", "Bộ công cụ Ảnh & QR (Xóa nhãn AI, Tạo QR 10 loại, Nén ảnh)", "sync", _test_image_qr_toolkit_sync),
+    ("privacy_guard", "HyperGuard Chống nhìn trộm (Idle + Sinh trắc khuôn mặt + Cảnh báo)", "sync", _test_privacy_guard_sync),
     ("extension_mv3", "Kiểm tra Browser Extension sạch (Manifest V3)", "sync", _test_extension_sync),
 ]
 

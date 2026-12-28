@@ -265,20 +265,34 @@ async function scanActiveTab() {
   });
 
   chrome.tabs.sendMessage(tab.id, { type: "HYPERDM_SCAN_PAGE" }, (res) => {
-    if (chrome.runtime.lastError || !res) {
-      scannedItems = [];
-      $("item-count").textContent = "0";
-      $("cat-filters").innerHTML = "";
-      $("media-list").innerHTML = `<div class="empty">Hãy tải lại trang (F5) nếu bạn vừa mới cập nhật Extension.</div>`;
-      return;
-    }
+    const domItems = (!chrome.runtime.lastError && res?.items) ? res.items : [];
+    if (!chrome.runtime.lastError && res?.pageItem) renderPagePresets(res.pageItem);
 
-    if (res.pageItem) renderPagePresets(res.pageItem);
-    scannedItems = res.items || [];
-    $("item-count").textContent = String(scannedItems.length);
-    activeFilter = "all";
-    renderFilters();
-    renderMediaList();
+    // Also merge IDM-style webRequest sniffed streams (HLS .m3u8, DASH .mpd, horizontal FB/embedded MP4)
+    chrome.runtime.sendMessage({ type: "HYPERDM_GET_SNIFFED_MEDIA", tabId: tab.id }, (sRes) => {
+      const seen = new Set(domItems.map((x) => x.url));
+      const extra = [];
+      for (const s of sRes?.items || []) {
+        if (!s?.url || seen.has(s.url)) continue;
+        seen.add(s.url);
+        extra.push({
+          url: s.url,
+          label: `🎬 Luồng đang phát (${s.ext || "MP4"})${s.size ? ` ~${fmtBytes(s.size)}` : ""}`,
+          category: s.category || "video",
+          ext: s.ext || "MP4",
+          special: s.special || "stream",
+        });
+      }
+      scannedItems = [...extra, ...domItems];
+      // If active page is bare social feed and we sniffed a real stream, promote it cleanly!
+      if (activePageItem && F.isFeedHomepage(activePageItem.url) && scannedItems[0]) {
+        renderPagePresets(scannedItems[0]);
+      }
+      $("item-count").textContent = String(scannedItems.length);
+      activeFilter = "all";
+      renderFilters();
+      renderMediaList();
+    });
   });
 }
 

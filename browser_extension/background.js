@@ -92,12 +92,91 @@ async function recordBlockedDelta(tabId, delta) {
   } catch {}
 }
 
+// =========================================================================
+// IDM-GRADE NETWORK MEDIA SNIFFER (Captures HLS .m3u8, DASH .mpd, MP4/WebM per tab)
+// =========================================================================
+const tabSniffedMedia = new Map();
+const SNIFF_STREAM_RE = /(\.m3u8|\.mpd)(?:[?#]|$)|format=(?:m3u8|mpd)/i;
+const SNIFF_SKIP_RE = /(googlevideo\.com|doubleclick\.net|googlesyndication|admicro\.vn|[?&](?:range|sq|seg)=|\.m4s(?:[?#]|$)|\.ts(?:[?#]|$))/i;
+
+function recordSniffedMedia(tabId, entry) {
+  if (!tabId || tabId < 0 || !entry?.url) return;
+  let list = tabSniffedMedia.get(tabId);
+  if (!list) {
+    list = [];
+    tabSniffedMedia.set(tabId, list);
+  }
+  const idx = list.findIndex((x) => x.url === entry.url);
+  if (idx >= 0) {
+    list[idx] = { ...list[idx], ...entry, ts: Date.now() };
+  } else {
+    list.unshift({ ...entry, ts: Date.now() });
+    if (list.length > 25) list.pop();
+  }
+}
+
+if (chrome.webRequest?.onHeadersReceived) {
+  chrome.webRequest.onHeadersReceived.addListener(
+    (details) => {
+      const { tabId, url, responseHeaders, statusCode } = details;
+      if (!tabId || tabId < 0 || !url || !url.startsWith("http") || statusCode >= 400) return;
+      if (SNIFF_SKIP_RE.test(url)) return;
+
+      let ct = "";
+      let cl = 0;
+      for (const h of responseHeaders || []) {
+        const n = (h.name || "").toLowerCase();
+        if (n === "content-type") ct = (h.value || "").split(";")[0].trim().toLowerCase();
+        else if (n === "content-length") cl = parseInt(h.value || "0", 10) || 0;
+      }
+
+      const isStream =
+        SNIFF_STREAM_RE.test(url) ||
+        ct.includes("mpegurl") ||
+        ct.includes("dash+xml");
+      const isDirectVideo =
+        (ct.startsWith("video/") || ct.startsWith("audio/")) &&
+        (cl === 0 || cl >= 180 * 1024);
+
+      if (!isStream && !isDirectVideo) return;
+
+      // For Facebook fbcdn segmented mp4 requests (bytestart/byteend), normalize to clean full-stream URL!
+      let finalUrl = url;
+      if (/fbcdn\.net/i.test(url) && /[?&]bytestart=/i.test(url)) {
+        try {
+          const u = new URL(url);
+          u.searchParams.delete("bytestart");
+          u.searchParams.delete("byteend");
+          finalUrl = u.toString();
+        } catch {}
+      }
+
+      recordSniffedMedia(tabId, {
+        url: finalUrl,
+        contentType: ct,
+        size: cl,
+        category: ct.startsWith("audio/") ? "audio" : "video",
+        ext: isStream ? (url.toLowerCase().includes(".mpd") || ct.includes("dash") ? "MPD" : "M3U8") : (ct.split("/")[1] || "MP4").toUpperCase().slice(0, 5),
+        special: isStream ? "stream" : "direct",
+      });
+    },
+    { urls: ["http://*/*", "https://*/*"] },
+    ["responseHeaders"]
+  );
+}
+
 if (chrome.tabs?.onRemoved) {
-  chrome.tabs.onRemoved.addListener((tabId) => tabBlockedMap.delete(tabId));
+  chrome.tabs.onRemoved.addListener((tabId) => {
+    tabBlockedMap.delete(tabId);
+    tabSniffedMedia.delete(tabId);
+  });
 }
 if (chrome.tabs?.onUpdated) {
   chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
-    if (changeInfo.status === "loading") tabBlockedMap.set(tabId, 0);
+    if (changeInfo.status === "loading") {
+      tabBlockedMap.set(tabId, 0);
+      if (changeInfo.url) tabSniffedMedia.delete(tabId);
+    }
   });
 }
 if (chrome.storage?.onChanged) {
@@ -499,6 +578,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     setTimeout(() => {
       try { chrome.runtime.reload(); } catch {}
     }, 150);
+    return false;
+  }
+
+  if (msg.type === "HYPERDM_GET_SNIFFED_MEDIA") {
+    const tid = msg.tabId || sender?.tab?.id;
+    const list = tid ? tabSniffedMedia.get(tid) || [] : [];
+    sendResponse({ ok: true, items: list });
     return false;
   }
 
