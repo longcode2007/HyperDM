@@ -115,6 +115,7 @@ class AddDownloadRequest(BaseModel):
     referer: Optional[str] = None
     cookies: Optional[str] = None
     cookie_entries: Optional[list[dict]] = None
+    browser_ua: Optional[str] = None
     post_process: Optional[PostProcessOptions] = None
     auto_start: bool = True
 
@@ -126,6 +127,7 @@ class BatchDownloadRequest(BaseModel):
     download_profile: DownloadProfile = "auto"
     organize_by_category: Optional[bool] = None
     cookie_entries: Optional[list[dict]] = None
+    browser_ua: Optional[str] = None
 
 
 class AnalyzeRequest(BaseModel):
@@ -133,6 +135,7 @@ class AnalyzeRequest(BaseModel):
     referer: Optional[str] = None
     cookies: Optional[str] = None
     cookie_entries: Optional[list[dict]] = None
+    browser_ua: Optional[str] = None
     download_profile: DownloadProfile = "auto"
 
 

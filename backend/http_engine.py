@@ -413,9 +413,16 @@ async def _single_stream_fallback(
             raise DownloadCanceled()
         if should_pause():
             raise DownloadPaused()
+        req_headers = dict(headers)
+        # On retries, progressively drop Referer / Cookie in case a strict CDN rejects them with 403/400
+        if attempt == 2:
+            req_headers.pop("Referer", None)
+        elif attempt >= 3:
+            req_headers.pop("Referer", None)
+            req_headers.pop("Cookie", None)
         try:
             async with aiohttp.ClientSession(connector=connector, timeout=timeout, cookie_jar=jar) as session:
-                async with session.get(task.url, headers=headers, allow_redirects=True) as resp:
+                async with session.get(task.url, headers=req_headers, allow_redirects=True) as resp:
                     if resp.status >= 400:
                         raise RuntimeError(f"HTTP {resp.status} ({resp.reason})")
                     cl = resp.headers.get("Content-Length")
@@ -623,18 +630,15 @@ async def run_http_download(
         except (DownloadPaused, DownloadCanceled):
             raise
         except Exception:
-            # Graceful fallback: if multi-segment failed (rate limit, strict CDN, range ignored), try single-stream!
-            if len(task.segments) > 1:
-                await _single_stream_fallback(
-                    task=task,
-                    temp_dir=temp_dir,
-                    headers=base_headers,
-                    limiter=limiter,
-                    should_pause=should_pause,
-                    should_cancel=should_cancel,
-                )
-            else:
-                raise
+            # Graceful fallback: if multi-segment OR single-segment failed (403/Referer/rate limit/range ignored), try resilient single-stream!
+            await _single_stream_fallback(
+                task=task,
+                temp_dir=temp_dir,
+                headers=base_headers,
+                limiter=limiter,
+                should_pause=should_pause,
+                should_cancel=should_cancel,
+            )
     finally:
         stop_event.set()
         try:
@@ -680,6 +684,14 @@ async def run_http_download(
 
     final_size = await loop.run_in_executor(None, _merge_sync)
     cleanup_task_temp(task.id)
+
+    if final_size <= 0 and task.total_bytes != 0:
+        try:
+            if os.path.exists(dest_path):
+                os.remove(dest_path)
+        except Exception:
+            pass
+        raise RuntimeError("Tệp tải về bị rỗng (0 byte) — kết nối bị máy chủ từ chối hoặc ngắt giữa chừng.")
 
     task.filepath = dest_path
     task.filename = Path(dest_path).name

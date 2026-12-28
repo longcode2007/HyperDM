@@ -467,14 +467,19 @@
     });
 
     // 9. Performance Resource Timing API (catches JS-loaded .m3u8/.mpd/.mp4/.mp3/.pdf/.pptx/.docx/.xlsx/.zip)
+    // Skip ephemeral CDN media segments on social sites (googlevideo/tiktokcdn/fbcdn/range=) which fail 403 or download partial chunks!
+    const onSocialSite = F.isSocialHost(location.href);
+    const ephemeralChunkRe = /(googlevideo\.com|tiktokcdn|ttwstatic|fbcdn\.net\/v\/|cdninstagram\.com|[?&](?:bytestart|byteend|range|sq|seg)=|\.m4s(?:[?#]|$)|\.ts(?:[?#]|$))/i;
     try {
       const perfEntries = performance.getEntriesByType("resource") || [];
       for (const entry of perfEntries) {
         const u = entry.name;
         if (!u || !u.startsWith("http")) continue;
+        if (ephemeralChunkRe.test(u)) continue;
         const ext = F.getExt(u);
         if (!ext || !F.EXT_TO_CAT[ext]) continue;
         const cat = F.EXT_TO_CAT[ext];
+        if (onSocialSite && (cat === "video" || cat === "audio")) continue;
         if (["video", "audio", "presentations", "documents", "spreadsheets", "compressed", "programs"].includes(cat)) {
           addItem(u, "", cat, "network");
         }
@@ -655,8 +660,8 @@
       const btn = e.currentTarget;
       btn.disabled = true;
       btn.textContent = "⏳ Đang quét chất lượng từ máy chủ...";
-      chrome.runtime.sendMessage({ type: "HYPERDM_ANALYZE", url: item.url }, (res) => {
-        if (chrome.runtime.lastError || !res?.ok || !res.info?.formats?.length) {
+      safeSendMessage({ type: "HYPERDM_ANALYZE", url: item.url }, (res, err) => {
+        if (err || !res?.ok || !res.info?.formats?.length) {
           btn.disabled = false;
           btn.textContent = `❌ ${res?.error || "Không phân tích được — kiểm tra HyperDM đang mở"}`;
           return;

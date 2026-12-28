@@ -177,6 +177,14 @@ async def list_downloads():
     return {"tasks": [t.model_dump() for t in manager.list_tasks()]}
 
 
+@app.get("/api/downloads/{task_id}")
+async def get_download(task_id: str):
+    task = manager.tasks.get(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="Không tìm thấy tác vụ.")
+    return task.model_dump()
+
+
 @app.post("/api/analyze")
 async def analyze(req: AnalyzeRequest):
     try:
@@ -186,6 +194,7 @@ async def analyze(req: AnalyzeRequest):
             cookies=req.cookies,
             download_profile=req.download_profile,
             cookie_entries=req.cookie_entries,
+            browser_ua=req.browser_ua,
         )
         return result
     except Exception as exc:
@@ -224,6 +233,7 @@ async def add_batch(req: BatchDownloadRequest):
                 download_profile=req.download_profile,
                 organize_by_category=req.organize_by_category,
                 cookie_entries=req.cookie_entries,
+                browser_ua=req.browser_ua,
                 auto_start=True,
             )
         )

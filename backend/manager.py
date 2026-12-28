@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import time
 import uuid
 from pathlib import Path
 from typing import Callable, Optional
+from urllib.parse import urlparse
 
 from .config import category_subfolder, detect_category, is_social_url, sanitize_filename
 from .editor import apply_edit, compute_hashes, inspect_file, rename_file
@@ -48,8 +50,30 @@ class DownloadManager:
         self._pause_flags: dict[str, bool] = {}
         self._cancel_flags: dict[str, bool] = {}
         self._transient_cookies: dict[str, list[dict]] = {}
+        self._transient_uas: dict[str, str] = {}
         self._listeners: set[Callable[[dict], None]] = set()
         self._load_existing()
+
+    @staticmethod
+    def _cookie_header_from_entries(url: str, entries: Optional[list[dict]]) -> Optional[str]:
+        if not entries:
+            return None
+        try:
+            host = (urlparse(url).hostname or "").lower()
+        except Exception:
+            return None
+        if not host:
+            return None
+        pairs = []
+        for c in entries:
+            dom = str(c.get("domain") or "").lstrip(".").lower()
+            name = str(c.get("name") or "").strip()
+            val = str(c.get("value") or "")
+            if not dom or not name:
+                continue
+            if host == dom or host.endswith("." + dom):
+                pairs.append(f"{name}={val}")
+        return "; ".join(pairs) if pairs else None
 
     def _load_existing(self) -> None:
         for task in self.storage.load_tasks():
@@ -95,10 +119,13 @@ class DownloadManager:
         cookies: Optional[str] = None,
         download_profile: str = "auto",
         cookie_entries: Optional[list[dict]] = None,
+        browser_ua: Optional[str] = None,
     ) -> dict:
         url = url.strip()
         if not url:
             raise ValueError("URL không được để trống.")
+        effective_ua = (browser_ua or "").strip() or self.settings.user_agent
+        effective_cookies = cookies or self._cookie_header_from_entries(url, cookie_entries)
 
         if is_data_uri(url):
             return {
@@ -171,7 +198,7 @@ class DownloadManager:
                     expanded,
                     referer=referer,
                     cookies=cookies,
-                    user_agent=self.settings.user_agent,
+                    user_agent=effective_ua,
                     cookie_entries=cookie_entries,
                 )
                 return {"type": "video", "note": expand_note, **info}
@@ -191,7 +218,7 @@ class DownloadManager:
 
         # 5. Smart HTTP probe for ANY file format (PDF, PPTX, DOCX, XLSX, ZIP, EXE, MP4, MP3, PNG, BIN...)
         try:
-            info = await probe_url(expanded, self.settings.user_agent, referer=referer, cookies=cookies)
+            info = await probe_url(expanded, effective_ua, referer=referer, cookies=effective_cookies)
             if expand_note and not info.get("note"):
                 info["note"] = expand_note
             ct = (info.get("content_type") or "").lower()
@@ -310,6 +337,8 @@ class DownloadManager:
         self.tasks[task.id] = task
         if req.cookie_entries:
             self._transient_cookies[task.id] = req.cookie_entries
+        if req.browser_ua:
+            self._transient_uas[task.id] = req.browser_ua.strip()
         self.storage.save_task(task)
         self._emit("task_updated", task.model_dump())
 
@@ -442,6 +471,9 @@ class DownloadManager:
                     ):
                         task.task_type = "video"
 
+                effective_ua = self._transient_uas.get(task_id) or self.settings.user_agent
+                task_ck_entries = self._transient_cookies.get(task_id)
+
                 if task.task_type == "video":
                     try:
                         await run_video_download(
@@ -450,13 +482,13 @@ class DownloadManager:
                             should_pause=lambda: self._pause_flags.get(task_id, False),
                             should_cancel=lambda: self._cancel_flags.get(task_id, False),
                             on_progress=self._on_task_progress,
-                            user_agent=self.settings.user_agent,
-                            cookie_entries=self._transient_cookies.get(task_id),
+                            user_agent=effective_ua,
+                            cookie_entries=task_ck_entries,
                         )
                     except (VideoDownloadPaused, VideoDownloadCanceled):
                         raise
                     except Exception as vid_err:
-                        img_fb = await resolve_pinterest_image_fallback(task.url, self.settings.user_agent)
+                        img_fb = await resolve_pinterest_image_fallback(task.url, effective_ua)
                         if img_fb and img_fb.get("url"):
                             task.url = img_fb["url"]
                             task.task_type = "http"
@@ -467,7 +499,7 @@ class DownloadManager:
                             task.post_process_note = img_fb.get("note")
                             await run_http_download(
                                 task=task,
-                                user_agent=self.settings.user_agent,
+                                user_agent=effective_ua,
                                 speed_limit_kbps=self.settings.speed_limit_kbps,
                                 should_pause=lambda: self._pause_flags.get(task_id, False),
                                 should_cancel=lambda: self._cancel_flags.get(task_id, False),
@@ -476,10 +508,14 @@ class DownloadManager:
                         else:
                             raise vid_err
                 else:
+                    # For direct HTTP files from Extension, temporarily supply host-matched session cookies if user didn't provide manual cookies
+                    had_manual_cookies = bool(task.cookies)
+                    if not had_manual_cookies and task_ck_entries:
+                        task.cookies = self._cookie_header_from_entries(task.url, task_ck_entries)
                     try:
                         await run_http_download(
                             task=task,
-                            user_agent=self.settings.user_agent,
+                            user_agent=effective_ua,
                             speed_limit_kbps=self.settings.speed_limit_kbps,
                             should_pause=lambda: self._pause_flags.get(task_id, False),
                             should_cancel=lambda: self._cancel_flags.get(task_id, False),
@@ -492,15 +528,67 @@ class DownloadManager:
                         task.downloaded_bytes = 0
                         task.total_bytes = 0
                         cleanup_task_temp(task.id)
-                        await run_video_download(
-                            task=task,
-                            speed_limit_kbps=self.settings.speed_limit_kbps,
-                            should_pause=lambda: self._pause_flags.get(task_id, False),
-                            should_cancel=lambda: self._cancel_flags.get(task_id, False),
-                            on_progress=self._on_task_progress,
-                            user_agent=self.settings.user_agent,
-                            cookie_entries=self._transient_cookies.get(task_id),
-                        )
+                        try:
+                            await run_video_download(
+                                task=task,
+                                speed_limit_kbps=self.settings.speed_limit_kbps,
+                                should_pause=lambda: self._pause_flags.get(task_id, False),
+                                should_cancel=lambda: self._cancel_flags.get(task_id, False),
+                                on_progress=self._on_task_progress,
+                                user_agent=effective_ua,
+                                cookie_entries=task_ck_entries,
+                            )
+                        except (VideoDownloadPaused, VideoDownloadCanceled):
+                            raise
+                        except Exception as vid_err:
+                            # If webpage had no video (e.g. GitHub repo or regular article), handle cleanly instead of red error!
+                            gh_m = re.match(r"^https?://(?:www\.)?github\.com/([^/]+)/([^/?#]+)/?$", task.url, re.I)
+                            if gh_m:
+                                owner, repo = gh_m.group(1), gh_m.group(2)
+                                task.url = f"https://github.com/{owner}/{repo}/archive/HEAD.zip"
+                                task.task_type = "http"
+                                task.filename = f"{repo}-main.zip"
+                                task.segments = []
+                                task.downloaded_bytes = 0
+                                task.total_bytes = 0
+                                task.post_process_note = "Tự động tải mã nguồn GitHub (.zip)"
+                                await run_http_download(
+                                    task=task,
+                                    user_agent=effective_ua,
+                                    speed_limit_kbps=self.settings.speed_limit_kbps,
+                                    should_pause=lambda: self._pause_flags.get(task_id, False),
+                                    should_cancel=lambda: self._cancel_flags.get(task_id, False),
+                                    on_progress=self._on_task_progress,
+                                )
+                            elif any(k in str(vid_err).lower() for k in ("unsupported url", "no video", "unable to extract")):
+                                res = await download_webpage_as_document(
+                                    url=task.url,
+                                    save_dir=task.save_dir,
+                                    export_format="md",
+                                    user_agent=effective_ua,
+                                    custom_filename=None if task.filename in ("download_file", "video_download.mp4") else task.filename,
+                                    referer=task.referer,
+                                    cookies=task.cookies,
+                                )
+                                task.task_type = "http"
+                                task.filepath = res["filepath"]
+                                task.filename = res["filename"]
+                                task.total_bytes = res["size"]
+                                task.downloaded_bytes = res["size"]
+                                task.category = res["category"]
+                                task.post_process_note = "Trang web không chứa video — đã tự lưu nội dung thành Markdown (.md)"
+                                task.progress = 100.0
+                                task.speed = 0.0
+                                task.eta = 0
+                                task.status = "completed"
+                                task.completed_at = time.time()
+                                task.updated_at = time.time()
+                                await self._on_task_progress(task)
+                            else:
+                                raise vid_err
+                    finally:
+                        if not had_manual_cookies:
+                            task.cookies = None
 
             if task.status == "completed":
                 await self._run_post_process_if_enabled(task)
@@ -531,6 +619,7 @@ class DownloadManager:
             self._pause_flags.pop(task_id, None)
             self._cancel_flags.pop(task_id, None)
             self._transient_cookies.pop(task_id, None)
+            self._transient_uas.pop(task_id, None)
             await self._schedule()
 
     async def _schedule(self) -> None:

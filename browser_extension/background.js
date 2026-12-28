@@ -125,6 +125,7 @@ async function sendToHyperDM(url, opts = {}) {
       opts.organize_by_category !== undefined ? opts.organize_by_category : cfg.organizeByCategory,
     referer: opts.referer || null,
     cookie_entries: cookieEntries,
+    browser_ua: navigator.userAgent || null,
     post_process: opts.post_process || null,
     auto_start: true,
   };
@@ -138,7 +139,37 @@ async function sendToHyperDM(url, opts = {}) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err.detail || `HTTP ${res.status}`);
   }
-  return res.json();
+  return { task: await res.json(), port: cfg.port };
+}
+
+function watchTaskCompletion(taskId, port, tabId) {
+  if (!taskId || !tabId) return;
+  let tries = 0;
+  const maxTries = 75; // ~90s
+  const poll = async () => {
+    tries++;
+    try {
+      const r = await fetch(`${baseUrl(port)}/api/downloads/${encodeURIComponent(taskId)}`);
+      if (!r.ok) return;
+      const t = await r.json();
+      if (t.status === "completed") {
+        notifyTab(tabId, `✅ Tải hoàn tất 100%: ${t.filename || "Tệp đã lưu vào HyperDM"}`, true);
+        return;
+      }
+      if (t.status === "error") {
+        const msg = (t.error || "Không thể tải xuống").slice(0, 120);
+        notifyTab(tabId, `❌ Lỗi tải: ${msg}`, false);
+        return;
+      }
+      if (t.status === "canceled" || t.status === "paused") return;
+    } catch {
+      return;
+    }
+    if (tries < maxTries) {
+      setTimeout(poll, 1200);
+    }
+  };
+  setTimeout(poll, 1500);
 }
 
 async function analyzeWithHyperDM(url, opts = {}) {
@@ -151,6 +182,7 @@ async function analyzeWithHyperDM(url, opts = {}) {
       url,
       referer: opts.referer || null,
       cookie_entries: cookieEntries,
+      browser_ua: navigator.userAgent || null,
       download_profile: opts.download_profile || "auto",
     }),
   });
@@ -175,6 +207,7 @@ async function sendBatchToHyperDM(urls, opts = {}) {
       organize_by_category:
         opts.organize_by_category !== undefined ? opts.organize_by_category : cfg.organizeByCategory,
       cookie_entries: cookieEntries,
+      browser_ua: navigator.userAgent || null,
     }),
   });
   if (!res.ok) {
@@ -267,8 +300,9 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   }
 
   try {
-    await sendToHyperDM(url, opts);
-    notifyTab(tab?.id, `⚡ Đã gửi sang HyperDM (${label})!`, true);
+    const { task, port } = await sendToHyperDM(url, opts);
+    notifyTab(tab?.id, `⚡ Đã gửi sang HyperDM (${label}) — đang tải...`, true);
+    if (task?.id && tab?.id) watchTaskCompletion(task.id, port, tab.id);
   } catch {
     notifyTab(tab?.id, "Không kết nối được HyperDM — hãy mở ứng dụng HyperDM trên máy trước.", false);
   }
@@ -278,7 +312,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === "HYPERDM_ADD") {
     const opts = { referer: sender?.tab?.url || null, ...(msg.opts || {}) };
     sendToHyperDM(msg.url, opts)
-      .then((task) => sendResponse({ ok: true, task }))
+      .then(({ task, port }) => {
+        if (task?.id && sender?.tab?.id) watchTaskCompletion(task.id, port, sender.tab.id);
+        sendResponse({ ok: true, task });
+      })
       .catch((err) => sendResponse({ ok: false, error: err.message }));
     return true;
   }

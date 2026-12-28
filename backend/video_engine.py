@@ -6,11 +6,122 @@ import tempfile
 import time
 from pathlib import Path
 from typing import Awaitable, Callable, Optional
+from urllib.parse import urlparse
 
 import yt_dlp
 
 from .config import detect_category, get_ffmpeg_path, sanitize_filename
 from .models import DownloadTask
+
+# Public-first platforms where yt-dlp's native extractor works cleanly WITHOUT browser cookies
+# (sending mismatched Chrome cookies/UA often triggers 403 Forbidden WAF, e.g. TikTok).
+# If the clean attempt fails (e.g. private/age-gated/login-required), we automatically fall back to browser cookies!
+_PUBLIC_FIRST_HOSTS = (
+    "tiktok.com",
+    "douyin.com",
+    "youtube.com",
+    "youtu.be",
+    "pinterest.com",
+    "pin.it",
+    "vimeo.com",
+    "dailymotion.com",
+    "dai.ly",
+    "bilibili.com",
+    "b23.tv",
+    "soundcloud.com",
+    "twitch.tv",
+    "reddit.com",
+    "v.redd.it",
+    "redd.it",
+    "snapchat.com",
+    "streamable.com",
+    "rumble.com",
+    "odysee.com",
+    "ted.com",
+    "giphy.com",
+    "imgur.com",
+    "9gag.com",
+)
+
+
+def _is_public_first_url(url: str) -> bool:
+    try:
+        host = (urlparse(url).hostname or "").lower()
+    except Exception:
+        return False
+    return any(host == d or host.endswith("." + d) for d in _PUBLIC_FIRST_HOSTS)
+
+
+def _extract_with_cascade(
+    url: str,
+    base_opts: dict,
+    download: bool,
+    referer: Optional[str] = None,
+    cookies: Optional[str] = None,
+    user_agent: Optional[str] = None,
+    cookie_file: Optional[str] = None,
+    audio_only: bool = False,
+) -> dict:
+    """
+    Resilient multi-strategy yt-dlp runner:
+    - Public-first sites (TikTok/YouTube/Pinterest/...): try clean native yt-dlp first, then cookie+browser-header fallback.
+    - Auth-often sites (FB/IG/X/Threads/...): try cookie+browser-header first when cookies exist, then clean native fallback.
+    - Always falls back to `bv*+ba/b/best` when a requested format is unavailable.
+    """
+    clean_opts = dict(base_opts)
+    auth_opts = dict(base_opts)
+    headers = _build_ydl_headers(referer, cookies, user_agent)
+    if headers:
+        auth_opts["http_headers"] = headers
+    if cookie_file:
+        auth_opts["cookiefile"] = cookie_file
+
+    has_auth = bool(cookie_file or (cookies and cookies.strip()))
+    has_extra = bool(has_auth or headers)
+
+    if _is_public_first_url(url):
+        strategies = [clean_opts, auth_opts] if has_extra else [clean_opts]
+    else:
+        if has_auth:
+            strategies = [auth_opts, clean_opts]
+        elif headers:
+            strategies = [clean_opts, auth_opts]
+        else:
+            strategies = [clean_opts]
+
+    last_err: Optional[Exception] = None
+    for strat_opts in strategies:
+        try:
+            with yt_dlp.YoutubeDL(strat_opts) as ydl:
+                info = ydl.extract_info(url, download=download)
+            if info is not None:
+                return info
+        except (VideoDownloadCanceled, VideoDownloadPaused):
+            raise
+        except yt_dlp.utils.DownloadError as err:
+            err_msg = str(err)
+            if "Requested format is not available" in err_msg and not audio_only:
+                try:
+                    fb_opts = dict(strat_opts)
+                    fb_opts["format"] = "bv*+ba/b/best"
+                    with yt_dlp.YoutubeDL(fb_opts) as ydl:
+                        info = ydl.extract_info(url, download=download)
+                    if info is not None:
+                        return info
+                except (VideoDownloadCanceled, VideoDownloadPaused):
+                    raise
+                except Exception as fb_err:
+                    last_err = fb_err
+                    continue
+            last_err = err
+            continue
+        except Exception as err:
+            last_err = err
+            continue
+
+    if last_err:
+        raise last_err
+    raise RuntimeError("Không thể trích xuất hoặc tải video từ đường dẫn này.")
 
 
 def _write_temp_netscape_cookies(cookie_entries: Optional[list[dict]]) -> Optional[str]:
@@ -93,18 +204,21 @@ def analyze_video_sync(
         "extract_flat": False,
         "nocheckcertificate": True,
     }
-    headers = _build_ydl_headers(referer, cookies, user_agent)
-    if headers:
-        ydl_opts["http_headers"] = headers
-    if cookie_file:
-        ydl_opts["cookiefile"] = cookie_file
     ffmpeg_path = get_ffmpeg_path()
     if ffmpeg_path:
         ydl_opts["ffmpeg_location"] = ffmpeg_path
 
     try:
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(url, download=False)
+        info = _extract_with_cascade(
+            url=url,
+            base_opts=ydl_opts,
+            download=False,
+            referer=referer,
+            cookies=cookies,
+            user_agent=user_agent,
+            cookie_file=cookie_file,
+            audio_only=False,
+        )
     finally:
         _cleanup_cookiefile(cookie_file)
 
@@ -399,11 +513,6 @@ async def run_video_download(
             "fragment_retries": 5,
             "merge_output_format": "mp4" if not task.audio_only else None,
         }
-        headers = _build_ydl_headers(task.referer, task.cookies, user_agent)
-        if headers:
-            ydl_opts["http_headers"] = headers
-        if cookie_file:
-            ydl_opts["cookiefile"] = cookie_file
         if speed_limit_kbps > 0:
             ydl_opts["ratelimit"] = speed_limit_kbps * 1024
         if ffmpeg_path:
@@ -433,17 +542,16 @@ async def run_video_download(
                 ydl_opts["subtitlesformat"] = "srt/vtt/best"
 
         try:
-            try:
-                with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                    info = ydl.extract_info(task.url, download=True)
-            except yt_dlp.utils.DownloadError as err:
-                if "Requested format is not available" in str(err) and not task.audio_only:
-                    fallback_opts = dict(ydl_opts)
-                    fallback_opts["format"] = "bv*+ba/b/best"
-                    with yt_dlp.YoutubeDL(fallback_opts) as ydl:
-                        info = ydl.extract_info(task.url, download=True)
-                else:
-                    raise
+            info = _extract_with_cascade(
+                url=task.url,
+                base_opts=ydl_opts,
+                download=True,
+                referer=task.referer,
+                cookies=task.cookies,
+                user_agent=user_agent,
+                cookie_file=cookie_file,
+                audio_only=task.audio_only,
+            )
         finally:
             _cleanup_cookiefile(cookie_file)
 
@@ -473,9 +581,11 @@ async def run_video_download(
             resolved = str(mp4_cand) if mp4_cand.exists() else str(cand)
 
     if resolved and os.path.exists(resolved):
+        size = os.path.getsize(resolved)
+        if size <= 0:
+            raise RuntimeError("Tệp video tải về bị rỗng (0 byte) — nguồn bị ngắt kết nối.")
         task.filepath = resolved
         task.filename = Path(resolved).name
-        size = os.path.getsize(resolved)
         task.total_bytes = size
         task.downloaded_bytes = size
     elif info and info.get("title"):
