@@ -640,7 +640,13 @@ def _test_privacy_guard_sync() -> str:
     assert same_score > 0.85, f"Owner self-match too low: {same_score}"
     assert diff_score < same_score - 0.15, f"Stranger separation too weak: same={same_score}, diff={diff_score}"
     assert (BASE_DIR / "guard_overlay.py").exists()
-    return f"Win32 Idle={idle:.1f}s | Khớp chủ máy={same_score*100:.1f}% vs Người lạ={diff_score*100:.1f}% | Overlay sẵn sàng"
+    # Verify media playback heartbeat pauses auto-lock so watching movies/videos is never interrupted
+    from .privacy_guard import PrivacyGuardManager
+    gm = PrivacyGuardManager()
+    gm.record_media_heartbeat("youtube.com")
+    m_on, m_reason = gm.is_media_or_fullscreen_active()
+    assert m_on and "youtube.com" in m_reason
+    return f"Win32 Idle={idle:.1f}s | Khớp chủ máy={same_score*100:.1f}% vs Người lạ={diff_score*100:.1f}% | Hoãn khóa khi xem phim OK"
 
 
 from .translator import (
@@ -669,7 +675,7 @@ async def _test_hyper_translate() -> str:
     )
     assert chat["peer_lang"] == "ja" and chat["target_lang"] == "ja" and len(chat["translated"]) >= 4
 
-    # 4. End-to-End Video Audio ASR -> Auto-Detect Spoken EN -> Translate to Device Lang -> Instant Voice-Over MP3!
+    # 4. End-to-End Video Audio ASR -> Auto-Detect Spoken EN -> Translate to Device Lang -> Studio Neural Voice + WordBoundary Timings!
     en_speech = await synthesize_tts_mp3("Hello everyone, welcome to this technology video.", lang="en", gender="female")
     asr = await transcribe_and_translate_audio_chunk(
         en_speech["audio_bytes"],
@@ -680,9 +686,10 @@ async def _test_hyper_translate() -> str:
     assert asr["has_speech"] and asr["detected_lang"] == "en", f"ASR failed: {asr}"
     assert asr["target_lang"] == dev["device_lang"] and len(asr["translated"]) >= 5
     assert asr["audio_data_url"] and asr["audio_data_url"].startswith("data:audio/mpeg;base64,")
+    assert len(asr.get("word_timings") or []) >= 3, f"Missing karaoke word_timings: {asr}"
     return (
-        f"Thiết bị={dev['device_lang_name']} | ASR nghe EN→dịch {dev['device_lang'].upper()} "
-        f"({asr['translated'][:36]}...) + Lồng tiếng MP3 OK | Chat JA OK"
+        f"Thiết bị={dev['device_lang_name']} | Giọng={asr.get('voice')} ({len(asr['word_timings'])} mốc từng chữ) | "
+        f"ASR EN→{dev['device_lang'].upper()} OK"
     )
 
 

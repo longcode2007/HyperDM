@@ -680,6 +680,20 @@ async def toolkit_zip(payload: dict = Body(...)):
     )
 
 
+@app.post("/api/toolkit/save-zip")
+async def toolkit_save_zip(payload: dict = Body(...)):
+    """Build batch ZIP and save directly into HyperDM download directory so user always knows exact path."""
+    items = payload.get("items") or []
+    zip_name = str(payload.get("zip_name") or "HyperDM-Images.zip")
+    if not items:
+        raise HTTPException(status_code=400, detail="Không có tệp nào để nén ZIP.")
+    loop = asyncio.get_running_loop()
+    data = await loop.run_in_executor(None, build_batch_zip, items)
+    save_dir = manager.get_settings().download_dir
+    saved_path = save_output_to_dir(save_dir, zip_name, data)
+    return {"ok": True, "filepath": saved_path, "filename": Path(saved_path).name, "save_dir": save_dir, "size": len(data)}
+
+
 @app.post("/api/toolkit/save")
 async def toolkit_save_to_folder(payload: dict = Body(...)):
     """Save 1 or many processed toolkit outputs directly into HyperDM's download directory."""
@@ -764,6 +778,12 @@ async def guard_clear_events():
     return privacy_guard.clear_events()
 
 
+@app.post("/api/guard/media-heartbeat")
+async def guard_media_heartbeat(payload: dict = Body(default_factory=dict)):
+    privacy_guard.record_media_heartbeat(source=str(payload.get("source") or "browser"))
+    return {"ok": True}
+
+
 @app.get("/api/guard/snapshot/{filename}")
 async def guard_snapshot(filename: str):
     safe = Path(filename).name
@@ -799,6 +819,7 @@ async def translate_asr_chunk_api(request: Request, payload: dict = Body(...)):
             gender=str(payload.get("gender") or "female"),
             include_tts=bool(payload.get("include_tts", True)),
             browser_locale=bl or None,
+            previous_text=str(payload.get("previous_text") or "").strip() or None,
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -856,6 +877,8 @@ async def translate_tts_api(payload: dict = Body(...)):
             "voice": res["voice"],
             "lang": res["lang"],
             "size": res["size"],
+            "duration_ms": res.get("duration_ms", 0),
+            "word_timings": res.get("word_timings") or [],
             "mime": res["mime"],
             "audio_data_url": res["audio_data_url"],
         }

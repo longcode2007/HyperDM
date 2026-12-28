@@ -1,10 +1,10 @@
 /**
- * HyperDM Offscreen Live Tab Audio Listener & Smart Dubbing Mixer (v2.9.0)
- * - Captures exact digital audio output of the active browser tab via chrome.tabCapture streamId
- * - Routes original video audio through a Web Audio GainNode to speakers so audio NEVER mutes
- * - Runs lightweight RMS Voice Activity Detection (VAD) and slices 4s speech chunks
- * - Sends speech chunks to background.js -> HyperDM Whisper ASR + Translator + TTS
- * - Ducks original video volume smoothly to 18% while playing translated AI voice-over!
+ * HyperDM Offscreen Live Tab Audio Listener & Word-Synced Neural Dubbing Mixer (v2.9.5)
+ * - Captures exact digital audio output of active tab via chrome.tabCapture
+ * - Routes original video audio through Web Audio GainNode so audio NEVER mutes
+ * - Smart PAUSE-AWARE Speech Endpointing (cuts on natural breath pauses, NEVER mid-word!)
+ * - Passes rolling context (previous_text) for sharper Whisper recognition & natural translation
+ * - Broadcasts 45ms WordBoundary karaoke sync events so subtitles highlight word-by-word with the narrator!
  */
 let mediaStream = null;
 let audioCtx = null;
@@ -16,14 +16,20 @@ let currentTabId = null;
 let targetLang = "device";
 let voiceGender = "female";
 let speakEnabled = true;
-let chunkPeakRms = 0;
-let rmsTimer = null;
-let sliceTimer = null;
-let inFlight = false;
 
-// Voice-over playback queue with smooth GainNode ducking
-const dubQueue = [];
+// Smart pause-aware speech endpointing state
+let segStartTs = 0;
+let segHadSpeech = false;
+let segLastVoiceTs = 0;
+let segPeakRms = 0;
+let vadTimer = null;
+let inFlight = false;
+let lastRecognizedText = "";
+
+// Neural dubbing playback queue + karaoke word-sync broadcast
+const dubQueue = []; // { audio_data_url, word_timings, duration_ms, original, translated, detected_lang, target_lang }
 let currentDubAudio = null;
+let dubSyncTimer = null;
 let playingDub = false;
 
 function duckOriginalAudio(duck) {
@@ -31,25 +37,59 @@ function duckOriginalAudio(duck) {
   try {
     const now = audioCtx.currentTime;
     gainNode.gain.cancelScheduledValues(now);
-    gainNode.gain.setTargetAtTime(duck ? 0.18 : 1.0, now, 0.12);
+    gainNode.gain.setTargetAtTime(duck ? 0.16 : 1.0, now, 0.1);
   } catch {}
 }
 
+function sendDubSync(item, currentMs, phase) {
+  if (!currentTabId) return;
+  chrome.runtime.sendMessage(
+    {
+      type: "HYPERTR_OFFSCREEN_SUB_SYNC",
+      tabId: currentTabId,
+      phase,
+      current_ms: currentMs,
+      duration_ms: item.duration_ms || 0,
+      word_timings: item.word_timings || [],
+      original: item.original || "",
+      translated: item.translated || "",
+      detected_lang: item.detected_lang || "",
+      target_lang: item.target_lang || targetLang,
+      same_language: !!item.same_language,
+    },
+    () => { void chrome.runtime.lastError; }
+  );
+}
+
 function playNextDub() {
+  if (dubSyncTimer) { clearInterval(dubSyncTimer); dubSyncTimer = null; }
   if (!speakEnabled || !dubQueue.length) {
     playingDub = false;
     duckOriginalAudio(false);
     return;
   }
   playingDub = true;
-  const dataUrl = dubQueue.shift();
+  const item = dubQueue.shift();
   duckOriginalAudio(true);
+  sendDubSync(item, 0, "start");
+
   try {
-    const a = new Audio(dataUrl);
+    const a = new Audio(item.audio_data_url);
     currentDubAudio = a;
     a.volume = 1.0;
+    a.preservesPitch = true;
+    // Slight natural speed-up if another sentence is already queued so dubbing stays on beat!
+    a.playbackRate = dubQueue.length > 0 ? 1.15 : 1.04;
+
+    dubSyncTimer = setInterval(() => {
+      if (!currentDubAudio || currentDubAudio.paused) return;
+      sendDubSync(item, Math.round(currentDubAudio.currentTime * 1000), "progress");
+    }, 45);
+
     const finish = () => {
+      if (dubSyncTimer) { clearInterval(dubSyncTimer); dubSyncTimer = null; }
       if (currentDubAudio === a) currentDubAudio = null;
+      sendDubSync(item, item.duration_ms || 99999, "end");
       playNextDub();
     };
     a.onended = finish;
@@ -60,15 +100,15 @@ function playNextDub() {
   }
 }
 
-function enqueueDubAudio(dataUrl) {
-  if (!speakEnabled || !dataUrl) return;
-  // Keep queue short (max 2 pending lines) so live dubbing never falls far behind video!
+function enqueueDubItem(item) {
+  if (!speakEnabled || !item?.audio_data_url) return;
   while (dubQueue.length >= 2) dubQueue.shift();
-  dubQueue.push(dataUrl);
+  dubQueue.push(item);
   if (!playingDub) playNextDub();
 }
 
 function stopDubPlayback() {
+  if (dubSyncTimer) { clearInterval(dubSyncTimer); dubSyncTimer = null; }
   dubQueue.length = 0;
   if (currentDubAudio) {
     try { currentDubAudio.pause(); } catch {}
@@ -90,7 +130,11 @@ function blobToBase64(blob) {
 function startSegmentRecorder() {
   if (!running || !mediaStream) return;
   const chunks = [];
-  chunkPeakRms = 0;
+  segStartTs = Date.now();
+  segHadSpeech = false;
+  segLastVoiceTs = 0;
+  segPeakRms = 0;
+
   let mime = "audio/webm;codecs=opus";
   if (!MediaRecorder.isTypeSupported(mime)) mime = "audio/webm";
   try {
@@ -104,9 +148,9 @@ function startSegmentRecorder() {
   };
 
   recorder.onstop = async () => {
-    const peak = chunkPeakRms;
-    if (running) startSegmentRecorder(); // Immediately start next 4s window with zero gap!
-    if (!chunks.length || peak < 0.008 || inFlight) return;
+    const hadVoice = segHadSpeech && segPeakRms >= 0.009;
+    if (running) startSegmentRecorder(); // Seamlessly begin next phrase window
+    if (!chunks.length || !hadVoice || inFlight) return;
     const blob = new Blob(chunks, { type: mime });
     if (blob.size < 1800) return;
 
@@ -121,13 +165,15 @@ function startSegmentRecorder() {
           target_lang: targetLang,
           gender: voiceGender,
           include_tts: speakEnabled,
+          previous_text: lastRecognizedText,
           browser_locale: navigator.languages ? navigator.languages.join(",") : navigator.language,
         },
         (res) => {
           inFlight = false;
-          if (chrome.runtime.lastError || !res?.ok) return;
-          if (res.has_speech && !res.same_language && res.audio_data_url && speakEnabled) {
-            enqueueDubAudio(res.audio_data_url);
+          if (chrome.runtime.lastError || !res?.ok || !res.has_speech) return;
+          if (res.original) lastRecognizedText = res.original.slice(-140);
+          if (!res.same_language && res.audio_data_url && speakEnabled) {
+            enqueueDubItem(res);
           }
         }
       );
@@ -138,11 +184,6 @@ function startSegmentRecorder() {
 
   try {
     recorder.start();
-    sliceTimer = setTimeout(() => {
-      if (recorder && recorder.state === "recording") {
-        try { recorder.stop(); } catch {}
-      }
-    }, 3800);
   } catch {}
 }
 
@@ -152,6 +193,7 @@ async function startCapture(msg) {
   targetLang = msg.targetLang || "device";
   voiceGender = msg.gender || "female";
   speakEnabled = msg.speak !== false;
+  lastRecognizedText = "";
 
   mediaStream = await navigator.mediaDevices.getUserMedia({
     audio: {
@@ -163,7 +205,7 @@ async function startCapture(msg) {
     video: false,
   });
 
-  // Route tab audio cleanly to speakers via GainNode so user still hears video!
+  // Route tab audio cleanly to speakers via GainNode so user always hears original video!
   audioCtx = new AudioContext();
   const source = audioCtx.createMediaStreamSource(mediaStream);
   gainNode = audioCtx.createGain();
@@ -174,15 +216,33 @@ async function startCapture(msg) {
   source.connect(gainNode);
   gainNode.connect(audioCtx.destination);
 
+  // Real-Time Pause-Aware Speech Endpointing (checks RMS every 100ms)
   const timeBuf = new Float32Array(analyser.fftSize);
-  rmsTimer = setInterval(() => {
-    if (!analyser) return;
+  vadTimer = setInterval(() => {
+    if (!running || !analyser || !recorder || recorder.state !== "recording") return;
     analyser.getFloatTimeDomainData(timeBuf);
     let sum = 0;
     for (let i = 0; i < timeBuf.length; i++) sum += timeBuf[i] * timeBuf[i];
     const rms = Math.sqrt(sum / timeBuf.length);
-    if (rms > chunkPeakRms) chunkPeakRms = rms;
-  }, 150);
+    const now = Date.now();
+    const elapsed = now - segStartTs;
+
+    if (rms > segPeakRms) segPeakRms = rms;
+    if (rms > 0.011) {
+      segHadSpeech = true;
+      segLastVoiceTs = now;
+    }
+
+    // Cut cleanly at natural speech pause (420ms silence after >=1.6s speech) OR max 5.2s phrase window
+    const silenceAfterSpeech = segHadSpeech && segLastVoiceTs > 0 && (now - segLastVoiceTs) >= 420 && elapsed >= 1600;
+    const hitMaxWindow = elapsed >= 5200;
+    // If pure silence for 3.5s, reset recorder cleanly to keep buffers lean
+    const pureSilenceReset = !segHadSpeech && elapsed >= 3500;
+
+    if (silenceAfterSpeech || hitMaxWindow || pureSilenceReset) {
+      try { recorder.stop(); } catch {}
+    }
+  }, 100);
 
   running = true;
   mediaStream.getTracks().forEach((t) => {
@@ -197,8 +257,7 @@ async function startCapture(msg) {
 function stopCapture() {
   running = false;
   inFlight = false;
-  if (sliceTimer) { clearTimeout(sliceTimer); sliceTimer = null; }
-  if (rmsTimer) { clearInterval(rmsTimer); rmsTimer = null; }
+  if (vadTimer) { clearInterval(vadTimer); vadTimer = null; }
   if (recorder && recorder.state !== "inactive") {
     try { recorder.stop(); } catch {}
   }

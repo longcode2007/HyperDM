@@ -263,6 +263,20 @@
           </div>
         </div>
 
+        <!-- Crystal-clear Saved Output Location Bar (always shows exact disk path + 1-click Explorer reveal!) -->
+        <div id="tk-saved-banner" class="hidden" style="display:none;align-items:center;justify-content:space-between;gap:10px;padding:8px 14px;margin:0 16px 8px;border-radius:10px;background:rgba(16,185,129,0.14);border:1px solid rgba(16,185,129,0.45);color:#d1fae5;font-size:12.5px">
+          <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1">
+            <span>✅</span>
+            <span style="font-weight:700;white-space:nowrap">Đã lưu tại:</span>
+            <code id="tk-saved-path" style="color:#6ee7b7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px"></code>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
+            <button class="btn btn-primary" id="tk-saved-open" style="padding:5px 10px;font-size:11.5px">📂 Mở thư mục chứa tệp</button>
+            <button class="btn" id="tk-saved-copy" style="padding:5px 9px;font-size:11.5px">📋 Copy đường dẫn</button>
+            <button class="btn" id="tk-saved-close" style="padding:4px 8px;font-size:12px" title="Ẩn">×</button>
+          </div>
+        </div>
+
         <!-- ================================================================
              WORKSPACE 1: REMOVE AI LABELS + FREEHAND WATERMARK ERASER
              ================================================================ -->
@@ -958,6 +972,11 @@
                   <span class="tk-switch-text">Hú còi cảnh báo âm thanh khi có người lạ</span>
                 </label>
                 <label class="tk-switch">
+                  <input type="checkbox" id="guard-pause-media" checked />
+                  <span class="tk-switch-track"></span>
+                  <span class="tk-switch-text"><strong>🎬 Không tự khóa khi đang xem phim / video / toàn màn hình</strong></span>
+                </label>
+                <label class="tk-switch">
                   <input type="checkbox" id="guard-capture" checked />
                   <span class="tk-switch-track"></span>
                   <span class="tk-switch-text">Tự chụp ảnh lưu nhật ký khi phát hiện nhìn trộm</span>
@@ -965,9 +984,9 @@
                 <label class="tk-switch">
                   <input type="checkbox" id="guard-unlock-input" />
                   <span class="tk-switch-track"></span>
-                  <span class="tk-switch-text">Cho phép chạm chuột/phím để mở nhanh (không cần PIN)</span>
+                  <span class="tk-switch-text">Cho phép chạm chuột/phím để mở nhanh (không cần mật khẩu)</span>
                 </label>
-                <div class="tk-hint">Mẹo an toàn: Phím tắt khẩn cấp <code>Ctrl + Alt + Shift + Q</code> luôn thoát màn hình khóa bất kỳ lúc nào.</div>
+                <div class="tk-hint">🚨 <strong>Khóa chặt chống dòm:</strong> Đoán sai mật khẩu <strong>1 lần</strong> hoặc bấm chuột loạn xạ sẽ <strong>hú còi + nhấp nháy ĐỎ liên tục</strong> cho tới khi nhập đúng mật khẩu hoặc đúng khuôn mặt chủ máy! (Phím khẩn cấp: <code>Ctrl+Alt+Shift+Q</code>)</div>
               </div>
             </div>
 
@@ -1720,7 +1739,7 @@
   </div>
 
   <div class="toast-container" id="toasts"></div>
-  <script src="/static/app.js?v=200"></script>
-  <script src="/static/toolkit.js?v=200"></script>
+  <script src="/static/app.js?v=205"></script>
+  <script src="/static/toolkit.js?v=205"></script>
 </body>
 </html>

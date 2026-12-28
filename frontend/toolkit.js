@@ -56,7 +56,62 @@
     });
   }
 
-  function triggerDownload(dataUrl, filename) {
+  let lastSavedFilePath = "";
+
+  function showSavedPathBanner(filepath) {
+    lastSavedFilePath = filepath || "";
+    const bar = $("tk-saved-banner");
+    const txt = $("tk-saved-path");
+    if (!bar || !txt || !filepath) return;
+    txt.textContent = filepath;
+    txt.title = filepath;
+    bar.classList.remove("hidden");
+    bar.style.display = "flex";
+  }
+
+  $("tk-saved-open")?.addEventListener("click", () => {
+    if (!lastSavedFilePath) return;
+    fetch("/api/toolkit/open-folder", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ filepath: lastSavedFilePath }),
+    }).catch(() => {});
+  });
+  $("tk-saved-copy")?.addEventListener("click", async () => {
+    if (!lastSavedFilePath) return;
+    try {
+      await navigator.clipboard.writeText(lastSavedFilePath);
+      tkToast("📋 Đã sao chép đường dẫn tệp!", "success");
+    } catch {}
+  });
+  $("tk-saved-close")?.addEventListener("click", () => {
+    const bar = $("tk-saved-banner");
+    if (bar) { bar.style.display = "none"; bar.classList.add("hidden"); }
+  });
+
+  async function triggerDownload(dataUrl, filename) {
+    // Always save directly to HyperDM disk folder & highlight in Explorer so user NEVER loses track of saved files!
+    if (typeof dataUrl === "string" && dataUrl.startsWith("data:")) {
+      try {
+        const res = await fetch("/api/toolkit/save", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ items: [{ filename, data_url: dataUrl }] }),
+        });
+        const data = await res.json();
+        if (res.ok && data.paths?.[0]) {
+          const savedPath = data.paths[0];
+          showSavedPathBanner(savedPath);
+          tkToast(`✅ Đã lưu tại: ${savedPath}`, "success");
+          fetch("/api/toolkit/open-folder", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ filepath: savedPath }),
+          }).catch(() => {});
+          return;
+        }
+      } catch {}
+    }
     const a = document.createElement("a");
     a.href = dataUrl;
     a.download = filename;
@@ -67,17 +122,20 @@
 
   async function downloadBatchZip(items, zipName) {
     try {
-      const res = await fetch("/api/toolkit/zip", {
+      const res = await fetch("/api/toolkit/save-zip", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ items, zip_name: zipName }),
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      triggerDownload(url, zipName);
-      setTimeout(() => URL.revokeObjectURL(url), 5000);
-      tkToast(`📦 Đã tải gói ZIP (${items.length} tệp)!`, "success");
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+      showSavedPathBanner(data.filepath);
+      tkToast(`📦 Đã lưu gói ZIP (${items.length} tệp) tại: ${data.filepath}`, "success");
+      fetch("/api/toolkit/open-folder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filepath: data.filepath }),
+      }).catch(() => {});
     } catch (e) {
       tkToast(`Lỗi tạo ZIP: ${e.message}`, "error");
     }
@@ -92,7 +150,8 @@
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
-      tkToast(`💾 Đã lưu ${data.count} tệp vào ${data.save_dir}`, "success");
+      if (data.paths?.[0]) showSavedPathBanner(data.paths[0]);
+      tkToast(`💾 Đã lưu ${data.count} tệp tại: ${data.paths?.[0] || data.save_dir}`, "success");
       if (openAfter && data.paths?.[0]) {
         fetch("/api/toolkit/open-folder", {
           method: "POST",
@@ -1294,6 +1353,7 @@
       $("guard-auto-unlock").checked = c.auto_unlock_owner !== false;
       $("guard-red-alert").checked = c.red_alert !== false;
       $("guard-sound-alarm").checked = c.sound_alarm !== false;
+      if ($("guard-pause-media")) $("guard-pause-media").checked = c.pause_during_media !== false;
       $("guard-capture").checked = c.capture_intruder !== false;
       $("guard-unlock-input").checked = !!c.unlock_on_input;
     }
@@ -1306,6 +1366,9 @@
     } else if (data.state === "locked") {
       pill.textContent = "🔒 Đang che đen màn hình";
       pill.className = "tk-tag warn";
+    } else if (c.enabled && data.media_paused) {
+      pill.textContent = "🎬 Tạm hoãn (đang xem video)";
+      pill.className = "tk-tag";
     } else if (c.enabled) {
       pill.textContent = "🛡️ Đang canh gác";
       pill.className = "tk-tag clean";
@@ -1314,7 +1377,9 @@
       pill.className = "tk-tag";
     }
 
-    $("guard-idle-now").textContent = `${data.idle_seconds_now ?? 0}s / ${c.idle_seconds ?? 15}s`;
+    $("guard-idle-now").textContent = data.media_paused
+      ? `🎬 ${data.media_reason || "Đang xem video/phim"} (không tự khóa)`
+      : `${data.idle_seconds_now ?? 0}s / ${c.idle_seconds ?? 15}s`;
 
     const badge = $("guard-owner-badge");
     const img = $("guard-owner-img");
@@ -1386,6 +1451,7 @@
       auto_unlock_owner: $("guard-auto-unlock").checked,
       red_alert: $("guard-red-alert").checked,
       sound_alarm: $("guard-sound-alarm").checked,
+      pause_during_media: $("guard-pause-media") ? $("guard-pause-media").checked : true,
       capture_intruder: $("guard-capture").checked,
       unlock_on_input: $("guard-unlock-input").checked,
     };
@@ -1409,7 +1475,7 @@
 
   [
     "guard-enabled", "guard-idle-sec", "guard-cam-min", "guard-threshold",
-    "guard-cam-on", "guard-auto-unlock", "guard-red-alert", "guard-sound-alarm", "guard-capture", "guard-unlock-input",
+    "guard-cam-on", "guard-auto-unlock", "guard-red-alert", "guard-sound-alarm", "guard-pause-media", "guard-capture", "guard-unlock-input",
   ].forEach((id) => $(id)?.addEventListener("change", () => saveGuardConfig()));
 
   $("guard-pin-save")?.addEventListener("click", () => saveGuardConfig("✅ Đã đổi mật khẩu / PIN mở khóa riêng thành công!"));

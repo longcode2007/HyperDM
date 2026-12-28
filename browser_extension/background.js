@@ -805,6 +805,43 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
+  if (msg.type === "HYPERTR_OFFSCREEN_SUB_SYNC") {
+    if (msg.tabId) {
+      chrome.tabs.sendMessage(
+        msg.tabId,
+        {
+          type: "HYPERTR_DUB_SYNC",
+          phase: msg.phase,
+          current_ms: msg.current_ms,
+          duration_ms: msg.duration_ms,
+          word_timings: msg.word_timings || [],
+          original: msg.original,
+          translated: msg.translated,
+          detected_lang: msg.detected_lang,
+          target_lang: msg.target_lang,
+          same_language: !!msg.same_language,
+        },
+        () => { void chrome.runtime.lastError; }
+      );
+    }
+    sendResponse({ ok: true });
+    return false;
+  }
+
+  if (msg.type === "HYPERGUARD_MEDIA_HEARTBEAT") {
+    getConfig()
+      .then((cfg) => {
+        fetch(`${baseUrl(cfg.port)}/api/guard/media-heartbeat`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ source: msg.source || "browser_video" }),
+        }).catch(() => {});
+      })
+      .catch(() => {});
+    sendResponse({ ok: true });
+    return false;
+  }
+
   if (msg.type === "HYPERTR_ASR_CHUNK") {
     getConfig()
       .then(async (cfg) => {
@@ -817,6 +854,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             target_lang: effLang,
             gender: msg.gender || cfg.trVoiceGender || "female",
             include_tts: msg.include_tts !== false,
+            previous_text: msg.previous_text || "",
             browser_locale: msg.browser_locale || "",
           }),
         });
@@ -835,6 +873,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
               target_lang: data.target_lang,
               target_name: data.target_name,
               same_language: !!data.same_language,
+              word_timings: data.word_timings || [],
+              duration_ms: data.duration_ms || 0,
             },
             () => { void chrome.runtime.lastError; }
           );

@@ -43,6 +43,13 @@ except Exception:
 
 _WHISPER_INSTANCE = None
 _WHISPER_LOCK = threading.Lock()
+_BAD_VOICES: dict[str, float] = {}  # voice_name -> expiry timestamp (skip flaky voices for 10 min)
+
+# Microsoft Studio Multilingual Neural voices (human-like fluency across 90+ languages + exact WordBoundary!)
+MULTILINGUAL_VOICES = {
+    "female": ["en-US-EmmaMultilingualNeural", "fr-FR-VivienneMultilingualNeural", "en-US-AvaMultilingualNeural"],
+    "male": ["en-US-BrianMultilingualNeural", "en-AU-WilliamMultilingualNeural", "en-US-EmmaMultilingualNeural"],
+}
 
 # Windows UI Language ID (LCID) -> ISO language code
 _WIN_LCID_MAP: dict[int, str] = {
@@ -614,64 +621,168 @@ async def _synthesize_google_tts_mp3(text: str, lang: str) -> bytes:
     return bytes(out)
 
 
+def _estimate_word_timings(text: str, total_ms: int) -> list[dict[str, Any]]:
+    """Estimate smooth proportional word timings when a fallback engine lacks WordBoundary events."""
+    words = [w for w in re.split(r"\s+", (text or "").strip()) if w]
+    if not words:
+        return []
+    total_ms = max(400, int(total_ms or len(words) * 260))
+    weights = [max(1.0, len(re.sub(r"[^\w]", "", w)) + (2.5 if re.search(r"[.,!?;:。！？]$", w) else 0.0)) for w in words]
+    wsum = sum(weights) or 1.0
+    out: list[dict[str, Any]] = []
+    cur = 0.0
+    for w, wt in zip(words, weights):
+        dur = (wt / wsum) * total_ms
+        out.append({"text": w, "start_ms": int(round(cur)), "end_ms": int(round(cur + dur))})
+        cur += dur
+    return out
+
+
+async def _run_edge_tts_with_boundaries(text: str, voice: str, rate: str) -> tuple[bytes, list[dict[str, Any]]]:
+    """Stream studio Microsoft Neural MP3 + exact per-word millisecond timings."""
+    comm = edge_tts.Communicate(text, voice=voice, rate=rate, boundary="WordBoundary")
+    buf = bytearray()
+    words: list[dict[str, Any]] = []
+    async for chunk in comm.stream():
+        ctype = chunk.get("type")
+        if ctype == "audio":
+            buf.extend(chunk["data"])
+        elif ctype == "WordBoundary":
+            st = int(round((chunk.get("offset") or 0) / 10000))
+            dur = int(round((chunk.get("duration") or 0) / 10000))
+            words.append({"text": str(chunk.get("text") or ""), "start_ms": st, "end_ms": st + max(60, dur)})
+    return bytes(buf), words
+
+
 async def synthesize_tts_mp3(
     text: str,
     lang: str = "device",
     gender: str = "female",
     rate: str = "+0%",
 ) -> dict[str, Any]:
-    """Generate native MP3 speech via Microsoft Edge Neural TTS with instant Google TTS fallback."""
-    clean = (text or "").strip()
+    """
+    Generate silky-smooth studio Neural MP3 speech + exact millisecond WordBoundary timings!
+    Cascade:
+      1) Native Microsoft Neural voice (skipped instantly if temporarily flaky)
+      2) Microsoft Studio Multilingual Neural voice (Emma/Brian/Vivienne — ultra-natural across 90+ langs + WordBoundary)
+      3) Google Translate TTS MP3 fallback + estimated proportional word timings
+    """
+    import json as _json
+    import time as _time
+
+    clean = re.sub(r"\s+", " ", (text or "").strip())
     if not clean:
         raise ValueError("Chưa có văn bản để đọc thành tiếng.")
     if len(clean) > 2500:
         clean = clean[:2500]
 
     norm_lang = resolve_target_lang(lang)
-    voice = pick_neural_voice(norm_lang, gender)
+    native_voice = pick_neural_voice(norm_lang, gender)
+    gkey = "male" if (gender or "").lower() == "male" else "female"
     rate_clean = rate if re.match(r"^[+-]\d{1,2}%$", str(rate or "")) else "+0%"
-    key_hash = hashlib.sha256(f"{voice}|{rate_clean}|{clean}".encode("utf-8")).hexdigest()[:20]
-    cache_fp = TTS_CACHE_DIR / f"tts_{key_hash}.mp3"
 
-    used_voice = voice
-    if cache_fp.is_file() and cache_fp.stat().st_size > 200:
-        mp3_bytes = cache_fp.read_bytes()
-    else:
-        mp3_bytes = b""
-        # 1. Try Microsoft Edge Neural TTS
+    key_hash = hashlib.sha256(f"v2|{norm_lang}|{gkey}|{rate_clean}|{clean}".encode("utf-8")).hexdigest()[:20]
+    cache_fp = TTS_CACHE_DIR / f"tts2_{key_hash}.mp3"
+    meta_fp = TTS_CACHE_DIR / f"tts2_{key_hash}.json"
+
+    mp3_bytes = b""
+    word_timings: list[dict[str, Any]] = []
+    used_voice = native_voice
+
+    if cache_fp.is_file() and cache_fp.stat().st_size > 200 and meta_fp.is_file():
         try:
-            comm = edge_tts.Communicate(clean, voice=voice, rate=rate_clean)
-            buf = bytearray()
-            async for chunk in comm.stream():
-                if chunk["type"] == "audio":
-                    buf.extend(chunk["data"])
-            mp3_bytes = bytes(buf)
+            mp3_bytes = cache_fp.read_bytes()
+            meta = _json.loads(meta_fp.read_text(encoding="utf-8"))
+            used_voice = meta.get("voice") or native_voice
+            word_timings = meta.get("word_timings") or []
         except Exception:
             mp3_bytes = b""
 
-        # 2. Automatic resilient fallback: Google Translate TTS MP3 (100+ languages, zero clock-skew failures)
+    if not mp3_bytes:
+        now = _time.time()
+        candidates: list[str] = []
+        if _BAD_VOICES.get(native_voice, 0) < now:
+            candidates.append(native_voice)
+        for mv in MULTILINGUAL_VOICES[gkey]:
+            if mv not in candidates and _BAD_VOICES.get(mv, 0) < now:
+                candidates.append(mv)
+
+        for cand in candidates:
+            try:
+                audio_data, w_bounds = await asyncio.wait_for(
+                    _run_edge_tts_with_boundaries(clean, cand, rate_clean),
+                    timeout=9.0,
+                )
+                if audio_data and len(audio_data) > 400:
+                    mp3_bytes = audio_data
+                    word_timings = w_bounds
+                    used_voice = cand
+                    break
+            except Exception:
+                # Mark flaky voice bad for 10 min so subsequent sentences hit the smooth working voice with 0ms delay!
+                _BAD_VOICES[cand] = _time.time() + 600.0
+
+        # Tier 3: Google Translate TTS MP3 fallback (only if Microsoft unreachable)
         if not mp3_bytes:
             mp3_bytes = await _synthesize_google_tts_mp3(clean, norm_lang)
             used_voice = f"GoogleTTS-{norm_lang}"
 
         if not mp3_bytes:
-            raise RuntimeError(f"Không tạo được âm thanh giọng đọc ({voice}).")
+            raise RuntimeError(f"Không tạo được âm thanh giọng đọc ({native_voice}).")
+
+        # Estimate duration & fallback word timings if engine didn't return WordBoundary
+        est_dur_ms = max(600, int(len(mp3_bytes) / 6.0))  # ~48kbps MP3 -> ~6 bytes/ms
+        if not word_timings:
+            word_timings = _estimate_word_timings(clean, est_dur_ms)
+
         try:
             cache_fp.write_bytes(mp3_bytes)
-            cached_files = sorted(TTS_CACHE_DIR.glob("tts_*.mp3"), key=lambda p: p.stat().st_mtime, reverse=True)
-            for old in cached_files[80:]:
+            meta_fp.write_text(
+                _json.dumps({"voice": used_voice, "word_timings": word_timings}, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            cached_files = sorted(TTS_CACHE_DIR.glob("tts2_*.mp3"), key=lambda p: p.stat().st_mtime, reverse=True)
+            for old in cached_files[120:]:
                 old.unlink(missing_ok=True)
+                old.with_suffix(".json").unlink(missing_ok=True)
         except Exception:
             pass
 
+    duration_ms = word_timings[-1]["end_ms"] if word_timings else max(600, int(len(mp3_bytes) / 6.0))
     return {
         "voice": used_voice,
         "lang": norm_lang,
         "size": len(mp3_bytes),
+        "duration_ms": duration_ms,
+        "word_timings": word_timings,
         "mime": "audio/mpeg",
         "audio_bytes": mp3_bytes,
         "audio_data_url": f"data:audio/mpeg;base64,{base64.b64encode(mp3_bytes).decode('ascii')}",
     }
+
+
+def _merge_choppy_cues(cues: list[dict[str, Any]], max_chars: int = 115, max_dur: float = 6.8) -> list[dict[str, Any]]:
+    """
+    Merge fragmented micro-captions into natural complete clauses/sentences before translation!
+    Dramatically improves translation fluency AND keeps voice-over smooth without awkward mid-phrase pauses.
+    """
+    if len(cues) <= 1:
+        return cues
+    merged: list[dict[str, Any]] = []
+    cur = dict(cues[0])
+    for nxt in cues[1:]:
+        gap = float(nxt["start"]) - float(cur["end"])
+        combined_text = f"{cur['orig'].strip()} {nxt['orig'].strip()}".strip()
+        combined_dur = float(nxt["end"]) - float(cur["start"])
+        ends_sentence = bool(re.search(r"[.!?。！？…]$", cur["orig"].strip()))
+        if not ends_sentence and gap <= 0.75 and len(combined_text) <= max_chars and combined_dur <= max_dur:
+            cur["orig"] = combined_text
+            cur["end"] = max(float(cur["end"]), float(nxt["end"]))
+        else:
+            merged.append(cur)
+            cur = dict(nxt)
+    merged.append(cur)
+    return merged
 
 
 def _parse_vtt_or_srt(content: str) -> list[dict[str, Any]]:
@@ -795,8 +906,12 @@ def _is_hallucination_or_noise(text: str) -> bool:
     return False
 
 
-def _transcribe_pcm_sync(audio_np: np.ndarray, max_segments: int = 120) -> dict[str, Any]:
-    """Run offline faster-whisper ASR on 16kHz float32 audio with VAD silence/music rejection."""
+def _transcribe_pcm_sync(
+    audio_np: np.ndarray,
+    max_segments: int = 120,
+    initial_prompt: Optional[str] = None,
+) -> dict[str, Any]:
+    """Run offline faster-whisper ASR on 16kHz float32 audio with beam=2 + rolling prompt context."""
     if audio_np.size < 3200:  # < 0.2s
         return {"has_speech": False, "detected_lang": "auto", "confidence": 0.0, "text": "", "cues": []}
     rms = float(np.sqrt(np.mean(np.square(audio_np))))
@@ -804,14 +919,16 @@ def _transcribe_pcm_sync(audio_np: np.ndarray, max_segments: int = 120) -> dict[
         return {"has_speech": False, "detected_lang": "auto", "confidence": 0.0, "text": "", "cues": []}
 
     model = _get_whisper_model()
+    prompt_clean = (initial_prompt or "").strip()[-160:] or None
     segments, info = model.transcribe(
         audio_np,
-        beam_size=1,
+        beam_size=2,
         best_of=1,
+        initial_prompt=prompt_clean,
         vad_filter=True,
-        vad_parameters={"min_silence_duration_ms": 380, "speech_pad_ms": 180},
+        vad_parameters={"min_silence_duration_ms": 350, "speech_pad_ms": 200},
         condition_on_previous_text=False,
-        no_speech_threshold=0.62,
+        no_speech_threshold=0.60,
     )
     cues: list[dict[str, Any]] = []
     parts: list[str] = []
@@ -819,7 +936,7 @@ def _transcribe_pcm_sync(audio_np: np.ndarray, max_segments: int = 120) -> dict[
         txt = re.sub(r"\s+", " ", (seg.text or "").strip())
         if _is_hallucination_or_noise(txt):
             continue
-        if getattr(seg, "no_speech_prob", 0.0) > 0.72:
+        if getattr(seg, "no_speech_prob", 0.0) > 0.70:
             continue
         cues.append({
             "start": round(float(seg.start), 2),
@@ -850,18 +967,17 @@ async def transcribe_and_translate_audio_chunk(
     gender: str = "female",
     include_tts: bool = True,
     browser_locale: Optional[str] = None,
+    previous_text: Optional[str] = None,
 ) -> dict[str, Any]:
     """
-    Real-Time Video Audio Speech Recognition + Translation + Instant Voice-Over TTS:
-    Captures live audio chunk from any playing video -> recognizes spoken language & words ->
-    translates to the device's language -> returns bilingual subtitle & dubbing MP3 in 1 round-trip!
+    Real-Time Video Audio Speech Recognition + Smooth Translation + Studio Neural Voice-Over + Word Timings!
     """
     tgt = resolve_target_lang(target_lang, browser_locale=browser_locale)
     loop = asyncio.get_running_loop()
 
     def _run_asr() -> dict[str, Any]:
         pcm = _decode_audio_to_f32_16k(audio_bytes=audio_bytes, max_seconds=18)
-        return _transcribe_pcm_sync(pcm, max_segments=12)
+        return _transcribe_pcm_sync(pcm, max_segments=12, initial_prompt=previous_text)
 
     asr = await loop.run_in_executor(None, _run_asr)
     if not asr["has_speech"]:
@@ -877,6 +993,8 @@ async def transcribe_and_translate_audio_chunk(
             "same_language": False,
             "confidence": asr["confidence"],
             "audio_data_url": None,
+            "word_timings": [],
+            "duration_ms": 0,
         }
 
     orig = asr["text"]
@@ -889,17 +1007,25 @@ async def transcribe_and_translate_audio_chunk(
     if same_lang:
         translated = orig
     else:
-        tr = await translate_text(orig, target_lang=tgt, source_lang=det if det != "auto" else "auto")
+        # Let translator auto-detect when Whisper confidence is moderate (<0.75) for stronger accuracy
+        src_for_tr = det if (det != "auto" and asr["confidence"] >= 0.75) else "auto"
+        tr = await translate_text(orig, target_lang=tgt, source_lang=src_for_tr)
         translated = tr["translated"]
         if tr.get("detected_lang") and tr["detected_lang"] != "auto":
             det = normalize_lang_code(tr["detected_lang"])
             same_lang = det == normalize_lang_code(tgt)
 
     audio_data_url = None
+    word_timings: list[dict[str, Any]] = []
+    duration_ms = 0
+    voice_used = ""
     if include_tts and not same_lang and translated:
         try:
-            tts = await synthesize_tts_mp3(translated, lang=tgt, gender=gender, rate="+10%")
+            tts = await synthesize_tts_mp3(translated, lang=tgt, gender=gender, rate="+6%")
             audio_data_url = tts["audio_data_url"]
+            word_timings = tts.get("word_timings") or []
+            duration_ms = int(tts.get("duration_ms") or 0)
+            voice_used = tts.get("voice") or ""
         except Exception:
             audio_data_url = None
 
@@ -914,7 +1040,10 @@ async def transcribe_and_translate_audio_chunk(
         "target_name": get_lang_label(tgt),
         "same_language": same_lang,
         "confidence": asr["confidence"],
+        "voice": voice_used,
         "audio_data_url": audio_data_url,
+        "word_timings": word_timings,
+        "duration_ms": duration_ms,
     }
 
 
@@ -1029,6 +1158,9 @@ async def extract_and_translate_video_captions(
 
     if not cues:
         raise RuntimeError("Không phát hiện lời thoại hoặc phụ đề nào trong video này.")
+
+    # Merge choppy micro-captions into natural complete clauses BEFORE translating so phrasing is smooth!
+    cues = _merge_choppy_cues(cues)
 
     if normalize_lang_code(src_lang) == tgt:
         for c in cues:

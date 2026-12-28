@@ -34,6 +34,7 @@ OWNER_EMB_FILE = GUARD_DIR / "owner_embeddings.npz"
 OWNER_PREVIEW_FILE = GUARD_DIR / "owner_preview.jpg"
 STATE_FILE = GUARD_DIR / "overlay_state.json"
 UNLOCK_SIGNAL_FILE = GUARD_DIR / "unlock_signal.json"
+ALARM_SIGNAL_FILE = GUARD_DIR / "alarm_signal.json"
 LOGS_FILE = GUARD_DIR / "events.json"
 
 GUARD_DIR.mkdir(parents=True, exist_ok=True)
@@ -48,11 +49,55 @@ DEFAULT_GUARD_CONFIG: dict[str, Any] = {
     "red_alert": True,
     "auto_unlock_owner": True,
     "unlock_on_input": False,
+    "pause_during_media": True,
     "capture_intruder": True,
     "pin_code": "1234",
     "threshold": 0.72,
     "camera_index": 0,
 }
+
+_MEDIA_TITLE_HINTS = (
+    "youtube", "netflix", "phim", "vlc", "potplayer", "mpc-hc", "mpc-be",
+    "media player", "movies & tv", "tiktok", "twitch", "bilibili", "fpt play",
+    "vieon", "disney+", "prime video", "iqiyi", "wetv", "anime", "watch | facebook",
+    "reels | facebook", "facebook watch", "spotify", "soundcloud",
+)
+
+
+def detect_fullscreen_or_media_window() -> tuple[bool, str]:
+    """Detect if the user is actively watching a fullscreen app or video/movie player on Windows."""
+    if sys.platform != "win32":
+        return False, ""
+    try:
+        import ctypes.wintypes as wt
+        u32 = ctypes.windll.user32
+        hwnd = u32.GetForegroundWindow()
+        if not hwnd:
+            return False, ""
+        buf = ctypes.create_unicode_buffer(256)
+        u32.GetWindowTextW(hwnd, buf, 256)
+        title = (buf.value or "").strip()
+        low = title.lower()
+        # Ignore desktop / taskbar / empty / HyperGuard itself
+        if not title or low in ("program manager", "windows input experience") or "hyperguard" in low:
+            return False, ""
+
+        rect = wt.RECT()
+        if u32.GetWindowRect(hwnd, ctypes.byref(rect)):
+            sw = u32.GetSystemMetrics(0)
+            sh = u32.GetSystemMetrics(1)
+            w = rect.right - rect.left
+            h = rect.bottom - rect.top
+            # Fullscreen video / movie / presentation (covers entire screen including taskbar!)
+            if sw > 0 and sh > 0 and w >= sw - 6 and h >= sh - 6 and rect.top <= 4:
+                return True, f"Toàn màn hình ({title[:36]})"
+
+        for kw in _MEDIA_TITLE_HINTS:
+            if kw in low:
+                return True, f"Đang xem ({title[:36]})"
+    except Exception:
+        pass
+    return False, ""
 
 _CASCADE: Optional[cv2.CascadeClassifier] = None
 
@@ -216,6 +261,19 @@ class PrivacyGuardManager:
         self._lock = threading.Lock()
         self._enrolling = False
         self._last_unlock_ts = 0.0
+        self._last_media_heartbeat_ts = 0.0
+        self._last_media_source = ""
+        self._alarm_latched = False
+        self._last_alarm_reason = ""
+
+    def record_media_heartbeat(self, source: str = "browser_video") -> None:
+        self._last_media_heartbeat_ts = time.time()
+        self._last_media_source = source or "browser_video"
+
+    def is_media_or_fullscreen_active(self) -> tuple[bool, str]:
+        if time.time() - self._last_media_heartbeat_ts <= 7.5:
+            return True, f"Đang phát video ({self._last_media_source})"
+        return detect_fullscreen_or_media_window()
 
     def _load_config(self) -> dict[str, Any]:
         cfg = dict(DEFAULT_GUARD_CONFIG)
@@ -288,6 +346,7 @@ class PrivacyGuardManager:
             except Exception:
                 pass
         sample_count = int(self.owner_db["lbp"].shape[0]) if self.owner_db is not None else 0
+        media_active, media_reason = self.is_media_or_fullscreen_active()
         return {
             "config": self.config,
             "state": self.state,
@@ -297,6 +356,9 @@ class PrivacyGuardManager:
             "owner_samples": sample_count,
             "owner_preview_url": owner_preview_url,
             "idle_seconds_now": round(get_system_idle_seconds(), 1),
+            "media_paused": bool(self.config.get("pause_during_media", True) and media_active),
+            "media_reason": media_reason if media_active else "",
+            "alarm_latched": self._alarm_latched,
             "last_score": round(self.last_score * 100, 1) if self.last_score is not None else None,
             "last_status_msg": self.last_status_msg,
             "events": self.events[:20],
@@ -461,6 +523,76 @@ class PrivacyGuardManager:
         finally:
             cap.release()
 
+    def _ensure_siren_thread(self) -> None:
+        if self._siren_thread is None or not self._siren_thread.is_alive():
+            self._siren_thread = threading.Thread(target=self._siren_loop, daemon=True)
+            self._siren_thread.start()
+
+    def _capture_quick_intruder_snap(self, tag: str = "TAMPER") -> Optional[str]:
+        if not self.config.get("capture_intruder", True):
+            return None
+        try:
+            cap = _open_webcam(int(self.config.get("camera_index") or 0))
+            if not cap.isOpened():
+                return None
+            frame = None
+            for _ in range(4):
+                ok, f = cap.read()
+                if ok and f is not None:
+                    frame = f
+                time.sleep(0.03)
+            cap.release()
+            if frame is None:
+                return None
+            snap_name = f"intruder_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}.jpg"
+            snap_fp = INTRUDER_DIR / snap_name
+            cv2.putText(frame, tag, (18, 36), cv2.FONT_HERSHEY_SIMPLEX, 0.85, (68, 68, 239), 2)
+            cv2.imwrite(str(snap_fp), frame, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+            return str(snap_fp)
+        except Exception:
+            return None
+
+    def trigger_tamper_alarm(self, reason: str = "wrong_pin") -> None:
+        """
+        Latch continuous siren + flashing RED full-screen alert IMMEDIATELY on:
+        - 1st wrong password guess
+        - Frantic random clicking / escape-key spam
+        Stays latched continuously until Owner Face OR Correct Password unlocks!
+        """
+        if self.state == "idle":
+            return
+        self._alarm_latched = True
+        self._last_alarm_reason = reason
+        self.state = "alert"
+        self._ensure_siren_thread()
+        if self.config.get("sound_alarm", True):
+            self._siren_active.set()
+
+        if reason == "wrong_pin":
+            msg = "🚨 ĐOÁN SAI MẬT KHẨU! CÒI HÚ LIÊN TỤC — CHỈ NHẬP ĐÚNG MẬT KHẨU HOẶC ĐÚNG KHUÔN MẶT CHỦ MÁY MỚI MỞ ĐƯỢC!"
+            ev_txt = "🚨 Có người đoán sai mật khẩu mở khóa → Hú còi báo động liên tục!"
+        elif reason == "tamper_clicks":
+            msg = "🚨 PHÁT HIỆN BẤM LOẠN XẠ MỞ MÀN HÌNH! ĐANG BÁO ĐỘNG LIÊN TỤC — HÃY NHÌN CAMERA HOẶC NHẬP ĐÚNG MẬT KHẨU!"
+            ev_txt = "🚨 Phát hiện bấm chuột loạn xạ trên màn hình khóa → Hú còi báo động!"
+        else:
+            msg = "🚨 PHÁT HIỆN XÂM NHẬP TRÁI PHÉP! CÒI BÁO ĐỘNG SẼ HÚ ĐẾN KHI CHỦ MÁY XÁC THỰC!"
+            ev_txt = f"🚨 Cảnh báo xâm nhập màn hình khóa ({reason})!"
+
+        mode_show = "alert" if self.config.get("red_alert", True) else "black"
+        self._write_overlay_state(
+            True,
+            mode_show,
+            msg,
+            "🔒 Khóa chặt: Nhập đúng mật khẩu hoặc đưa mặt chủ sở hữu vào camera để tắt còi & mở máy",
+        )
+        # Wake camera watch if it wasn't running so owner can unlock by face!
+        if self.config.get("camera_enabled", True) and not self.camera_active:
+            self._camera_thread = threading.Thread(target=self._camera_watch_loop, daemon=True)
+            self._camera_thread.start()
+        snap_path = None if self.camera_active else self._capture_quick_intruder_snap(reason.upper())
+        self._add_event("intruder", ev_txt, snapshot_path=snap_path)
+        self.last_status_msg = ev_txt
+
     def _siren_loop(self) -> None:
         """Play loud alternating warning siren while intruder alert is active."""
         try:
@@ -512,11 +644,13 @@ class PrivacyGuardManager:
                 if not faces:
                     owner_hits = 0
                     stranger_hits = 0
-                    if self.state == "alert" and (time.time() - last_stranger_seen) > 2.8:
-                        self.state = "locked"
-                        self._siren_active.clear()
-                    if self.state != "alert":
-                        self._write_overlay_state(True, "black", "Màn hình đang được che đen chống nhìn trộm", rem_str)
+                    # If alarm was latched (wrong password / random clicks / stranger), NEVER silence on its own!
+                    if not self._alarm_latched:
+                        if self.state == "alert" and (time.time() - last_stranger_seen) > 2.8:
+                            self.state = "locked"
+                            self._siren_active.clear()
+                        if self.state != "alert":
+                            self._write_overlay_state(True, "black", "Màn hình đang được che đen chống nhìn trộm", rem_str)
                     time.sleep(0.28)
                     continue
 
@@ -536,8 +670,9 @@ class PrivacyGuardManager:
                 if is_owner:
                     owner_hits += 1
                     stranger_hits = 0
-                    self._siren_active.clear()
                     if owner_hits >= 2 and self.config.get("auto_unlock_owner", True):
+                        self._alarm_latched = False
+                        self._siren_active.clear()
                         self.state = "owner_ok"
                         self.last_status_msg = f"Nhận diện đúng Chủ máy ({score * 100:.0f}%) — Tự mở khóa"
                         self._write_overlay_state(
@@ -546,8 +681,8 @@ class PrivacyGuardManager:
                             f"Đã xác thực đúng chủ sở hữu ({score * 100:.0f}%) — Đang mở khóa...",
                             "",
                         )
-                        self._add_event("owner_unlock", "Camera nhận diện đúng chủ sở hữu → Tự mở khóa.", score=score)
-                        time.sleep(0.85)
+                        self._add_event("owner_unlock", "Camera nhận diện đúng chủ sở hữu → Tự tắt còi & mở khóa.", score=score)
+                        time.sleep(0.75)
                         self.unlock_screen(reason="face_owner")
                         return
                 else:
@@ -557,14 +692,16 @@ class PrivacyGuardManager:
                     if stranger_hits >= 2:
                         was_alert = self.state == "alert"
                         self.state = "alert"
+                        self._alarm_latched = True
                         if self.config.get("sound_alarm", True):
+                            self._ensure_siren_thread()
                             self._siren_active.set()
                         mode_show = "alert" if self.config.get("red_alert", True) else "black"
                         self._write_overlay_state(
                             True,
                             mode_show,
                             f"PHÁT HIỆN NGƯỜI LẠ NHÌN TRỘM MÀN HÌNH! (Độ khớp chủ máy: {score * 100:.0f}%)",
-                            "Đã bật còi cảnh báo & lưu ảnh • Chủ máy hãy nhìn thẳng camera hoặc nhập PIN",
+                            "🚨 Còi hú liên tục đến khi đúng khuôn mặt chủ máy hoặc nhập đúng mật khẩu!",
                         )
                         if not was_alert or (time.time() - last_snap_ts) > 8.0:
                             last_snap_ts = time.time()
@@ -581,21 +718,22 @@ class PrivacyGuardManager:
                             self.last_status_msg = "🚨 Phát hiện người lạ nhìn trộm!"
                 time.sleep(0.25)
 
-            # Camera watch time expired -> turn off webcam cleanly while keeping screen black!
-            if not self._stop_lock_event.is_set():
+            # Camera watch time expired -> turn off webcam cleanly while keeping screen black (and keeping latched alarm ringing!)
+            if not self._stop_lock_event.is_set() and not self._alarm_latched:
                 self._siren_active.clear()
                 self.state = "locked"
                 self._write_overlay_state(
                     True,
                     "black",
                     "Màn hình vẫn đang che đen bảo vệ (Camera đã tự tắt tiết kiệm điện)",
-                    "Nhập mã PIN chủ máy để mở khóa",
+                    "Nhập mật khẩu chủ máy để mở khóa",
                 )
         finally:
             cap.release()
             self.camera_active = False
             self.camera_remaining_sec = 0
-            self._siren_active.clear()
+            if not self._alarm_latched:
+                self._siren_active.clear()
 
     def lock_screen(self, reason: str = "manual") -> dict[str, Any]:
         with self._lock:
@@ -603,11 +741,14 @@ class PrivacyGuardManager:
                 return self.get_status()
             self._stop_lock_event.clear()
             self._siren_active.clear()
-            if UNLOCK_SIGNAL_FILE.exists():
-                try:
-                    UNLOCK_SIGNAL_FILE.unlink()
-                except Exception:
-                    pass
+            self._alarm_latched = False
+            self._last_alarm_reason = ""
+            for sig_fp in (UNLOCK_SIGNAL_FILE, ALARM_SIGNAL_FILE):
+                if sig_fp.exists():
+                    try:
+                        sig_fp.unlink()
+                    except Exception:
+                        pass
 
             self.state = "locked"
             self.last_status_msg = "Màn hình đã khóa chống nhìn trộm"
@@ -616,22 +757,21 @@ class PrivacyGuardManager:
                 True,
                 "black",
                 "Màn hình đã được che đen chống nhìn trộm",
-                f"Đang bật camera giám sát trong {self.config.get('camera_minutes', 5)} phút..." if cam_enabled else "Nhập PIN chủ máy để mở khóa",
+                f"Đang bật camera giám sát trong {self.config.get('camera_minutes', 5)} phút..." if cam_enabled else "Nhập mật khẩu chủ máy để mở khóa",
             )
 
             overlay_script = BASE_DIR / "guard_overlay.py"
             py_exe = sys.executable
             flags = 0x08000000 if sys.platform == "win32" else 0
             self.overlay_proc = subprocess.Popen(
-                [py_exe, str(overlay_script), str(STATE_FILE), str(UNLOCK_SIGNAL_FILE)],
+                [py_exe, str(overlay_script), str(STATE_FILE), str(UNLOCK_SIGNAL_FILE), str(ALARM_SIGNAL_FILE)],
                 cwd=str(BASE_DIR),
                 creationflags=flags,
             )
             self._add_event("lock", f"Đã bật màn hình đen chống nhìn trộm ({'tự động không thao tác' if reason == 'idle' else 'thủ công'}).")
 
+            self._ensure_siren_thread()
             if cam_enabled:
-                self._siren_thread = threading.Thread(target=self._siren_loop, daemon=True)
-                self._siren_thread.start()
                 self._camera_thread = threading.Thread(target=self._camera_watch_loop, daemon=True)
                 self._camera_thread.start()
             return self.get_status()
@@ -641,6 +781,7 @@ class PrivacyGuardManager:
             if self.state == "idle" and self.overlay_proc is None:
                 return self.get_status()
             self._stop_lock_event.set()
+            self._alarm_latched = False
             self._siren_active.clear()
             self._write_overlay_state(False, "black", "", "")
             if self.overlay_proc is not None:
@@ -670,9 +811,9 @@ class PrivacyGuardManager:
 
     async def _monitor_loop(self) -> None:
         while True:
-            await asyncio.sleep(1.0)
+            await asyncio.sleep(0.35 if self.state != "idle" else 1.0)
             try:
-                # 1. Check if overlay requested unlock (PIN / Mouse / Emergency) or exited
+                # 1. Check if overlay requested unlock OR raised tamper alarm (wrong password / random clicks)
                 if self.state != "idle":
                     if UNLOCK_SIGNAL_FILE.exists():
                         try:
@@ -681,16 +822,27 @@ class PrivacyGuardManager:
                             self.unlock_screen(reason=sig.get("reason") or "pin")
                         except Exception:
                             self.unlock_screen(reason="pin")
-                    elif self.overlay_proc is not None and self.overlay_proc.poll() is not None:
+                        continue
+                    if ALARM_SIGNAL_FILE.exists():
+                        try:
+                            asig = json.loads(ALARM_SIGNAL_FILE.read_text(encoding="utf-8"))
+                            ALARM_SIGNAL_FILE.unlink()
+                            self.trigger_tamper_alarm(reason=str(asig.get("reason") or "wrong_pin"))
+                        except Exception:
+                            self.trigger_tamper_alarm(reason="wrong_pin")
+                    if self.overlay_proc is not None and self.overlay_proc.poll() is not None:
                         self.unlock_screen(reason="overlay_closed")
                     continue
 
-                # 2. Auto-lock on Windows system idle (10-15s+)
+                # 2. Auto-lock on Windows system idle (10-15s+) — PAUSED automatically when watching video/movie/fullscreen!
                 if not self.config.get("enabled") or self._enrolling:
                     continue
-                # Cooldown 6s right after unlock so it doesn't immediately re-lock before you move mouse
                 if time.time() - self._last_unlock_ts < 6.0:
                     continue
+                if self.config.get("pause_during_media", True):
+                    media_on, _ = self.is_media_or_fullscreen_active()
+                    if media_on:
+                        continue
                 idle_sec = get_system_idle_seconds()
                 target_idle = max(5, int(self.config.get("idle_seconds") or 15))
                 if idle_sec >= target_idle:

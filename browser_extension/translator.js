@@ -223,8 +223,12 @@
         border: 1px solid rgba(56,189,248,0.45); border-radius: 12px; padding: 8px 16px;
         font-family: "Segoe UI", system-ui, sans-serif; display: none;
       }
-      .htr-sub-orig { font-size: 12.5px; color: #94a3b8; margin-bottom: 3px; }
-      .htr-sub-tr { font-size: 16.5px; font-weight: 700; color: #ffffff; text-shadow: 0 1px 4px rgba(0,0,0,0.85); }
+      .htr-sub-orig { font-size: 12.5px; color: #94a3b8; margin-bottom: 4px; }
+      .htr-sub-tr { font-size: 17px; font-weight: 700; color: #ffffff; text-shadow: 0 1px 4px rgba(0,0,0,0.85); line-height: 1.45; }
+      .htr-w { display: inline-block; margin: 0 2.5px; transition: color 0.08s ease, transform 0.08s ease, background 0.08s ease; border-radius: 4px; padding: 0 2px; }
+      .htr-w-next { color: rgba(226, 232, 240, 0.58); }
+      .htr-w-done { color: #f8fafc; }
+      .htr-w-now { color: #0b1120; background: linear-gradient(135deg, #38bdf8, #facc15); transform: scale(1.07); text-shadow: none; }
 
       #htr-vid-dub-wrap {
         position: fixed; right: 18px; bottom: 74px; z-index: 2147483644;
@@ -258,28 +262,133 @@
     (document.head || document.documentElement).appendChild(st);
   }
 
-  // --- NEURAL / NATIVE TTS ENGINE ---
-  function speakText(text, lang, onEnd = null) {
+  // --- KARAOKE WORD-BY-WORD SUBTITLE & ZERO-STUTTER NEURAL TTS ENGINE ---
+  const ttsPrefetchCache = new Map(); // key -> Promise<{ audio_data_url, word_timings, duration_ms }>
+  let karaokeRafId = null;
+  let activeKaraokeTimings = [];
+  let activeKaraokeText = "";
+
+  function stopKaraokeRaf() {
+    if (karaokeRafId) {
+      cancelAnimationFrame(karaokeRafId);
+      karaokeRafId = null;
+    }
+  }
+
+  function renderKaraokeWords(translatedText, wordTimings) {
+    if (!vidSubBar) return;
+    const trEl = vidSubBar.querySelector("#htr-sub-tr");
+    if (!trEl) return;
+    const clean = String(translatedText || "").trim();
+    const timings = Array.isArray(wordTimings) && wordTimings.length ? wordTimings : null;
+    if (activeKaraokeText === clean && timings && activeKaraokeTimings.length === timings.length && trEl.querySelector(".htr-w")) {
+      return;
+    }
+    activeKaraokeText = clean;
+    activeKaraokeTimings = timings || [];
+    if (timings) {
+      trEl.innerHTML = timings
+        .map((w, i) => `<span class="htr-w htr-w-next" data-wi="${i}">${esc(w.text)}</span>`)
+        .join(" ");
+    } else {
+      const words = clean.split(/\s+/).filter(Boolean);
+      trEl.innerHTML = words.map((w, i) => `<span class="htr-w htr-w-done" data-wi="${i}">${esc(w)}</span>`).join(" ");
+    }
+  }
+
+  function updateKaraokeAtMs(currentMs) {
+    if (!vidSubBar || !activeKaraokeTimings.length) return;
+    const spans = vidSubBar.querySelectorAll("#htr-sub-tr .htr-w");
+    if (!spans.length) return;
+    for (let i = 0; i < activeKaraokeTimings.length && i < spans.length; i++) {
+      const w = activeKaraokeTimings[i];
+      const sp = spans[i];
+      if (currentMs >= w.start_ms && currentMs <= w.end_ms + 70) {
+        sp.className = "htr-w htr-w-now";
+      } else if (currentMs > w.end_ms + 70) {
+        sp.className = "htr-w htr-w-done";
+      } else {
+        sp.className = "htr-w htr-w-next";
+      }
+    }
+  }
+
+  function fetchTtsCached(text, lang, gender) {
+    const clean = (text || "").trim();
+    const key = `${lang}|${gender}|${clean}`;
+    if (ttsPrefetchCache.has(key)) return ttsPrefetchCache.get(key);
+    const p = new Promise((resolve) => {
+      safeMsg({ type: "HYPERTR_TTS", text: clean, lang, gender }, (res) => {
+        resolve(res?.ok && res.audio_data_url ? res : null);
+      });
+    });
+    ttsPrefetchCache.set(key, p);
+    if (ttsPrefetchCache.size > 40) {
+      const firstKey = ttsPrefetchCache.keys().next().value;
+      ttsPrefetchCache.delete(firstKey);
+    }
+    return p;
+  }
+
+  function prefetchCueTts(startIdx) {
+    const lang = effectiveMyLang();
+    const gender = cfg.trVoiceGender;
+    for (let k = startIdx + 1; k <= startIdx + 2 && k < videoCues.length; k++) {
+      const txt = videoCues[k]?.translated;
+      if (txt) fetchTtsCached(txt, lang, gender);
+    }
+  }
+
+  function speakText(text, lang, onEnd = null, opts = {}) {
     const clean = (text || "").trim();
     if (!clean) {
       if (onEnd) onEnd();
       return;
     }
     stopSpeaking();
+    stopKaraokeRaf();
 
-    safeMsg(
-      { type: "HYPERTR_TTS", text: clean, lang: lang || effectiveMyLang(), gender: cfg.trVoiceGender },
-      (res) => {
-        if (res?.ok && res.audio_data_url) {
-          audioPlayer = new Audio(res.audio_data_url);
-          audioPlayer.onended = () => { if (onEnd) onEnd(); };
-          audioPlayer.onerror = () => { fallbackWebSpeech(clean, lang, onEnd); };
-          audioPlayer.play().catch(() => fallbackWebSpeech(clean, lang, onEnd));
-        } else {
-          fallbackWebSpeech(clean, lang, onEnd);
+    const useLang = lang || effectiveMyLang();
+    const useGender = cfg.trVoiceGender;
+    fetchTtsCached(clean, useLang, useGender).then((res) => {
+      if (res?.audio_data_url) {
+        const timings = Array.isArray(res.word_timings) ? res.word_timings : [];
+        if (opts.karaoke) renderKaraokeWords(clean, timings);
+        audioPlayer = new Audio(res.audio_data_url);
+        audioPlayer.preservesPitch = true;
+
+        // Adaptive pace sync: match narrator speed smoothly to the video cue's real duration!
+        if (opts.targetDurationMs && res.duration_ms > 0) {
+          const ratio = res.duration_ms / Math.max(900, opts.targetDurationMs);
+          if (ratio > 1.04) audioPlayer.playbackRate = Math.min(1.32, Math.max(1.0, ratio));
         }
+
+        const tickKaraoke = () => {
+          if (!audioPlayer || audioPlayer.paused || audioPlayer.ended) return;
+          updateKaraokeAtMs(Math.round(audioPlayer.currentTime * 1000));
+          karaokeRafId = requestAnimationFrame(tickKaraoke);
+        };
+
+        audioPlayer.onplay = () => {
+          if (opts.karaoke && timings.length) {
+            stopKaraokeRaf();
+            karaokeRafId = requestAnimationFrame(tickKaraoke);
+          }
+        };
+        audioPlayer.onended = () => {
+          stopKaraokeRaf();
+          if (opts.karaoke && timings.length) updateKaraokeAtMs(9999999);
+          if (onEnd) onEnd();
+        };
+        audioPlayer.onerror = () => {
+          stopKaraokeRaf();
+          fallbackWebSpeech(clean, useLang, onEnd);
+        };
+        audioPlayer.play().catch(() => fallbackWebSpeech(clean, useLang, onEnd));
+      } else {
+        fallbackWebSpeech(clean, useLang, onEnd);
       }
-    );
+    });
   }
 
   function fallbackWebSpeech(text, lang, onEnd) {
@@ -950,15 +1059,21 @@
     }
   }
 
-  function speakVideoSubtitle(v, origText, translatedText) {
+  function speakVideoSubtitle(v, origText, translatedText, cueDurationMs = 0, cueIdx = -1) {
     vidSubBar.style.display = "block";
     vidSubBar.querySelector("#htr-sub-orig").textContent = origText;
-    vidSubBar.querySelector("#htr-sub-tr").textContent = translatedText;
+    renderKaraokeWords(translatedText, null);
+    if (cueIdx >= 0) prefetchCueTts(cueIdx);
     if (videoVoiceOn && !v.paused) {
-      v.volume = Math.min(origVideoVol, 0.2);
-      speakText(translatedText, effectiveMyLang(), () => {
-        if (videoDubActive && v) v.volume = Math.min(1, origVideoVol);
-      });
+      v.volume = Math.min(origVideoVol, 0.18);
+      speakText(
+        translatedText,
+        effectiveMyLang(),
+        () => {
+          if (videoDubActive && v) v.volume = Math.min(1, origVideoVol);
+        },
+        { karaoke: true, targetDurationMs: cueDurationMs }
+      );
     }
   }
 
@@ -984,13 +1099,14 @@
       const v = findMainVideo();
       if (!v) return;
 
-      // Mode A: Timed cues fetched from HyperDM backend
+      // Mode A: Timed cues fetched from HyperDM backend (with 2-cue lookahead prefetch + karaoke word sync!)
       if (videoCues.length > 0) {
         const t = v.currentTime;
-        const idx = videoCues.findIndex((c) => t >= c.start - 0.15 && t <= c.end + 0.35);
+        const idx = videoCues.findIndex((c) => t >= c.start - 0.12 && t <= c.end + 0.3);
         if (idx >= 0 && idx !== lastSpokenCueIdx) {
           lastSpokenCueIdx = idx;
-          speakVideoSubtitle(v, videoCues[idx].orig, videoCues[idx].translated);
+          const durMs = Math.round(Math.max(0.8, (videoCues[idx].end || 0) - (videoCues[idx].start || 0)) * 1000);
+          speakVideoSubtitle(v, videoCues[idx].orig, videoCues[idx].translated, durMs, idx);
         }
         return;
       }
@@ -1298,6 +1414,10 @@
       ensureVideoDubUI();
       vidDubWrap.style.display = "inline-flex";
       updateVideoDubUI();
+      // Tell HyperGuard Anti-Peek that a video is actively playing so screen NEVER locks mid-movie!
+      if (!v.paused && !v.ended && v.readyState >= 2) {
+        safeMsg({ type: "HYPERGUARD_MEDIA_HEARTBEAT", source: location.hostname || "browser_video" });
+      }
     } else if (vidDubWrap && !videoDubActive) {
       vidDubWrap.style.display = "none";
     }
@@ -1329,6 +1449,23 @@
     }
     if (msg.type === "HYPERTR_LIVE_SUB") {
       showLiveSubtitleOverlay(msg);
+      if (Array.isArray(msg.word_timings) && msg.word_timings.length) {
+        renderKaraokeWords(msg.translated || msg.original, msg.word_timings);
+      }
+      sendResponse({ ok: true });
+      return;
+    }
+    if (msg.type === "HYPERTR_DUB_SYNC") {
+      ensureVideoDubUI();
+      vidSubBar.style.display = "block";
+      const srcTag = msg.detected_lang ? `[${String(msg.detected_lang).toUpperCase()} → ${String(msg.target_lang || effectiveMyLang()).toUpperCase()}] ` : "";
+      vidSubBar.querySelector("#htr-sub-orig").textContent = msg.same_language ? "" : `${srcTag}${msg.original || ""}`;
+      renderKaraokeWords(msg.translated || msg.original, msg.word_timings || []);
+      updateKaraokeAtMs(Number(msg.current_ms) || 0);
+      if (liveSubHideTimer) clearTimeout(liveSubHideTimer);
+      liveSubHideTimer = setTimeout(() => {
+        if (vidSubBar && !videoCues.length) vidSubBar.style.display = "none";
+      }, 6500);
       sendResponse({ ok: true });
       return;
     }
