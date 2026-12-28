@@ -28,8 +28,16 @@ function checkHealth() {
   chrome.runtime.sendMessage({ type: "HYPERDM_HEALTH" }, (res) => {
     const pill = $("status-pill");
     if (res?.ok) {
-      pill.textContent = `Online :${res.port}`;
+      const appVer = res.data?.version ? `v${res.data.version}` : `:${res.port}`;
+      pill.textContent = `Online ${appVer}`;
       pill.className = "status on";
+      // Also check if GitHub has a newer update
+      chrome.runtime.sendMessage({ type: "HYPERDM_UPDATER_CHECK" }, (uRes) => {
+        if (uRes?.ok && uRes.data?.has_update) {
+          $("gh-update-bar").style.display = "block";
+          $("gh-update-text").textContent = `🆕 Có bản mới (${uRes.data.remote_short}) trên GitHub!`;
+        }
+      });
     } else {
       pill.textContent = "Chưa mở HyperDM";
       pill.className = "status";
@@ -296,6 +304,30 @@ $("opt-pill").addEventListener("change", saveSettings);
 $("opt-org").addEventListener("change", saveSettings);
 $("opt-autoreload").addEventListener("change", saveSettings);
 $("opt-port").addEventListener("change", saveSettings);
+$("btn-open-desktop").addEventListener("click", () => {
+  chrome.runtime.sendMessage({ type: "HYPERDM_OPEN_APP" }, (res) => {
+    if (res?.ok) setMsg("⚡ Đã mở ứng dụng Desktop HyperDM!");
+    else setMsg("Hãy mở HyperDM.exe trên máy trước.", true);
+  });
+});
+
+$("btn-gh-update").addEventListener("click", (e) => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  btn.textContent = "⏳...";
+  setMsg("⬇️ Đang cập nhật từ GitHub & đồng bộ lại Extension...");
+  chrome.runtime.sendMessage({ type: "HYPERDM_UPDATER_APPLY" }, (res) => {
+    if (res?.ok) {
+      setMsg(`✅ ${res.data?.summary || "Đã cập nhật!"} Server & Extension đang tự reload.`);
+      $("gh-update-bar").style.display = "none";
+    } else {
+      setMsg(`Lỗi cập nhật: ${res?.error || "Thử lại sau"}`, true);
+      btn.disabled = false;
+      btn.textContent = "⬇️ Cập nhật";
+    }
+  });
+});
+
 $("btn-sync-now").addEventListener("click", () => {
   setMsg("🔄 Đang đồng bộ định dạng & kiểm tra bản cập nhật...");
   chrome.runtime.sendMessage({ type: "HYPERDM_SYNC_NOW" }, (res) => {

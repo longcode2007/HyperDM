@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "HyperDM — Tải Siêu Tốc MXH & Mọi Định Dạng",
-  "version": "2.2.0",
-  "description": "Extension sạch kết nối HyperDM cục bộ: tự nhận diện video trên Feed MXH, quét mọi định dạng tự động, đồng bộ cấu hình & tự động reload khi HyperDM có bản cập nhật mới.",
+  "version": "2.3.0",
+  "description": "Extension sạch đồng bộ trực tiếp với ứng dụng Desktop HyperDM.exe: tự nhận diện video trên Feed MXH, quét mọi định dạng tự động, mở thẳng app Desktop & tự đồng bộ cập nhật từ GitHub.",
   "permissions": [
     "contextMenus",
     "storage",

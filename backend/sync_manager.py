@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import shutil
 import time
 import zipfile
 from pathlib import Path
@@ -88,6 +89,18 @@ class SyncManager:
                 if p.is_file() and "__pycache__" not in p.parts:
                     zf.write(p, p.relative_to(EXT_DIR))
         tmp_zip.replace(target_zip)
+
+        # Also mirror updated files into any existing unpacked HyperDM-Extension-v* folder so Chrome/Edge auto-reloads cleanly
+        for unpacked_dir in BASE_DIR.glob("HyperDM-Extension-v*"):
+            if unpacked_dir.is_dir():
+                try:
+                    for p in EXT_DIR.rglob("*"):
+                        if p.is_file() and "__pycache__" not in p.parts:
+                            dst = unpacked_dir / p.relative_to(EXT_DIR)
+                            dst.parent.mkdir(parents=True, exist_ok=True)
+                            shutil.copy2(p, dst)
+                except Exception:
+                    pass
         return target_zip
 
     def refresh(self, repackage_if_needed: bool = False, force_repackage: bool = False) -> list[str]:

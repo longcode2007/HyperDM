@@ -184,10 +184,18 @@ async function sendBatchToHyperDM(urls, opts = {}) {
   return res.json();
 }
 
-async function openInHyperDMEditor(url) {
+async function openInHyperDMEditor(url = "", openEditor = true) {
   const cfg = await getConfig();
-  const target = `${baseUrl(cfg.port)}/?prefill_url=${encodeURIComponent(url)}&open_editor=1`;
-  await chrome.tabs.create({ url: target });
+  // Prefer opening the NATIVE Windows Desktop App (HyperDM.exe) — no web browser tab!
+  const res = await fetch(`${baseUrl(cfg.port)}/api/desktop/open`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ url: url || null, open_editor: !!openEditor }),
+  });
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}`);
+  }
+  return res.json();
 }
 
 chrome.runtime.onInstalled.addListener(() => {
@@ -291,8 +299,39 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   if (msg.type === "HYPERDM_OPEN_EDITOR") {
-    openInHyperDMEditor(msg.url)
+    openInHyperDMEditor(msg.url || "", true)
       .then(() => sendResponse({ ok: true }))
+      .catch((err) => sendResponse({ ok: false, error: err.message }));
+    return true;
+  }
+
+  if (msg.type === "HYPERDM_OPEN_APP") {
+    openInHyperDMEditor("", false)
+      .then(() => sendResponse({ ok: true }))
+      .catch((err) => sendResponse({ ok: false, error: err.message }));
+    return true;
+  }
+
+  if (msg.type === "HYPERDM_UPDATER_CHECK") {
+    getConfig()
+      .then(async (cfg) => {
+        const r = await fetch(`${baseUrl(cfg.port)}/api/updater/check`);
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        sendResponse({ ok: true, data: await r.json() });
+      })
+      .catch((err) => sendResponse({ ok: false, error: err.message }));
+    return true;
+  }
+
+  if (msg.type === "HYPERDM_UPDATER_APPLY") {
+    getConfig()
+      .then(async (cfg) => {
+        const r = await fetch(`${baseUrl(cfg.port)}/api/updater/apply`, { method: "POST" });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const data = await r.json();
+        setTimeout(() => syncWithHyperDM(true), 2500);
+        sendResponse({ ok: true, data });
+      })
       .catch((err) => sendResponse({ ok: false, error: err.message }));
     return true;
   }

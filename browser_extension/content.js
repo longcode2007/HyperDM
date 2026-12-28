@@ -14,12 +14,42 @@
 
   let lastScannedItems = [];
 
+  let contextAlive = true;
+  let mainIntervalId = null;
+
+  function safeSendMessage(msg, cb) {
+    if (!contextAlive || !chrome?.runtime?.id) {
+      contextAlive = false;
+      if (mainIntervalId) clearInterval(mainIntervalId);
+      return;
+    }
+    try {
+      chrome.runtime.sendMessage(msg, (res) => {
+        if (chrome.runtime.lastError) {
+          if (cb) cb(null, chrome.runtime.lastError);
+          return;
+        }
+        if (cb) cb(res, null);
+      });
+    } catch (err) {
+      contextAlive = false;
+      if (mainIntervalId) clearInterval(mainIntervalId);
+      if (cb) cb(null, err);
+    }
+  }
+
   function loadCfg() {
-    chrome.storage.sync.get(cfg, (res) => {
-      cfg = { ...cfg, ...res };
-      refreshFloatingPill();
-      syncVideoOverlayButtons();
-    });
+    if (!contextAlive || !chrome?.runtime?.id) return;
+    try {
+      chrome.storage.sync.get(cfg, (res) => {
+        if (chrome.runtime.lastError) return;
+        cfg = { ...cfg, ...res };
+        refreshFloatingPill();
+        syncVideoOverlayButtons();
+      });
+    } catch {
+      contextAlive = false;
+    }
   }
 
   function escapeHtml(s) {
@@ -62,10 +92,12 @@
       }
     }
     const type = openEditor ? "HYPERDM_OPEN_EDITOR" : "HYPERDM_ADD";
-    chrome.runtime.sendMessage({ type, url, opts }, (res) => {
-      if (chrome.runtime.lastError || !res?.ok) {
-        showToast(res?.error ? `Lỗi: ${res.error}` : "Hãy mở ứng dụng HyperDM trên máy trước khi tải!", false);
-      } else if (!openEditor) {
+    safeSendMessage({ type, url, opts }, (res, err) => {
+      if (err || !res?.ok) {
+        showToast(res?.error ? `Lỗi: ${res.error}` : "Hãy mở HyperDM.exe trên máy trước khi tải!", false);
+      } else if (openEditor) {
+        showToast("⚡ Đang mở ứng dụng Desktop HyperDM...", true);
+      } else {
         showToast("⚡ Đã chuyển sang HyperDM tải siêu tốc!", true);
       }
     });
@@ -461,12 +493,9 @@
   }
 
   function updateAutoScanBadge() {
+    if (!contextAlive || !chrome?.runtime?.id) return [];
     const items = scanPageMediaAndFiles();
-    try {
-      chrome.runtime.sendMessage({ type: "HYPERDM_BADGE_COUNT", count: items.length }, () => {
-        void chrome.runtime.lastError;
-      });
-    } catch {}
+    safeSendMessage({ type: "HYPERDM_BADGE_COUNT", count: items.length });
     const countEl = document.getElementById("hdm-pill-count");
     if (countEl) {
       countEl.textContent = items.length > 0 ? String(items.length) : "";
@@ -887,7 +916,11 @@
   window.addEventListener("resize", scheduleSync, { passive: true });
 
   let lastHref = location.href;
-  setInterval(() => {
+  mainIntervalId = setInterval(() => {
+    if (!contextAlive || !chrome?.runtime?.id) {
+      clearInterval(mainIntervalId);
+      return;
+    }
     if (location.href !== lastHref) {
       lastHref = location.href;
       closeFormatMenu();

@@ -3,13 +3,15 @@
   const SOCIAL_HOSTS = [
     "youtube.com", "youtu.be", "music.youtube.com",
     "tiktok.com", "vt.tiktok.com", "vm.tiktok.com", "douyin.com", "v.douyin.com",
-    "facebook.com", "fb.watch", "instagram.com", "threads.net", "threads.com",
+    "facebook.com", "fb.watch", "fb.com", "instagram.com", "threads.net", "threads.com",
     "x.com", "twitter.com", "pinterest.com", "pin.it",
-    "reddit.com", "v.redd.it", "redd.it", "xiaohongshu.com", "xhslink.com",
+    "reddit.com", "v.redd.it", "redd.it", "snapchat.com",
+    "xiaohongshu.com", "xhslink.com", "kuaishou.com", "kwai.com", "weibo.com", "likee.video",
     "vimeo.com", "dailymotion.com", "dai.ly", "bilibili.com", "b23.tv",
-    "twitch.tv", "kick.com", "rumble.com", "odysee.com", "streamable.com",
-    "loom.com", "ok.ru", "vk.com", "vkvideo.ru", "rutube.ru", "ted.com",
-    "soundcloud.com", "bandcamp.com", "mixcloud.com", "audiomack.com",
+    "twitch.tv", "clips.twitch.tv", "kick.com", "rumble.com", "odysee.com", "streamable.com",
+    "loom.com", "wistia.com", "ok.ru", "vk.com", "vkvideo.ru", "rutube.ru", "nicovideo.jp",
+    "ted.com", "coub.com", "giphy.com", "imgur.com", "9gag.com",
+    "soundcloud.com", "on.soundcloud.com", "bandcamp.com", "mixcloud.com", "audiomack.com", "podbean.com",
   ];
 
   const CATEGORY_META = {

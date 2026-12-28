@@ -51,6 +51,7 @@ sync_mgr = SyncManager()
 ws_clients: Set[WebSocket] = set()
 _loop: asyncio.AbstractEventLoop | None = None
 _watch_task: asyncio.Task | None = None
+_pending_prefill: dict | None = None
 
 
 def _broadcast(message: dict) -> None:
@@ -147,6 +148,28 @@ async def updater_apply():
 async def updater_restart():
     request_server_restart()
     return {"ok": True, "message": "Đã gửi tín hiệu khởi động lại server."}
+
+
+@app.post("/api/desktop/open")
+async def open_desktop_app(payload: dict = Body(default_factory=dict)):
+    """Bring HyperDM.exe native Desktop Window to foreground and optionally prefill a URL + Editor."""
+    global _pending_prefill
+    url = (payload.get("url") or "").strip()
+    open_editor = bool(payload.get("open_editor", False))
+
+    # Signal HyperDM.exe Tray Keeper to focus or open the native Desktop Window (no web browser!)
+    try:
+        (BASE_DIR / ".hyperdm_show").write_text(str(os.getpid()), encoding="utf-8")
+    except Exception:
+        pass
+
+    if url:
+        data = {"url": url, "open_editor": open_editor}
+        if ws_clients:
+            _broadcast({"event": "open_prefill", "data": data})
+        else:
+            _pending_prefill = data
+    return {"ok": True, "native_desktop": True}
 
 
 @app.get("/api/downloads")
@@ -475,9 +498,12 @@ async def put_settings(settings: SettingsModel):
 
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket):
+    global _pending_prefill
     await ws.accept()
     ws_clients.add(ws)
     try:
+        prefill = _pending_prefill
+        _pending_prefill = None
         await ws.send_json(
             {
                 "event": "snapshot",
@@ -485,6 +511,7 @@ async def websocket_endpoint(ws: WebSocket):
                     "tasks": [t.model_dump() for t in manager.list_tasks()],
                     "settings": manager.get_settings().model_dump(),
                     "sync": sync_mgr.status(include_catalog=False),
+                    "pending_prefill": prefill,
                 },
             }
         )

@@ -169,6 +169,11 @@
           applyTheme(state.settings?.theme || "dark");
           render();
           checkUrlPrefill();
+          if (msg.data.pending_prefill?.url) {
+            triggerPrefillModal(msg.data.pending_prefill.url, !!msg.data.pending_prefill.open_editor);
+          }
+        } else if (msg.event === "open_prefill" && msg.data?.url) {
+          triggerPrefillModal(msg.data.url, !!msg.data.open_editor);
         } else if (msg.event === "system_updated") {
           const scopes = msg.data?.scopes || [];
           if (scopes.includes("frontend") || scopes.includes("backend")) {
@@ -203,6 +208,18 @@
     };
   }
 
+  function triggerPrefillModal(url, openEditor = false) {
+    if (!url) return;
+    resetAddModal();
+    $("add-url").value = url;
+    if (openEditor) {
+      $("pp-enabled").checked = true;
+      $("pp-controls").classList.remove("hidden");
+    }
+    openModal("modal-add");
+    $("btn-analyze").click();
+  }
+
   let prefillHandled = false;
   function checkUrlPrefill() {
     if (prefillHandled) return;
@@ -210,14 +227,7 @@
     const params = new URLSearchParams(location.search);
     const url = params.get("prefill_url");
     if (!url) return;
-    resetAddModal();
-    $("add-url").value = url;
-    if (params.get("open_editor") === "1") {
-      $("pp-enabled").checked = true;
-      $("pp-controls").classList.remove("hidden");
-    }
-    openModal("modal-add");
-    $("btn-analyze").click();
+    triggerPrefillModal(url, params.get("open_editor") === "1");
     history.replaceState({}, "", "/");
   }
 
