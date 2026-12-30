@@ -31,6 +31,7 @@ from .editor import (
 from .github_updater import apply_github_update, check_github_update, request_server_restart
 from .manager import DownloadManager
 from .privacy_guard import INTRUDER_DIR, OWNER_VOICE_WAV_FILE, PrivacyGuardManager
+from .sticky_notes import StickyNotesManager
 from .sync_manager import SyncManager
 from .system_cleaner import SystemCleanerManager
 from .translator import (
@@ -108,6 +109,7 @@ manager = DownloadManager()
 sync_mgr = SyncManager()
 privacy_guard = PrivacyGuardManager()
 system_cleaner = SystemCleanerManager()
+sticky_notes = StickyNotesManager()
 ws_clients: Set[WebSocket] = set()
 _loop: asyncio.AbstractEventLoop | None = None
 _watch_task: asyncio.Task | None = None
@@ -153,6 +155,7 @@ async def _on_startup() -> None:
     _ram_task = asyncio.create_task(_idle_ram_reaper())
     await privacy_guard.start_monitor()
     await system_cleaner.start_scheduler()
+    await sticky_notes.start_monitor()
 
 
 @app.on_event("shutdown")
@@ -163,6 +166,7 @@ async def _on_shutdown() -> None:
         _ram_task.cancel()
     await privacy_guard.stop_monitor()
     await system_cleaner.stop_scheduler()
+    await sticky_notes.stop_monitor()
 
 
 @app.get("/api/health")
@@ -918,6 +922,110 @@ async def api_set_hardware(payload: dict = Body(...)):
         return set_hardware_mode(str(payload.get("mode") or "auto"))
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+# --- HyperNote: Desktop Sticky Notes + Unlimited Task Reports + Work/Break Bell + PC Auto-Check ---
+@app.get("/api/notes/state")
+async def notes_get_state():
+    return sticky_notes.get_state()
+
+
+@app.put("/api/notes/config")
+async def notes_update_config(payload: dict = Body(...)):
+    try:
+        return sticky_notes.update_config(payload)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/notes/tasks")
+async def notes_create_task(payload: dict = Body(...)):
+    try:
+        return sticky_notes.create_task(payload)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.put("/api/notes/tasks/{task_id}")
+async def notes_update_task(task_id: str, payload: dict = Body(...)):
+    try:
+        return sticky_notes.update_task(task_id, payload)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.delete("/api/notes/tasks/{task_id}")
+async def notes_delete_task(task_id: str):
+    try:
+        return sticky_notes.delete_task(task_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/notes/tasks/{task_id}/reports")
+async def notes_add_report(task_id: str, payload: dict = Body(...)):
+    try:
+        pct = payload.get("progress_pct")
+        return sticky_notes.add_report(
+            task_id=task_id,
+            content=str(payload.get("content") or ""),
+            progress_pct=int(pct) if pct is not None and str(pct) != "" else None,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.delete("/api/notes/tasks/{task_id}/reports/{report_id}")
+async def notes_delete_report(task_id: str, report_id: str):
+    try:
+        return sticky_notes.delete_report(task_id, report_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/notes/tasks/{task_id}/check-now")
+async def notes_check_task_pc(task_id: str):
+    loop = asyncio.get_running_loop()
+    try:
+        return await loop.run_in_executor(None, sticky_notes.check_task_on_pc_sync, task_id, 0.0, None)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/notes/timer")
+async def notes_control_timer(payload: dict = Body(...)):
+    try:
+        return sticky_notes.control_timer(
+            action=str(payload.get("action") or ""),
+            task_id=str(payload.get("task_id") or ""),
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/notes/widget/toggle")
+async def notes_toggle_widget(payload: dict = Body(default_factory=dict)):
+    try:
+        show = payload.get("show") if "show" in payload else None
+        return sticky_notes.toggle_desktop_widget(show=show)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/notes/export-report")
+async def notes_export_report(fmt: str = Query(default="md")):
+    content, media, filename = sticky_notes.export_report(fmt=fmt)
+    return Response(
+        content=content.encode("utf-8"),
+        media_type=media,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 # --- HyperDM URL Shortener Pro API (UTM + Custom Alias + Seeding Batch + QR + CSV) ---

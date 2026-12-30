@@ -40,6 +40,7 @@ def step_python_syntax() -> None:
         BASE_DIR / "auto_publish.py",
         BASE_DIR / "hyperdm_tray.py",
         BASE_DIR / "guard_overlay.py",
+        BASE_DIR / "note_widget.py",
         BASE_DIR / "build_exe.py",
     ] + sorted((BASE_DIR / "backend").glob("*.py"))
     for pf in py_files:

@@ -137,6 +137,7 @@ def _collect_hidden_imports() -> list[str]:
         # App entry helpers & full backend
         "desktop_window",
         "guard_overlay",
+        "note_widget",
         "backend",
         "backend.server",
         "backend.config",
@@ -154,6 +155,7 @@ def _collect_hidden_imports() -> list[str]:
         "backend.url_shortener",
         "backend.privacy_guard",
         "backend.system_cleaner",
+        "backend.sticky_notes",
         "backend.translator",
         "backend.sync_manager",
         "backend.github_updater",

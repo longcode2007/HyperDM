@@ -38,6 +38,7 @@ SYNCABLE_FILES = {
     "launch_desktop.py",
     "desktop_window.py",
     "guard_overlay.py",
+    "note_widget.py",
     "launch.bat",
     "auto_publish.py",
     "auto_publish.bat",

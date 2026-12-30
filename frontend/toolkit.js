@@ -224,6 +224,9 @@
     if (tab === "cleaner") {
       initCleanerWorkspace();
     }
+    if (tab === "notes") {
+      initNotesWorkspace();
+    }
   }
 
   // Clicking any download filter in Sidebar returns immediately to Downloads view
@@ -3726,6 +3729,338 @@
       });
     }
     refreshCleanerStatus();
+  }
+
+  // =========================================================================
+  // WORKSPACE 8: HYPERNOTE — DESKTOP STICKY NOTES, SCHEDULE, BELL & UNLIMITED REPORTS
+  // =========================================================================
+  let hnInitialized = false;
+  let hnState = null;
+  let hnFilter = "all";
+  let hnSelectedColor = "yellow";
+  let hnOpenReports = new Set();
+  let hnPollId = null;
+
+  function fmtNoteTimer(sec) {
+    const s = Math.max(0, Number(sec) || 0);
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+  }
+
+  function renderNotesState(data, isPoll = false) {
+    if (!data) return;
+    hnState = data;
+    const cfg = data.config || {};
+    const tm = data.timer || {};
+    const st = data.stats || {};
+
+    if (!isPoll) {
+      if ($("hn-cfg-work")) $("hn-cfg-work").value = cfg.work_minutes ?? 45;
+      if ($("hn-cfg-break")) $("hn-cfg-break").value = cfg.break_minutes ?? 10;
+      if ($("hn-cfg-sound")) $("hn-cfg-sound").value = cfg.bell_sound || "chime";
+      if ($("hn-cfg-bell")) $("hn-cfg-bell").checked = cfg.bell_enabled !== false;
+      if ($("hn-cfg-autobreak")) $("hn-cfg-autobreak").checked = cfg.auto_start_break !== false;
+      if ($("hn-cfg-autoopen")) $("hn-cfg-autoopen").checked = !!cfg.widget_auto_open;
+      if ($("hn-date") && !$("hn-date").value) $("hn-date").value = data.today || new Date().toISOString().slice(0, 10);
+    }
+
+    const clk = $("hn-clock");
+    const ph = $("hn-phase-lbl");
+    if (clk) {
+      clk.textContent = fmtNoteTimer(tm.remaining_sec);
+      clk.classList.toggle("is-break", tm.phase === "break");
+    }
+    if (ph) {
+      if (tm.phase === "work") ph.textContent = tm.running ? `⚡ Đang làm việc (Phiên #${(tm.cycles_done || 0) + 1})` : "⏸️ Đang tạm dừng làm việc";
+      else if (tm.phase === "break") ph.textContent = tm.running ? "☕ Đang nghỉ giữa quãng — thư giãn nhé!" : "⏸️ Tạm dừng giờ nghỉ";
+      else ph.textContent = `⏱️ Sẵn sàng (${cfg.work_minutes || 45}p làm / ${cfg.break_minutes || 10}p nghỉ)`;
+    }
+
+    if ($("hn-stat-pill")) {
+      $("hn-stat-pill").textContent = `✅ ${st.done || 0}/${st.total || 0} (${st.completion_pct || 0}%) • 📋 ${st.total_reports || 0} báo cáo`;
+    }
+    const wBtn = $("hn-btn-widget");
+    if (wBtn) {
+      wBtn.textContent = data.widget_running ? "✅ Đang hiện Giấy Note Desktop (Bấm ẩn)" : "📌 Bật Bảng Giấy Note trên Desktop";
+      wBtn.className = data.widget_running ? "btn btn-accent-soft" : "btn btn-primary";
+    }
+
+    const alBar = $("hn-alerts-bar");
+    const latestAl = (data.alerts || [])[0];
+    if (alBar) {
+      if (latestAl && (Date.now() / 1000 - Number(latestAl.ts || 0)) < 25) {
+        alBar.innerHTML = `<strong>${esc(latestAl.title)}</strong> — ${esc(latestAl.message)} <span style="opacity:0.75">(${esc(latestAl.time)})</span>`;
+        alBar.classList.remove("hidden");
+      } else {
+        alBar.classList.add("hidden");
+      }
+    }
+
+    // Avoid clobbering active report text inputs during background polling
+    const ae = document.activeElement;
+    if (isPoll && ae && ae.closest("#hn-notes-grid") && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA")) {
+      return;
+    }
+    renderNotesCards();
+  }
+
+  function renderNotesCards() {
+    const grid = $("hn-notes-grid");
+    if (!grid || !hnState) return;
+    const today = hnState.today || new Date().toISOString().slice(0, 10);
+    const q = ($("hn-search")?.value || "").trim().toLowerCase();
+    const tasks = (hnState.tasks || []).filter((t) => {
+      if (hnFilter === "today" && t.date !== today) return false;
+      if (hnFilter === "active" && t.status === "done") return false;
+      if (hnFilter === "done" && t.status !== "done") return false;
+      if (hnFilter === "auto" && (!t.auto_check || t.auto_check.type === "none")) return false;
+      if (q) {
+        const repTxt = (t.reports || []).map((r) => r.content).join(" ");
+        if (!`${t.title} ${t.notes} ${t.category} ${repTxt}`.toLowerCase().includes(q)) return false;
+      }
+      return true;
+    });
+
+    if (!tasks.length) {
+      grid.innerHTML = `<div class="tk-queue-empty" style="grid-column:1/-1">Không có nhiệm vụ nào trong mục này — hãy thêm nhiệm vụ mới ở cột bên trái!</div>`;
+      return;
+    }
+
+    const prioMap = { high: "🔴 Gấp", medium: "🟡 Vừa", low: "🟢 Nhẹ" };
+    grid.innerHTML = tasks
+      .map((t) => {
+        const done = t.status === "done";
+        const reps = t.reports || [];
+        const ac = t.auto_check || { type: "none" };
+        const hasAc = ac.type && ac.type !== "none";
+        const repOpen = hnOpenReports.has(t.id);
+        const timeStr = (t.start_time || t.end_time) ? `🕒 ${t.start_time || "--:--"} → ${t.end_time || "--:--"}` : "";
+        return `
+          <div class="hn-note-card col-${esc(t.color || "yellow")} ${done ? "is-done" : ""}" data-hn-card="${esc(t.id)}">
+            <div class="hn-note-head">
+              <input type="checkbox" class="hn-tchk" data-hn-tid="${esc(t.id)}" ${done ? "checked" : ""} style="width:16px;height:16px;margin-top:2px;cursor:pointer" />
+              <div style="flex:1;min-width:0">
+                <div class="hn-note-title">${esc(t.title)}</div>
+                <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:4px;font-size:10.8px;color:#cbd5e1">
+                  ${t.date ? `<span class="tk-tag" style="font-size:10px;padding:1px 6px">📅 ${esc(t.date)}</span>` : ""}
+                  ${timeStr ? `<span class="tk-tag" style="font-size:10px;padding:1px 6px">${esc(timeStr)}</span>` : ""}
+                  <span class="tk-tag" style="font-size:10px;padding:1px 6px">${prioMap[t.priority] || "🟡 Vừa"}</span>
+                  <span class="tk-tag" style="font-size:10px;padding:1px 6px">${esc(t.category || "Công việc")}</span>
+                </div>
+              </div>
+              <button class="btn" data-hn-del="${esc(t.id)}" style="padding:2px 6px;font-size:11px" title="Xóa nhiệm vụ">🗑️</button>
+            </div>
+            ${t.notes ? `<div style="font-size:11.8px;color:#cbd5e1;white-space:pre-wrap">${esc(t.notes)}</div>` : ""}
+            <div style="display:flex;align-items:center;gap:8px">
+              <div class="cld-bar" style="flex:1;height:6px"><div class="cld-bar-fill" style="width:${t.progress_pct || 0}%"></div></div>
+              <strong style="font-size:11px;color:#38bdf8">${t.progress_pct || 0}%</strong>
+            </div>
+            ${hasAc ? `
+              <div style="font-size:11px;color:#7dd3fc;background:rgba(14,165,233,0.1);padding:5px 8px;border-radius:7px;display:flex;justify-content:space-between;align-items:center;gap:6px">
+                <span style="min-width:0;overflow:hidden;text-overflow:ellipsis">${esc(ac.last_note || `🤖 Tự kiểm tra: ${ac.type} (${ac.target || t.end_time || ""})`)}</span>
+                <button class="btn" data-hn-check="${esc(t.id)}" style="padding:2px 7px;font-size:10.5px;flex-shrink:0">🔍 Kiểm tra PC</button>
+              </div>` : ""}
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
+              <div style="display:flex;gap:5px;flex-wrap:wrap">
+                <button class="btn" data-hn-rep-toggle="${esc(t.id)}" style="padding:3px 9px;font-size:11.2px">📋 Báo cáo (${reps.length})</button>
+                ${!done ? `<button class="btn" data-hn-focus="${esc(t.id)}" style="padding:3px 8px;font-size:11.2px" title="Bấm giờ làm nhiệm vụ này">▶ Làm ngay</button>` : ""}
+              </div>
+              <span style="font-size:10.5px;color:#94a3b8">${done && t.completed_at ? `✅ ${esc(t.completed_at)}` : (t.pinned_desktop ? "📌 Trên Desktop" : "")}</span>
+            </div>
+            ${repOpen ? `
+              <div class="hn-reports-box">
+                <div style="display:flex;gap:5px;align-items:center">
+                  <input type="text" class="hn-rep-inp" data-hn-rinp="${esc(t.id)}" placeholder="Ghi báo cáo tiến độ (không giới hạn số lần)..." style="flex:1;padding:5px 8px;font-size:11.5px" />
+                  <input type="number" class="hn-rep-pct" data-hn-rpct="${esc(t.id)}" min="0" max="100" value="${Math.min(100, (t.progress_pct || 0) + 25)}" style="width:54px;padding:4px 5px;font-size:11.5px;text-align:center" title="Tiến độ % (100% sẽ tự tick xong!)" />
+                  <button class="btn btn-primary" data-hn-radd="${esc(t.id)}" style="padding:5px 9px;font-size:11.5px">Gửi</button>
+                </div>
+                ${reps.length ? reps.map((r) => `
+                  <div class="hn-rep-item">
+                    <div><strong style="color:#38bdf8">[${esc(r.time)} · ${r.progress_pct}%]</strong> ${esc(r.content)}</div>
+                    <button class="btn-link" data-hn-rdel="${esc(t.id)}|${esc(r.id)}" style="font-size:11px;color:#f87171">✕</button>
+                  </div>`).join("") : `<div style="font-size:11px;color:#94a3b8">Chưa có dòng báo cáo nào — nhập ở trên (nhập 100% sẽ tự động tick hoàn thành!).</div>`}
+              </div>` : ""}
+          </div>`;
+      })
+      .join("");
+
+    grid.querySelectorAll(".hn-tchk").forEach((cb) => {
+      cb.addEventListener("change", async () => {
+        const r = await fetch(`/api/notes/tasks/${encodeURIComponent(cb.dataset.hnTid)}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: cb.checked ? "done" : "pending" }),
+        });
+        if (r.ok) renderNotesState((await r.json()).state, false);
+      });
+    });
+    grid.querySelectorAll("[data-hn-del]").forEach((b) => {
+      b.addEventListener("click", async () => {
+        const r = await fetch(`/api/notes/tasks/${encodeURIComponent(b.dataset.hnDel)}`, { method: "DELETE" });
+        if (r.ok) { renderNotesState((await r.json()).state, false); tkToast("Đã xóa nhiệm vụ.", "info"); }
+      });
+    });
+    grid.querySelectorAll("[data-hn-check]").forEach((b) => {
+      b.addEventListener("click", async () => {
+        const r = await fetch(`/api/notes/tasks/${encodeURIComponent(b.dataset.hnCheck)}/check-now`, { method: "POST" });
+        const d = await r.json();
+        if (r.ok) {
+          if (d.state) renderNotesState(d.state, false);
+          tkToast(d.note || "Đã kiểm tra trên máy tính!", d.completed ? "success" : "info");
+        }
+      });
+    });
+    grid.querySelectorAll("[data-hn-focus]").forEach((b) => {
+      b.addEventListener("click", async () => {
+        const r = await fetch("/api/notes/timer", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "start_work", task_id: b.dataset.hnFocus }),
+        });
+        if (r.ok) { renderNotesState(await r.json(), false); tkToast("⚡ Đã bật đồng hồ tập trung làm nhiệm vụ!", "success"); }
+      });
+    });
+    grid.querySelectorAll("[data-hn-rep-toggle]").forEach((b) => {
+      b.addEventListener("click", () => {
+        const id = b.dataset.hnRepToggle;
+        if (hnOpenReports.has(id)) hnOpenReports.delete(id);
+        else hnOpenReports.add(id);
+        renderNotesCards();
+      });
+    });
+    grid.querySelectorAll("[data-hn-radd]").forEach((b) => {
+      b.addEventListener("click", async () => {
+        const id = b.dataset.hnRadd;
+        const inp = grid.querySelector(`[data-hn-rinp="${id}"]`);
+        const pctEl = grid.querySelector(`[data-hn-rpct="${id}"]`);
+        const txt = (inp?.value || "").trim();
+        if (!txt) return tkToast("Hãy nhập nội dung báo cáo!", "error");
+        const r = await fetch(`/api/notes/tasks/${encodeURIComponent(id)}/reports`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ content: txt, progress_pct: Number(pctEl?.value ?? 50) }),
+        });
+        const d = await r.json();
+        if (r.ok) {
+          if (d.state) renderNotesState(d.state, false);
+          tkToast("✅ Đã lưu báo cáo nhiệm vụ!", "success");
+        } else tkToast(d.detail || "Lỗi lưu báo cáo", "error");
+      });
+    });
+    grid.querySelectorAll("[data-hn-rdel]").forEach((b) => {
+      b.addEventListener("click", async () => {
+        const [tid, rid] = b.dataset.hnRdel.split("|");
+        const r = await fetch(`/api/notes/tasks/${encodeURIComponent(tid)}/reports/${encodeURIComponent(rid)}`, { method: "DELETE" });
+        if (r.ok) renderNotesState((await r.json()).state, false);
+      });
+    });
+  }
+
+  async function refreshNotesState(isPoll = false) {
+    try {
+      const r = await fetch("/api/notes/state");
+      if (r.ok) renderNotesState(await r.json(), isPoll);
+    } catch {}
+  }
+
+  function initNotesWorkspace() {
+    if (!hnInitialized) {
+      hnInitialized = true;
+      document.querySelectorAll("#hn-color-picker .hn-cdot").forEach((dot) => {
+        dot.addEventListener("click", () => {
+          hnSelectedColor = dot.dataset.col || "yellow";
+          document.querySelectorAll("#hn-color-picker .hn-cdot").forEach((x) => x.classList.toggle("active", x === dot));
+        });
+      });
+      $("hn-ac-type")?.addEventListener("change", () => {
+        const v = $("hn-ac-type").value;
+        $("hn-ac-extra")?.classList.toggle("hidden", v !== "file_exists" && v !== "process_used");
+        $("hn-ac-min-wrap")?.classList.toggle("hidden", v !== "process_used");
+        if ($("hn-ac-target")) {
+          $("hn-ac-target").placeholder = v === "file_exists"
+            ? "Nhập đường dẫn tệp/thư mục đích (VD: D:\\BaoCao.docx)"
+            : "Nhập tên ứng dụng (VD: WINWORD, Code, EXCEL, chrome)";
+        }
+      });
+      $("hn-btn-add")?.addEventListener("click", async () => {
+        const title = ($("hn-title")?.value || "").trim();
+        if (!title) return tkToast("Hãy nhập tên nhiệm vụ!", "error");
+        const r = await fetch("/api/notes/tasks", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title,
+            notes: $("hn-notes")?.value || "",
+            date: $("hn-date")?.value || "",
+            start_time: $("hn-start")?.value || "",
+            end_time: $("hn-end")?.value || "",
+            category: $("hn-cat")?.value || "Công việc",
+            priority: $("hn-prio")?.value || "medium",
+            color: hnSelectedColor,
+            pinned_desktop: !!$("hn-pin-desktop")?.checked,
+            auto_check_type: $("hn-ac-type")?.value || "none",
+            auto_check_target: $("hn-ac-target")?.value || "",
+            auto_check_minutes: Number($("hn-ac-min")?.value || 25),
+          }),
+        });
+        const d = await r.json();
+        if (!r.ok) return tkToast(d.detail || "Không thêm được nhiệm vụ", "error");
+        if ($("hn-title")) $("hn-title").value = "";
+        if ($("hn-notes")) $("hn-notes").value = "";
+        renderNotesState(d.state, false);
+        tkToast("📝 Đã ghim nhiệm vụ lên Giấy Note & Lịch trình!", "success");
+      });
+      const sendTimer = async (action) => {
+        const r = await fetch("/api/notes/timer", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action }),
+        });
+        if (r.ok) renderNotesState(await r.json(), false);
+      };
+      $("hn-tm-work")?.addEventListener("click", () => sendTimer("start_work"));
+      $("hn-tm-break")?.addEventListener("click", () => sendTimer("start_break"));
+      $("hn-tm-pause")?.addEventListener("click", () => sendTimer(hnState?.timer?.running ? "pause" : "resume"));
+      $("hn-tm-reset")?.addEventListener("click", () => sendTimer("reset"));
+      $("hn-tm-bell")?.addEventListener("click", () => { sendTimer("test_bell"); tkToast("🔔 Đang phát chuông thử nghiệm!", "info"); });
+
+      $("hn-btn-widget")?.addEventListener("click", async () => {
+        const r = await fetch("/api/notes/widget/toggle", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+        const d = await r.json();
+        if (r.ok) {
+          tkToast(d.message || "Đã bật/tắt Bảng Giấy Note Desktop!", "success");
+          refreshNotesState(false);
+        }
+      });
+      $("hn-cfg-save")?.addEventListener("click", async () => {
+        const r = await fetch("/api/notes/config", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            work_minutes: Number($("hn-cfg-work")?.value || 45),
+            break_minutes: Number($("hn-cfg-break")?.value || 10),
+            bell_sound: $("hn-cfg-sound")?.value || "chime",
+            bell_enabled: !!$("hn-cfg-bell")?.checked,
+            auto_start_break: !!$("hn-cfg-autobreak")?.checked,
+            widget_auto_open: !!$("hn-cfg-autoopen")?.checked,
+          }),
+        });
+        if (r.ok) { renderNotesState(await r.json(), false); tkToast("✅ Đã lưu cấu hình Chuông & Giờ làm việc/nghỉ!", "success"); }
+      });
+      document.querySelectorAll("#hn-filter-tabs [data-hn-f]").forEach((b) => {
+        b.addEventListener("click", () => {
+          hnFilter = b.dataset.hnF || "all";
+          document.querySelectorAll("#hn-filter-tabs [data-hn-f]").forEach((x) => x.classList.toggle("active", x === b));
+          renderNotesCards();
+        });
+      });
+      $("hn-search")?.addEventListener("input", renderNotesCards);
+      hnPollId = setInterval(() => {
+        if (tk.open && tk.activeTab === "notes") refreshNotesState(true);
+      }, 1500);
+    }
+    refreshNotesState(false);
   }
 
   // Init default QR fields

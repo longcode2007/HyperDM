@@ -85,6 +85,14 @@ def _dispatch_submodes() -> int | None:
         import guard_overlay
         return int(guard_overlay.main() or 0)
 
+    if "--run-note" in sys.argv:
+        idx = sys.argv.index("--run-note")
+        rest = sys.argv[idx + 1 :]
+        _setup_live_override_syspath()
+        sys.argv = [sys.argv[0], *rest]
+        import note_widget
+        return int(note_widget.main() or 0)
+
     return None
 
 
@@ -513,6 +521,10 @@ def main() -> int:
     act_open = QAction("⚡ Mở ứng dụng HyperDM", menu)
     act_open.triggered.connect(desktop_win.show_or_launch)
     menu.addAction(act_open)
+
+    act_note = QAction("📝 Bật / Tắt Bảng Giấy Note Desktop", menu)
+    act_note.triggered.connect(lambda: threading.Thread(target=lambda: http_json(f"{url}/api/notes/widget/toggle", method="POST", timeout=5), daemon=True).start())
+    menu.addAction(act_note)
 
     act_update = QAction("⬇️ Kiểm tra & Cập nhật từ GitHub", menu)
     menu.addAction(act_update)
