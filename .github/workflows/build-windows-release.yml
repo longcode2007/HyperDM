@@ -1,0 +1,67 @@
+name: Build & Publish HyperDM Windows All-in-One Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-allinone:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout HyperDM
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install runtime & build dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller pywebview PyQt6 imageio-ffmpeg
+
+      - name: Package Extension & Build HyperDM_App All-in-One
+        shell: pwsh
+        run: |
+          python -c "from backend.sync_manager import SyncManager; SyncManager().refresh(repackage_if_needed=True, force_repackage=True)"
+          python build_exe.py
+
+      - name: Zip HyperDM_App for Release
+        id: pkg
+        shell: pwsh
+        run: |
+          $ver = python -c "from backend.config import APP_VERSION; print(APP_VERSION)"
+          $extVer = python -c "import json; print(json.load(open('browser_extension/manifest.json','r',encoding='utf-8'))['version'])"
+          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { "v$ver" }
+          $winZip = "HyperDM-Windows-AllInOne-$tag.zip"
+          Compress-Archive -Path "HyperDM_App" -DestinationPath $winZip -CompressionLevel Optimal -Force
+          $extZip = "HyperDM-Extension-v$extVer.zip"
+          Copy-Item "docs/downloads/HyperDM-Extension-latest.zip" $extZip -Force
+          echo "tag=$tag" >> $env:GITHUB_OUTPUT
+          echo "ver=$ver" >> $env:GITHUB_OUTPUT
+          echo "ext_ver=$extVer" >> $env:GITHUB_OUTPUT
+          echo "win_zip=$winZip" >> $env:GITHUB_OUTPUT
+          echo "ext_zip=$extZip" >> $env:GITHUB_OUTPUT
+
+      - name: Publish GitHub Release (Windows All-in-One + Extension)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.pkg.outputs.tag }}
+          name: "HyperDM ${{ steps.pkg.outputs.tag }} (Windows All-in-One + Extension v${{ steps.pkg.outputs.ext_ver }})"
+          make_latest: true
+          body: |
+            ## ⚡ HyperDM ${{ steps.pkg.outputs.tag }} — Bản phát hành tự động từ GitHub
+            - **💻 Windows App All-in-One (`${{ steps.pkg.outputs.win_zip }}`)**: Giải nén và chạy thẳng `HyperDM_App\HyperDM.exe` — đã đóng gói đủ Python, FFmpeg, Whisper AI & WebView2 (không cần cài Python), tự khởi động ẩn, tự dọn cache cũ và tự cập nhật online từ GitHub.
+            - **🧩 Browser Extension sạch (`${{ steps.pkg.outputs.ext_zip }}`)**: Giải nén → mở `chrome://extensions` (hoặc `edge://extensions`) → bật Developer mode → **Load unpacked**.
+            - **🌐 App Online (PWA):** https://longcode2007.github.io/HyperDM/
+          files: |
+            ${{ steps.pkg.outputs.win_zip }}
+            ${{ steps.pkg.outputs.ext_zip }}
