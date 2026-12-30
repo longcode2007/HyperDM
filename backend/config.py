@@ -4,7 +4,7 @@ import shutil
 import sys
 
 APP_NAME = "HyperDM"
-APP_VERSION = "2.15.0"
+APP_VERSION = "2.15.1"
 
 IS_FROZEN = bool(getattr(sys, "frozen", False))
 DATA_DIR = Path.home() / ".hyperdm"

@@ -216,7 +216,7 @@
       <div class="brand-icon">⚡</div>
       <div>
         <div class="brand-title">HyperDM <span style="color:#38bdf8">App</span></div>
-        <div class="brand-sub" id="app-ver-lbl">v2.15.0 • Online + All-in-One</div>
+        <div class="brand-sub" id="app-ver-lbl">v2.15.1 • Online + All-in-One</div>
       </div>
     </div>
 
@@ -313,9 +313,12 @@
               </div>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:auto">
-              <a class="btn" href="https://github.com/longcode2007/HyperDM/archive/refs/heads/main.zip" target="_blank" style="flex:1">⬇️ Tải bộ Windows App + Extension</a>
-              <button class="btn" id="btn-dl-cfg-srv">⚙️ Cấu hình Server</button>
+              <a class="btn btn-primary" id="btn-dl-win-app" href="https://github.com/longcode2007/HyperDM/releases/latest" target="_blank" style="flex:1">💻 Tải App Windows All-in-One</a>
+              <a class="btn btn-ok" id="btn-dl-ext-zip" href="./downloads/HyperDM-Extension-latest.zip" download="HyperDM-Extension-latest.zip" style="flex:1">🧩 Tải Extension (.ZIP)</a>
+              <button class="btn" id="btn-ext-guide" title="Hướng dẫn cài Extension trong 10 giây">❓ Cài Extension</button>
+              <button class="btn" id="btn-dl-cfg-srv" title="Cấu hình Server Local / Cloud">⚙️</button>
             </div>
+            <div id="ext-quick-meta" style="font-size:11.5px;color:var(--muted)"></div>
           </div>
         </div>
       </section>
@@ -568,20 +571,40 @@
           </div>
 
           <div class="card">
-            <div class="card-title"><span>📲 Chạy như App thật trên Windows &amp; Điện thoại</span></div>
+            <div class="card-title"><span>📲 Chạy App thật &amp; Cài Extension Tách Riêng</span></div>
             <div class="result-box" style="line-height:1.65">
-              <strong>Cách 1 — Cài App Online thật (PWA, 1 giây):</strong><br />
-              Bấm nút <strong>📲 Cài làm App thật</strong> ở góc trên (hoặc biểu tượng cài đặt trên thanh địa chỉ Chrome/Edge) để tạo icon <strong>HyperDM</strong> chạy cửa sổ riêng không thanh địa chỉ, tự cập nhật mỗi lần mở!<br /><br />
-              <strong>Cách 2 — App Windows gốc (`HyperDM.exe` tự chạy ẩn):</strong><br />
-              Tải từ GitHub và chạy <code>HyperDM.exe</code> — tự động khởi động ẩn cùng Windows, tải đa luồng 32 kết nối, Chống nhìn trộm 3D/Giọng nói, Dọn rác sâu PC &amp; tự cập nhật online từ GitHub mỗi 15 phút.
+              <strong>1) App Online thật (PWA, 1 chạm):</strong> Bấm <strong>📲 Cài làm App thật</strong> ở góc trên để cài icon HyperDM chạy cửa sổ riêng, tự cập nhật mỗi khi mở.<br /><br />
+              <strong>2) App Windows All-in-One (chạy ngay, 0 cần Python):</strong> Tải gói đóng gói sẵn từ GitHub Releases, giải nén rồi mở <code>HyperDM.exe</code> — tự khởi động ẩn, tự dọn cache cũ &amp; tự cập nhật online từ GitHub.<br /><br />
+              <strong>3) Extension trình duyệt sạch (tách riêng, tự đồng bộ):</strong> Tải trực tiếp file <code>HyperDM-Extension-latest.zip</code> mới nhất, giải nén → mở <code>chrome://extensions</code> (hoặc <code>edge://extensions</code>) → bật <strong>Developer mode</strong> → <strong>Load unpacked</strong>.
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap">
-              <button class="btn btn-primary" id="btn-install-pwa-2" style="flex:1">📲 Cài App Online (PWA)</button>
+              <a class="btn btn-primary" id="btn-dl-win-app-2" href="https://github.com/longcode2007/HyperDM/releases/latest" target="_blank" style="flex:1">💻 Tải App Windows All-in-One</a>
+              <a class="btn btn-ok" id="btn-dl-ext-zip-2" href="./downloads/HyperDM-Extension-latest.zip" download="HyperDM-Extension-latest.zip" style="flex:1">🧩 Tải Extension Sạch (.ZIP)</a>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button class="btn" id="btn-install-pwa-2" style="flex:1">📲 Cài App Online (PWA)</button>
+              <button class="btn" id="btn-open-ext-local" style="display:none">📂 Mở thư mục Extension trên PC</button>
               <a class="btn" href="https://github.com/longcode2007/HyperDM" target="_blank">⭐ Mở kho GitHub</a>
             </div>
           </div>
         </div>
       </section>
+    </div>
+  </div>
+
+  <!-- Extension 10-Second Install Guide Modal -->
+  <div class="modal-bg" id="ext-modal">
+    <div class="modal">
+      <div class="card-title"><span>🧩 Cài Extension HyperDM Sạch trong 10 giây</span><button class="btn" id="ext-close" style="padding:4px 9px">✕</button></div>
+      <div class="result-box" style="line-height:1.65">
+        <strong>Bước 1:</strong> Bấm tải file <code>HyperDM-Extension-latest.zip</code> bên dưới rồi <strong>giải nén</strong> ra 1 thư mục.<br />
+        <strong>Bước 2:</strong> Mở tab mới gõ <code>chrome://extensions</code> (Chrome / Cốc Cốc / Brave) hoặc <code>edge://extensions</code> (Edge) → bật <strong>Developer mode (Chế độ nhà phát triển)</strong> ở góc trên phải.<br />
+        <strong>Bước 3:</strong> Bấm <strong>Load unpacked (Tải tiện ích đã giải nén)</strong> và chọn thư mục vừa giải nén là xong ngay! (Không quảng cáo, tự đồng bộ bản mới cùng HyperDM.)
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
+        <button class="btn" id="ext-open-pc-folder" style="display:none">📂 Mở sẵn thư mục trên PC</button>
+        <a class="btn btn-ok" href="./downloads/HyperDM-Extension-latest.zip" download="HyperDM-Extension-latest.zip">🧩 Tải Extension (.ZIP)</a>
+      </div>
     </div>
   </div>
 
@@ -607,8 +630,9 @@
 
   <script>
     const $ = (id) => document.getElementById(id);
-    const APP_VER = "2.15.0";
+    const APP_VER = "2.15.1";
     const GH_API = "https://api.github.com/repos/longcode2007/HyperDM/commits/main";
+    const GH_RELEASE_API = "https://api.github.com/repos/longcode2007/HyperDM/releases/latest";
     const SRV_KEY = "hyperdm_online_api_base_v1";
     let API_BASE = localStorage.getItem(SRV_KEY) || "http://127.0.0.1:8765";
     let localConnected = false;
@@ -686,6 +710,49 @@
     $("sb-bridge-url").textContent = API_BASE;
     $("btn-open-local-full").href = API_BASE + "/";
 
+    $("btn-ext-guide")?.addEventListener("click", () => $("ext-modal").classList.add("open"));
+    $("ext-close")?.addEventListener("click", () => $("ext-modal").classList.remove("open"));
+    async function openLocalExtFolder() {
+      try {
+        await fetch(`${API_BASE}/api/extension/open-folder`, { method: "POST" });
+        toast("📂 Đã mở thư mục Extension mới nhất trên máy tính!");
+      } catch { toast("Chưa kết nối HyperDM PC."); }
+    }
+    $("btn-open-ext-local")?.addEventListener("click", openLocalExtFolder);
+    $("ext-open-pc-folder")?.addEventListener("click", openLocalExtFolder);
+
+    async function loadOnlineReleaseAndExtMeta() {
+      const metaEl = $("ext-quick-meta");
+      const parts = [];
+      try {
+        const r = await fetch("./downloads/extension-meta.json", { cache: "no-cache" });
+        if (r.ok) {
+          const m = await r.json();
+          const lbl = `🧩 Tải Extension v${m.extension_version} (${m.zip_size_kb} KB)`;
+          if ($("btn-dl-ext-zip")) $("btn-dl-ext-zip").textContent = lbl;
+          if ($("btn-dl-ext-zip-2")) $("btn-dl-ext-zip-2").textContent = lbl;
+          parts.push(`Extension v${m.extension_version} trực tiếp từ GitHub Pages`);
+        }
+      } catch {}
+      try {
+        const r2 = await fetch(GH_RELEASE_API, { headers: { Accept: "application/vnd.github+json" }, cache: "no-cache" });
+        if (r2.ok) {
+          const rel = await r2.json();
+          const winAsset = (rel.assets || []).find((a) => /AllInOne.*\.zip$|\.exe$/i.test(a.name || ""));
+          if (winAsset && winAsset.browser_download_url) {
+            const mb = (winAsset.size / (1024 * 1024)).toFixed(0);
+            const txt = `💻 Tải App Windows ${rel.tag_name} (${mb} MB)`;
+            [$("btn-dl-win-app"), $("btn-dl-win-app-2")].forEach((el) => {
+              if (el) { el.href = winAsset.browser_download_url; el.textContent = txt; }
+            });
+            parts.push(`Windows All-in-One ${rel.tag_name} (${mb} MB) từ GitHub Releases`);
+          }
+        }
+      } catch {}
+      if (metaEl && parts.length) metaEl.textContent = "📦 Bản phát hành tự động: " + parts.join(" • ");
+    }
+    loadOnlineReleaseAndExtMeta();
+
     // =========================================================================
     // 1. LIVE LOCAL / CLOUD HYPERDM SERVER BRIDGE
     // =========================================================================
@@ -705,6 +772,8 @@
         topPill.className = "badge ok";
         sbStat.innerHTML = `<span class="dot ok"></span>Đã kết nối v${d.version || APP_VER}`;
         btnFull.style.display = "inline-flex";
+        if ($("btn-open-ext-local")) $("btn-open-ext-local").style.display = "inline-flex";
+        if ($("ext-open-pc-folder")) $("ext-open-pc-folder").style.display = "inline-flex";
         dlBadge.textContent = "⚡ Server Siêu tốc";
         dlBadge.className = "badge ok";
         refreshLocalTasks();
@@ -714,6 +783,8 @@
         topPill.className = "badge warn";
         sbStat.innerHTML = `<span class="dot warn"></span>Chưa mở HyperDM PC`;
         btnFull.style.display = "none";
+        if ($("btn-open-ext-local")) $("btn-open-ext-local").style.display = "none";
+        if ($("ext-open-pc-folder")) $("ext-open-pc-folder").style.display = "none";
         dlBadge.textContent = "☁️ Chế độ Online";
         dlBadge.className = "badge warn";
       }

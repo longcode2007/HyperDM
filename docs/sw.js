@@ -1,5 +1,5 @@
 // HyperDM Online PWA Service Worker (Network-First so GitHub updates arrive immediately!)
-const CACHE_NAME = "hyperdm-online-v2.15.0-1798624288";
+const CACHE_NAME = "hyperdm-online-v2.15.1-downloads";
 const SHELL_ASSETS = ["./", "./index.html", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", (event) => {

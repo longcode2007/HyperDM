@@ -1,0 +1,105 @@
+name: Auto-Publish HyperDM Extension (GitHub Pages + Edge Add-ons + Chrome Web Store)
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "browser_extension/**"
+      - ".github/workflows/publish-extension.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package-and-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js & validate Extension JS + manifest.json
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Verify JS syntax & build clean Extension ZIP
+        id: build_ext
+        run: |
+          for f in browser_extension/*.js; do
+            node --check "$f"
+          done
+          EXT_VER=$(node -p "require('./browser_extension/manifest.json').version")
+          echo "ext_version=$EXT_VER" >> "$GITHUB_OUTPUT"
+          mkdir -p dist_ext
+          (cd browser_extension && zip -r "../dist_ext/HyperDM-Extension-v${EXT_VER}.zip" . -x "*.DS_Store" "*__pycache__*")
+          cp "dist_ext/HyperDM-Extension-v${EXT_VER}.zip" dist_ext/HyperDM-Extension-latest.zip
+          ls -lh dist_ext/
+
+      - name: Upload Extension artifact to GitHub Actions
+        uses: actions/upload-artifact@v4
+        with:
+          name: HyperDM-Extension-v${{ steps.build_ext.outputs.ext_version }}
+          path: dist_ext/HyperDM-Extension-v${{ steps.build_ext.outputs.ext_version }}.zip
+
+      # =========================================================================
+      # MICROSOFT EDGE ADD-ONS AUTO-PUBLISH (FREE $0 Developer Account!)
+      # Set GitHub Repo Secrets: EDGE_PRODUCT_ID, EDGE_CLIENT_ID, EDGE_API_KEY
+      # =========================================================================
+      - name: Publish to Microsoft Edge Add-ons (if secrets configured)
+        if: ${{ secrets.EDGE_PRODUCT_ID != '' && secrets.EDGE_CLIENT_ID != '' && secrets.EDGE_API_KEY != '' }}
+        env:
+          EDGE_PRODUCT_ID: ${{ secrets.EDGE_PRODUCT_ID }}
+          EDGE_CLIENT_ID: ${{ secrets.EDGE_CLIENT_ID }}
+          EDGE_API_KEY: ${{ secrets.EDGE_API_KEY }}
+          EXT_VER: ${{ steps.build_ext.outputs.ext_version }}
+        run: |
+          echo "Uploading HyperDM Extension v${EXT_VER} to Microsoft Edge Add-ons..."
+          OP_ID=$(curl -sS -D - -o /dev/null -X POST \
+            "https://api.addons.microsoftedge.microsoft.com/v1/products/${EDGE_PRODUCT_ID}/submissions/draft/package" \
+            -H "Authorization: ApiKey ${EDGE_API_KEY}" \
+            -H "X-ClientID: ${EDGE_CLIENT_ID}" \
+            -H "Content-Type: application/zip" \
+            --data-binary "@dist_ext/HyperDM-Extension-v${EXT_VER}.zip" | grep -i "^Location:" | awk '{print $2}' | tr -d '\r')
+          echo "Upload operation: ${OP_ID}"
+          sleep 10
+          curl -fsSL -X POST \
+            "https://api.addons.microsoftedge.microsoft.com/v1/products/${EDGE_PRODUCT_ID}/submissions" \
+            -H "Authorization: ApiKey ${EDGE_API_KEY}" \
+            -H "X-ClientID: ${EDGE_CLIENT_ID}" \
+            -H "Content-Type: application/json" \
+            -d "{\"notes\":\"Auto-published HyperDM Extension v${EXT_VER} from GitHub Actions\"}"
+          echo "Published to Microsoft Edge Add-ons!"
+
+      # =========================================================================
+      # CHROME WEB STORE AUTO-PUBLISH ($5 one-time Developer Account)
+      # Set GitHub Repo Secrets: CWS_EXTENSION_ID, CWS_CLIENT_ID, CWS_CLIENT_SECRET, CWS_REFRESH_TOKEN
+      # =========================================================================
+      - name: Publish to Chrome Web Store (if secrets configured)
+        if: ${{ secrets.CWS_EXTENSION_ID != '' && secrets.CWS_CLIENT_ID != '' && secrets.CWS_CLIENT_SECRET != '' && secrets.CWS_REFRESH_TOKEN != '' }}
+        env:
+          CWS_EXTENSION_ID: ${{ secrets.CWS_EXTENSION_ID }}
+          CWS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
+          CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
+          CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
+          EXT_VER: ${{ steps.build_ext.outputs.ext_version }}
+        run: |
+          echo "Requesting Chrome Web Store OAuth token..."
+          TOKEN=$(curl -fsSL -X POST "https://oauth2.googleapis.com/token" \
+            -d "client_id=${CWS_CLIENT_ID}" \
+            -d "client_secret=${CWS_CLIENT_SECRET}" \
+            -d "refresh_token=${CWS_REFRESH_TOKEN}" \
+            -d "grant_type=refresh_token" | node -p "JSON.parse(require('fs').readFileSync(0,'utf8')).access_token")
+          echo "Uploading HyperDM Extension v${EXT_VER} to Chrome Web Store..."
+          curl -fsSL -X PUT \
+            "https://www.googleapis.com/upload/chromewebstore/v1.1/items/${CWS_EXTENSION_ID}" \
+            -H "Authorization: Bearer ${TOKEN}" \
+            -H "x-goog-api-version: 2" \
+            -T "dist_ext/HyperDM-Extension-v${EXT_VER}.zip"
+          echo "Publishing to Chrome Web Store..."
+          curl -fsSL -X POST \
+            "https://www.googleapis.com/chromewebstore/v1.1/items/${CWS_EXTENSION_ID}/publish" \
+            -H "Authorization: Bearer ${TOKEN}" \
+            -H "x-goog-api-version: 2" \
+            -H "Content-Length: 0"
+          echo "Published to Chrome Web Store!"

@@ -94,6 +94,28 @@ class SyncManager:
                     zf.write(p, p.relative_to(EXT_DIR))
         tmp_zip.replace(target_zip)
 
+        # Also mirror the latest clean Extension ZIP + metadata into docs/downloads/ for GitHub Pages Online direct download!
+        docs_dir = BASE_DIR / "docs"
+        if docs_dir.is_dir():
+            try:
+                dl_dir = docs_dir / "downloads"
+                dl_dir.mkdir(parents=True, exist_ok=True)
+                online_zip = dl_dir / "HyperDM-Extension-latest.zip"
+                shutil.copy2(target_zip, online_zip)
+                meta = {
+                    "app_version": APP_VERSION,
+                    "extension_version": version,
+                    "ext_hash": _hash_directory(EXT_DIR),
+                    "zip_size_kb": round(online_zip.stat().st_size / 1024, 1),
+                    "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                    "download_url": "./downloads/HyperDM-Extension-latest.zip",
+                }
+                (dl_dir / "extension-meta.json").write_text(
+                    json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
+            except Exception:
+                pass
+
         # Also mirror updated files into any existing unpacked HyperDM-Extension-v* folder so Chrome/Edge auto-reloads cleanly
         for unpacked_dir in BASE_DIR.glob("HyperDM-Extension-v*"):
             if unpacked_dir.is_dir():
