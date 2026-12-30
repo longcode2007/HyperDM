@@ -1059,12 +1059,12 @@ body.low-spec-mode *, body.low-spec-mode *::before, body.low-spec-mode *::after 
    ========================================================================= */
 .cld-layout {
   display: grid;
-  grid-template-columns: 270px minmax(0, 1fr);
+  grid-template-columns: 245px minmax(0, 1fr);
   gap: 12px;
   flex: 1;
   min-height: 490px;
 }
-@media (max-width: 980px) {
+@media (max-width: 700px) {
   .cld-layout { grid-template-columns: 1fr; }
 }
 .cld-sidebar {
@@ -1243,6 +1243,11 @@ body.low-spec-mode *, body.low-spec-mode *::before, body.low-spec-mode *::after 
 .cld-file-row.is-selected {
   border-color: rgba(56, 189, 248, 0.65);
   background: rgba(14, 165, 233, 0.11);
+}
+.cld-file-row .tk-q-sub {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .cld-bottom-bar {
   display: flex;

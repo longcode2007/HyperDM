@@ -3539,6 +3539,17 @@
           runDeepAppsScan();
           return;
         }
+        // Re-enable all safe buckets for the active app so 1-click always picks every safe cache item!
+        if (clActiveAppId && clActiveAppId !== "__all__") {
+          const app = (clLastDeep.apps || []).find((a) => a.app_id === clActiveAppId);
+          if (app) {
+            clDeepSelectedBuckets.clear();
+            (app.buckets || []).forEach((b) => {
+              if (b.safety === "safe") clDeepSelectedBuckets.add(b.id);
+            });
+            selectDeepApp(clActiveAppId);
+          }
+        }
         clDeepSelectedFileIds.clear();
         let cnt = 0;
         getFilteredDeepFiles().forEach((it) => {
@@ -3548,7 +3559,7 @@
           }
         });
         renderDeepFilesList();
-        tkToast(cnt > 0 ? `🟢 Đã chọn nhanh ${cnt} tệp Cache an toàn!` : "Không có tệp Cache nào trong bộ lọc đang xem.", cnt > 0 ? "success" : "info");
+        tkToast(cnt > 0 ? `🟢 Đã chọn nhanh ${cnt} tệp Cache an toàn!` : "Không có tệp Cache nào trong mục đang xem.", cnt > 0 ? "success" : "info");
       });
       $("cl-deep-sel-all")?.addEventListener("click", () => {
         getFilteredDeepFiles().forEach((it) => clDeepSelectedFileIds.add(it.id));
