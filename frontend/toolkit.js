@@ -3163,17 +3163,51 @@
     });
   }
 
+  let clDeepAppCat = "all"; // all | chat | browser | other
+  let clDeepQuickFilter = "all"; // all | safe | big
+
+  function _appMatchesCat(app, cat) {
+    if (cat === "all") return true;
+    const text = `${app.app_name || ""} ${app.kind || ""} ${app.app_id || ""}`.toLowerCase();
+    const isChat = /zalo|telegram|discord|messenger|viber|whatsapp|skype|teams|slack|chat|nhắn tin/.test(text);
+    const isBrowser = /chrome|edge|cốc cốc|coccoc|brave|firefox|opera|trình duyệt|browser/.test(text);
+    if (cat === "chat") return isChat;
+    if (cat === "browser") return isBrowser;
+    return !isChat && !isBrowser;
+  }
+
+  function _fileTypeIcon(name, bucket) {
+    const ext = (name || "").split(".").pop().toLowerCase();
+    if (["mp4", "mkv", "mov", "avi", "webm", "flv"].includes(ext) || /video/i.test(bucket || "")) return "🎬";
+    if (["jpg", "jpeg", "png", "webp", "gif", "bmp", "heic"].includes(ext) || /image|ảnh/i.test(bucket || "")) return "🖼️";
+    if (["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt"].includes(ext) || /doc|tài liệu/i.test(bucket || "")) return "📄";
+    if (["mp3", "wav", "m4a", "ogg", "opus", "aac"].includes(ext) || /voice|audio|thoại/i.test(bucket || "")) return "🎤";
+    if (["zip", "rar", "7z", "tar", "gz"].includes(ext)) return "📦";
+    return "🗂️";
+  }
+
   function getFilteredDeepFiles() {
     if (!clLastDeep || !clActiveAppId) return [];
     const minAge = Number($("cl-deep-age-filter")?.value || 0);
+    const sortBy = $("cl-deep-sort")?.value || "size_desc";
     const q = ($("cl-deep-q")?.value || "").trim().toLowerCase();
-    return (clLastDeep.items || []).filter((it) => {
-      if (it.app_id !== clActiveAppId) return false;
-      if (clDeepSelectedBuckets.size > 0 && !clDeepSelectedBuckets.has(it.bucket)) return false;
+    const isAllApps = clActiveAppId === "__all__";
+
+    const out = (clLastDeep.items || []).filter((it) => {
+      if (!isAllApps && it.app_id !== clActiveAppId) return false;
+      if (!isAllApps && clDeepSelectedBuckets.size > 0 && !clDeepSelectedBuckets.has(it.bucket)) return false;
+      if (clDeepQuickFilter === "safe" && it.safety !== "safe") return false;
+      if (clDeepQuickFilter === "big" && (it.size || 0) < 10 * 1024 * 1024) return false;
       if (minAge > 0 && (it.age_days || 0) < minAge) return false;
-      if (q && !`${it.name} ${it.path} ${it.bucket_title}`.toLowerCase().includes(q)) return false;
+      if (q && !`${it.name} ${it.path} ${it.bucket_title} ${it.app_name || ""}`.toLowerCase().includes(q)) return false;
       return true;
     });
+
+    if (sortBy === "size_desc") out.sort((a, b) => (b.size || 0) - (a.size || 0));
+    else if (sortBy === "age_desc") out.sort((a, b) => (b.age_days || 0) - (a.age_days || 0));
+    else if (sortBy === "age_asc") out.sort((a, b) => (a.age_days || 0) - (b.age_days || 0));
+    else if (sortBy === "name_asc") out.sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+    return out;
   }
 
   function updateDeepSelectionBadge() {
@@ -3186,41 +3220,60 @@
         bytes += it.size || 0;
       }
     }
-    if ($("cl-deep-sel-info")) $("cl-deep-sel-info").textContent = `${cnt} tệp (${fmtBytes(bytes)})`;
-    if ($("cl-deep-btn-clean")) $("cl-deep-btn-clean").disabled = cnt === 0;
+    if ($("cl-deep-sel-info")) $("cl-deep-sel-info").textContent = `Đã chọn: ${cnt} tệp (${fmtBytes(bytes)})`;
+    const btn = $("cl-deep-btn-clean");
+    if (btn) {
+      btn.disabled = cnt === 0;
+      btn.textContent = cnt > 0 ? `🔍 Kiểm tra & Dọn ngay (${fmtBytes(bytes)})` : "🔍 Kiểm tra & Dọn mục chọn";
+    }
   }
 
   function renderDeepFilesList() {
     const list = $("cl-deep-files-list");
     if (!list) return;
     const files = getFilteredDeepFiles();
+    const isAllApps = clActiveAppId === "__all__";
     const appObj = (clLastDeep?.apps || []).find((a) => a.app_id === clActiveAppId);
+    const totalFilteredBytes = files.reduce((acc, x) => acc + (x.size || 0), 0);
     if ($("cl-deep-files-title")) {
-      $("cl-deep-files-title").textContent = appObj ? `Chi tiết tệp trong ${appObj.app_name} (${files.length})` : `Chi tiết tệp (0)`;
+      const scopeName = isAllApps ? "Tất cả ứng dụng" : (appObj ? appObj.app_name : "");
+      $("cl-deep-files-title").textContent = scopeName
+        ? `Hiển thị ${files.length} tệp (${fmtBytes(totalFilteredBytes)}) trong ${scopeName}`
+        : `Danh sách tệp (0)`;
     }
     if (!files.length) {
-      list.innerHTML = `<div class="tk-queue-empty">Không có tệp nào khớp nhóm dữ liệu / độ tuổi đang lọc.</div>`;
+      list.innerHTML = `<div class="tk-queue-empty">Không có tệp nào khớp bộ lọc hiện tại — thử chọn lại nhóm dữ liệu ở trên hoặc đổi từ khóa tìm kiếm.</div>`;
       updateDeepSelectionBadge();
       return;
     }
+    const appNameMap = new Map((clLastDeep?.apps || []).map((a) => [a.app_id, `${a.icon} ${a.app_name}`]));
     list.innerHTML = files
-      .slice(0, 350)
+      .slice(0, 400)
       .map((it) => {
-        const chk = clDeepSelectedFileIds.has(it.id) ? "checked" : "";
+        const isSel = clDeepSelectedFileIds.has(it.id);
+        const chk = isSel ? "checked" : "";
+        const icon = _fileTypeIcon(it.name, it.bucket_title);
         const tag = it.safety === "safe"
-          ? `<span class="tk-tag clean" style="font-size:9.5px;padding:1px 5px">🟢 Cache</span>`
-          : `<span class="tk-tag warn" style="font-size:9.5px;padding:1px 5px">🟡 Dữ liệu</span>`;
+          ? `<span class="tk-tag clean" style="font-size:10px;padding:1px 6px">🟢 Cache</span>`
+          : `<span class="tk-tag warn" style="font-size:10px;padding:1px 6px">🟡 Dữ liệu</span>`;
+        const appPill = isAllApps && appNameMap.has(it.app_id)
+          ? `<span class="tk-tag" style="font-size:10px;padding:1px 6px">${esc(appNameMap.get(it.app_id))}</span>`
+          : "";
         return `
-          <div class="tk-q-item" style="grid-template-columns:auto 1fr auto;align-items:center">
-            <input type="checkbox" class="cl-deep-fchk" value="${esc(it.id)}" ${chk} style="cursor:pointer" />
-            <div class="tk-q-meta" data-df-prev-id="${esc(it.id)}" data-df-prev-p="${esc(it.path)}" style="cursor:pointer">
-              <div class="tk-q-name" title="${esc(it.path)}">${esc(it.name)} ${tag}</div>
-              <div class="tk-q-sub" title="${esc(it.path)}">📂 ${esc(it.path)} • ${esc(it.bucket_title)} • ${it.age_days} ngày</div>
+          <div class="cld-file-row ${isSel ? "is-selected" : ""}">
+            <input type="checkbox" class="cl-deep-fchk" value="${esc(it.id)}" ${chk} style="cursor:pointer;width:15px;height:15px" />
+            <div class="tk-q-meta" data-df-prev-id="${esc(it.id)}" data-df-prev-p="${esc(it.path)}" style="cursor:pointer;min-width:0">
+              <div class="tk-q-name" style="display:flex;align-items:center;gap:5px;flex-wrap:wrap" title="${esc(it.path)}">
+                <span>${icon} ${esc(it.name)}</span> ${tag} ${appPill}
+              </div>
+              <div class="tk-q-sub" title="${esc(it.path)}" style="margin-top:2px">
+                ${esc(it.bucket_title)} • ${it.age_days} ngày trước • 📂 ${esc(it.path)}
+              </div>
             </div>
-            <div style="display:flex;align-items:center;gap:4px">
-              <strong style="font-size:11px;color:#e2e8f0;white-space:nowrap;margin-right:2px">${fmtBytes(it.size)}</strong>
-              <button class="btn" style="padding:2px 6px;font-size:11px" data-df-btn-prev="${esc(it.id)}" data-df-btn-p="${esc(it.path)}" title="Xem trước & kiểm tra tệp">👁️</button>
-              <button class="btn" style="padding:2px 6px;font-size:11px" data-df-open-p="${esc(it.path)}" title="Mở địa chỉ lưu tệp trên Explorer">📂</button>
+            <div style="display:flex;align-items:center;gap:5px;flex-shrink:0">
+              <strong style="font-size:12px;color:${it.safety === "safe" ? "#34d399" : "#f8fafc"};min-width:64px;text-align:right">${fmtBytes(it.size)}</strong>
+              <button class="btn" style="padding:3px 7px;font-size:11.5px" data-df-btn-prev="${esc(it.id)}" data-df-btn-p="${esc(it.path)}" title="Xem nội dung tệp">👁️</button>
+              <button class="btn" style="padding:3px 7px;font-size:11.5px" data-df-open-p="${esc(it.path)}" title="Mở thư mục chứa tệp">📂</button>
             </div>
           </div>`;
       })
@@ -3230,6 +3283,7 @@
       cb.addEventListener("change", () => {
         if (cb.checked) clDeepSelectedFileIds.add(cb.value);
         else clDeepSelectedFileIds.delete(cb.value);
+        cb.closest(".cld-file-row")?.classList.toggle("is-selected", cb.checked);
         updateDeepSelectionBadge();
       });
     });
@@ -3249,32 +3303,48 @@
     clActiveAppId = appId;
     clDeepSelectedBuckets.clear();
     clDeepSelectedFileIds.clear();
-    const app = (clLastDeep?.apps || []).find((a) => a.app_id === appId);
     document.querySelectorAll("#cl-deep-apps-list [data-deep-app]").forEach((el) => {
       el.classList.toggle("selected", el.dataset.deepApp === appId);
     });
     const bList = $("cl-deep-buckets-list");
-    if (!app || !bList) return;
-    if ($("cl-deep-buckets-title")) $("cl-deep-buckets-title").textContent = `${app.icon} ${app.app_name} — ${fmtBytes(app.total_bytes)}`;
-    $("cl-deep-rule-box")?.classList.remove("hidden");
-
-    // Show clickable storage addresses of this App right above the buckets!
     const pathsBox = $("cl-deep-app-paths");
+    const ruleBtn = $("cl-deep-toggle-rule");
+    const ruleBox = $("cl-deep-rule-box");
+    if (!bList) return;
+
+    // Special global view: ALL Apps at once!
+    if (appId === "__all__") {
+      if ($("cl-deep-buckets-title")) {
+        $("cl-deep-buckets-title").textContent = `🌐 Tất cả ${clLastDeep?.apps_count || 0} Ứng dụng — ${fmtBytes(clLastDeep?.total_bytes || 0)}`;
+      }
+      pathsBox?.classList.add("hidden");
+      ruleBtn?.classList.add("hidden");
+      ruleBox?.classList.add("hidden");
+      bList.innerHTML = `<div style="font-size:12px;color:#94a3b8">Đang hiển thị toàn bộ tệp của mọi ứng dụng trên máy — dùng ô tìm kiếm hoặc bộ lọc <strong>🟢 Chỉ Cache / 📦 ≥10 MB</strong> bên dưới để lọc và dọn cực nhanh!</div>`;
+      renderDeepFilesList();
+      return;
+    }
+
+    const app = (clLastDeep?.apps || []).find((a) => a.app_id === appId);
+    if (!app) return;
+    if ($("cl-deep-buckets-title")) {
+      $("cl-deep-buckets-title").textContent = `${app.icon} ${app.app_name} — ${fmtBytes(app.total_bytes)} (${app.file_count} tệp)`;
+    }
+    ruleBtn?.classList.remove("hidden");
+    ruleBox?.classList.add("hidden");
+
+    // Compact 1-line clickable folder path pills!
     if (pathsBox) {
       const roots = app.roots || [];
       if (roots.length) {
         pathsBox.classList.remove("hidden");
-        pathsBox.innerHTML = `<div style="color:#38bdf8;font-weight:700">📂 Địa chỉ thư mục lưu của ${esc(app.app_name)} (bấm để mở kiểm tra):</div>` +
-          roots
-            .slice(0, 4)
-            .map(
-              (rp) => `
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
-                <code style="color:#cbd5e1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1" title="${esc(rp)}">${esc(rp)}</code>
-                <button class="btn" style="padding:1px 7px;font-size:10.5px;flex-shrink:0" data-app-root-open="${esc(rp)}">📂 Mở</button>
-              </div>`
-            )
-            .join("");
+        pathsBox.innerHTML = roots
+          .slice(0, 3)
+          .map((rp) => {
+            const shortRp = rp.length > 48 ? "…" + rp.slice(-45) : rp;
+            return `<button class="cld-pill" data-app-root-open="${esc(rp)}" title="Mở thư mục: ${esc(rp)}">📂 ${esc(shortRp)}</button>`;
+          })
+          .join("");
         pathsBox.querySelectorAll("[data-app-root-open]").forEach((b) => {
           b.addEventListener("click", () => openCleanerPath(b.dataset.appRootOpen, "folder"));
         });
@@ -3283,7 +3353,7 @@
       }
     }
 
-    // Pre-select safe buckets by default (user can freely tick Videos / Images / Documents too!)
+    // Pre-select safe buckets by default (user can freely click any Video/Image/Doc chip to toggle!)
     (app.buckets || []).forEach((b) => {
       if (b.safety === "safe") clDeepSelectedBuckets.add(b.id);
     });
@@ -3291,28 +3361,53 @@
       clDeepSelectedBuckets.add(app.buckets[0].id);
     }
 
-    bList.innerHTML = (app.buckets || [])
-      .map((b) => {
-        const chk = clDeepSelectedBuckets.has(b.id) ? "checked" : "";
-        const badge = b.safety === "safe" ? "🟢" : "🟡";
-        const firstDir = (b.dirs && b.dirs[0]) ? b.dirs[0] : (app.roots?.[0] || "");
-        return `
-          <div class="tk-q-item" style="grid-template-columns:auto 1fr auto;align-items:center">
-            <input type="checkbox" class="cl-deep-bchk" value="${esc(b.id)}" ${chk} style="cursor:pointer" />
-            <div class="tk-q-meta">
-              <div class="tk-q-name">${badge} ${esc(b.title)}</div>
-              <div class="tk-q-sub" title="${esc(firstDir)}">${b.file_count} tệp • 📂 ${esc(firstDir || b.desc)}</div>
-            </div>
-            <div style="display:flex;align-items:center;gap:4px">
-              <strong style="font-size:11px;color:${b.safety === "safe" ? "#34d399" : "#fbbf24"};white-space:nowrap">${fmtBytes(b.total_bytes)}</strong>
-              ${firstDir ? `<button class="btn" style="padding:2px 6px;font-size:10.5px" data-bdir-open="${esc(firstDir)}" title="Mở thư mục lưu mục này">📂</button>` : ""}
-              <button class="btn" style="padding:2px 6px;font-size:10.5px" data-bclean="${esc(b.id)}" title="Kiểm tra & Dọn riêng mục này">🧹</button>
-            </div>
-          </div>`;
-      })
-      .join("");
+    const renderBucketChips = () => {
+      bList.innerHTML = (app.buckets || [])
+        .map((b) => {
+          const isChk = clDeepSelectedBuckets.has(b.id);
+          const isSafe = b.safety === "safe";
+          const firstDir = (b.dirs && b.dirs[0]) ? b.dirs[0] : (app.roots?.[0] || "");
+          return `
+            <div class="cld-bucket-chip ${isSafe ? "safe" : ""} ${isChk ? "checked" : ""}" data-bucket-toggle="${esc(b.id)}" title="${esc(firstDir || b.desc)}">
+              <input type="checkbox" class="cl-deep-bchk" value="${esc(b.id)}" ${isChk ? "checked" : ""} style="pointer-events:none" />
+              <div class="cld-bucket-meta">
+                <span class="cld-bucket-title">${isSafe ? "🟢" : "🟡"} ${esc(b.title)}</span>
+                <span class="cld-bucket-sub">${b.file_count} tệp • <strong style="color:${isSafe ? "#34d399" : "#fbbf24"}">${fmtBytes(b.total_bytes)}</strong></span>
+              </div>
+              <div style="display:flex;gap:3px;margin-left:4px">
+                ${firstDir ? `<button class="btn" style="padding:2px 5px;font-size:10.5px" data-bdir-open="${esc(firstDir)}" title="Mở thư mục mục này">📂</button>` : ""}
+                <button class="btn" style="padding:2px 5px;font-size:10.5px" data-bclean="${esc(b.id)}" title="Kiểm tra & Dọn riêng mục này">🧹</button>
+              </div>
+            </div>`;
+        })
+        .join("");
 
-    // Populate selected file IDs for currently ticked buckets
+      bList.querySelectorAll("[data-bucket-toggle]").forEach((chip) => {
+        chip.addEventListener("click", () => {
+          const bid = chip.dataset.bucketToggle;
+          if (clDeepSelectedBuckets.has(bid)) clDeepSelectedBuckets.delete(bid);
+          else clDeepSelectedBuckets.add(bid);
+          renderBucketChips();
+          syncBucketFiles();
+        });
+      });
+      bList.querySelectorAll("[data-bdir-open]").forEach((btn) => {
+        btn.addEventListener("click", (e) => { e.stopPropagation(); openCleanerPath(btn.dataset.bdirOpen, "folder"); });
+      });
+      bList.querySelectorAll("[data-bclean]").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const bid = btn.dataset.bclean;
+          const bObj = (app.buckets || []).find((x) => x.id === bid);
+          const minAge = Number($("cl-deep-age-filter")?.value || 0);
+          const bItems = (clLastDeep?.items || []).filter(
+            (it) => it.app_id === app.app_id && it.bucket === bid && (minAge <= 0 || (it.age_days || 0) >= minAge)
+          );
+          openCleanerReviewModal(bItems, "deep", `${app.icon} ${app.app_name} → ${bObj?.title || bid}`);
+        });
+      });
+    };
+
     const syncBucketFiles = () => {
       clDeepSelectedFileIds.clear();
       const minAge = Number($("cl-deep-age-filter")?.value || 0);
@@ -3324,29 +3419,7 @@
       renderDeepFilesList();
     };
 
-    bList.querySelectorAll(".cl-deep-bchk").forEach((cb) => {
-      cb.addEventListener("change", () => {
-        if (cb.checked) clDeepSelectedBuckets.add(cb.value);
-        else clDeepSelectedBuckets.delete(cb.value);
-        syncBucketFiles();
-      });
-    });
-    bList.querySelectorAll("[data-bdir-open]").forEach((btn) => {
-      btn.addEventListener("click", (e) => { e.stopPropagation(); openCleanerPath(btn.dataset.bdirOpen, "folder"); });
-    });
-    bList.querySelectorAll("[data-bclean]").forEach((btn) => {
-      btn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        const bid = btn.dataset.bclean;
-        const bObj = (app.buckets || []).find((x) => x.id === bid);
-        const minAge = Number($("cl-deep-age-filter")?.value || 0);
-        const bItems = (clLastDeep?.items || []).filter(
-          (it) => it.app_id === app.app_id && it.bucket === bid && (minAge <= 0 || (it.age_days || 0) >= minAge)
-        );
-        openCleanerReviewModal(bItems, "deep", `${app.icon} ${app.app_name} → ${bObj?.title || bid}`);
-      });
-    });
-
+    renderBucketChips();
     syncBucketFiles();
   }
 
@@ -3354,31 +3427,48 @@
     const list = $("cl-deep-apps-list");
     if (!list || !clLastDeep) return;
     const q = ($("cl-deep-app-search")?.value || "").trim().toLowerCase();
-    const apps = (clLastDeep.apps || []).filter((a) => !q || `${a.app_name} ${a.kind} ${(a.roots || []).join(" ")}`.toLowerCase().includes(q));
-    if ($("cl-deep-apps-title")) $("cl-deep-apps-title").textContent = `Mọi Ứng dụng trên máy (${apps.length}/${clLastDeep.apps_count})`;
-    list.innerHTML = !apps.length
+    const allApps = clLastDeep.apps || [];
+    const maxBytes = Math.max(1, ...allApps.map((a) => a.total_bytes || 0));
+    const apps = allApps.filter((a) => {
+      if (!_appMatchesCat(a, clDeepAppCat)) return false;
+      if (q && !`${a.app_name} ${a.kind} ${(a.roots || []).join(" ")}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    if ($("cl-deep-apps-title")) $("cl-deep-apps-title").textContent = `Ứng dụng (${apps.length}/${clLastDeep.apps_count})`;
+
+    const allCard = !q && clDeepAppCat === "all"
+      ? `
+        <div class="cld-app-card ${clActiveAppId === "__all__" ? "selected" : ""}" data-deep-app="__all__">
+          <div class="cld-app-top">
+            <span class="cld-app-name">🌐 Tất cả ứng dụng (Tìm toàn bộ)</span>
+            <span class="cld-app-size">${fmtBytes(clLastDeep.total_bytes)}</span>
+          </div>
+          <div class="cld-app-sub"><span>${clLastDeep.apps_count} ứng dụng</span><span>${(clLastDeep.items || []).length} tệp</span></div>
+        </div>`
+      : "";
+
+    list.innerHTML = allCard + (!apps.length
       ? `<div class="tk-queue-empty">Không tìm thấy ứng dụng nào khớp "${esc(q)}".</div>`
       : apps
-          .map(
-            (a) => `
-          <div class="tk-q-item ${a.app_id === clActiveAppId ? "selected" : ""}" style="grid-template-columns:1fr auto;cursor:pointer;align-items:center" data-deep-app="${esc(a.app_id)}">
-            <div class="tk-q-meta">
-              <div class="tk-q-name">${a.icon} ${esc(a.app_name)}</div>
-              <div class="tk-q-sub">${esc(a.kind)} • ${a.buckets.length} mục • ${a.file_count} tệp</div>
-            </div>
-            <div style="display:flex;align-items:center;gap:4px">
-              <strong style="font-size:11px;color:#38bdf8;white-space:nowrap">${fmtBytes(a.total_bytes)}</strong>
-              ${a.roots?.[0] ? `<button class="btn" style="padding:2px 5px;font-size:10.5px" data-app-quick-dir="${esc(a.roots[0])}" title="Mở thư mục App này">📂</button>` : ""}
-            </div>
-          </div>`
-          )
-          .join("");
+          .map((a) => {
+            const pct = Math.max(4, Math.min(100, Math.round(((a.total_bytes || 0) / maxBytes) * 100)));
+            return `
+              <div class="cld-app-card ${a.app_id === clActiveAppId ? "selected" : ""}" data-deep-app="${esc(a.app_id)}">
+                <div class="cld-app-top">
+                  <span class="cld-app-name" title="${esc(a.app_name)}">${a.icon} ${esc(a.app_name)}</span>
+                  <span class="cld-app-size">${fmtBytes(a.total_bytes)}</span>
+                </div>
+                <div class="cld-bar"><div class="cld-bar-fill" style="width:${pct}%"></div></div>
+                <div class="cld-app-sub">
+                  <span>${a.buckets.length} nhóm • ${a.file_count} tệp</span>
+                  <span>${esc(a.kind)}</span>
+                </div>
+              </div>`;
+          })
+          .join(""));
 
     list.querySelectorAll("[data-deep-app]").forEach((el) => {
       el.addEventListener("click", () => selectDeepApp(el.dataset.deepApp));
-    });
-    list.querySelectorAll("[data-app-quick-dir]").forEach((b) => {
-      b.addEventListener("click", (e) => { e.stopPropagation(); openCleanerPath(b.dataset.appQuickDir, "folder"); });
     });
   }
 
@@ -3425,7 +3515,41 @@
       $("cl-deep-btn-scan")?.addEventListener("click", runDeepAppsScan);
       $("cl-deep-app-search")?.addEventListener("input", renderDeepAppsList);
       $("cl-deep-age-filter")?.addEventListener("change", renderDeepFilesList);
+      $("cl-deep-sort")?.addEventListener("change", renderDeepFilesList);
       $("cl-deep-q")?.addEventListener("input", renderDeepFilesList);
+      $("cl-deep-toggle-rule")?.addEventListener("click", () => {
+        $("cl-deep-rule-box")?.classList.toggle("hidden");
+      });
+      document.querySelectorAll("#cl-deep-cat-tabs [data-app-cat]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          clDeepAppCat = btn.dataset.appCat || "all";
+          document.querySelectorAll("#cl-deep-cat-tabs [data-app-cat]").forEach((x) => x.classList.toggle("active", x === btn));
+          renderDeepAppsList();
+        });
+      });
+      document.querySelectorAll("#cl-view-deep [data-df-quick]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          clDeepQuickFilter = btn.dataset.dfQuick || "all";
+          document.querySelectorAll("#cl-view-deep [data-df-quick]").forEach((x) => x.classList.toggle("active", x === btn));
+          renderDeepFilesList();
+        });
+      });
+      $("cl-deep-quick-safe")?.addEventListener("click", () => {
+        if (!clLastDeep) {
+          runDeepAppsScan();
+          return;
+        }
+        clDeepSelectedFileIds.clear();
+        let cnt = 0;
+        getFilteredDeepFiles().forEach((it) => {
+          if (it.safety === "safe") {
+            clDeepSelectedFileIds.add(it.id);
+            cnt++;
+          }
+        });
+        renderDeepFilesList();
+        tkToast(cnt > 0 ? `🟢 Đã chọn nhanh ${cnt} tệp Cache an toàn!` : "Không có tệp Cache nào trong bộ lọc đang xem.", cnt > 0 ? "success" : "info");
+      });
       $("cl-deep-sel-all")?.addEventListener("click", () => {
         getFilteredDeepFiles().forEach((it) => clDeepSelectedFileIds.add(it.id));
         renderDeepFilesList();
@@ -3437,7 +3561,10 @@
       $("cl-deep-btn-clean")?.addEventListener("click", () => {
         const chosen = (clLastDeep?.items || []).filter((it) => clDeepSelectedFileIds.has(it.id));
         const app = (clLastDeep?.apps || []).find((a) => a.app_id === clActiveAppId);
-        openCleanerReviewModal(chosen, "deep", app ? `Dọn chọn lọc: ${app.icon} ${app.app_name}` : "Dọn chọn lọc Ứng dụng");
+        const title = clActiveAppId === "__all__"
+          ? "Dọn chọn lọc trên Tất cả ứng dụng"
+          : (app ? `Dọn chọn lọc: ${app.icon} ${app.app_name}` : "Dọn chọn lọc Ứng dụng");
+        openCleanerReviewModal(chosen, "deep", title);
       });
 
       // Review & Preview Modal events
