@@ -12,6 +12,7 @@ from urllib.parse import parse_qs, unquote, urlencode, urljoin, urlparse, urlunp
 import aiohttp
 
 from .config import CATEGORIES, detect_category, sanitize_filename
+from .fast_net import create_fast_aiohttp_connector
 
 STREAM_EXT_RE = re.compile(r"\.(m3u8|mpd)(\?|#|$)", re.IGNORECASE)
 
@@ -119,8 +120,8 @@ def get_google_export_options(url: str) -> Optional[dict]:
 async def expand_short_url(url: str, user_agent: str) -> tuple[str, Optional[str]]:
     if not is_shortener_url(url):
         return url, None
-    timeout = aiohttp.ClientTimeout(total=15, connect=8)
-    connector = aiohttp.TCPConnector(ssl=False)
+    timeout = aiohttp.ClientTimeout(total=12, connect=6)
+    connector = create_fast_aiohttp_connector(limit=16, limit_per_host=8)
     headers = {"User-Agent": user_agent, "Accept": "*/*"}
     try:
         async with aiohttp.ClientSession(timeout=timeout, connector=connector) as session:
@@ -443,8 +444,8 @@ async def download_webpage_as_document(
 
 
 async def resolve_pinterest_image_fallback(url: str, user_agent: str) -> Optional[dict]:
-    timeout = aiohttp.ClientTimeout(total=15, connect=8)
-    connector = aiohttp.TCPConnector(ssl=False)
+    timeout = aiohttp.ClientTimeout(total=12, connect=6)
+    connector = create_fast_aiohttp_connector(limit=16, limit_per_host=8)
     headers = {
         "User-Agent": user_agent,
         "Accept": "text/html,application/xhtml+xml,*/*;q=0.8",

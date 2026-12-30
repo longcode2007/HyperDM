@@ -13,6 +13,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from .fast_net import install_fast_network
+
+install_fast_network()
+
 from .config import APP_NAME, APP_VERSION, BASE_DIR, get_ffmpeg_path
 from .editor import (
     apply_edit,

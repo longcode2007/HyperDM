@@ -21,6 +21,7 @@ from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 import aiohttp
 
 from .config import DATA_DIR
+from .fast_net import create_fast_aiohttp_connector
 from .toolkit import generate_qr_code
 
 SHORT_HISTORY_FILE = DATA_DIR / "short_links.json"
@@ -207,8 +208,8 @@ async def shorten_single_url(
     else:
         order = ["isgd", "vgd", "tinyurl", "dagd"] if alias else ["isgd", "tinyurl", "vgd", "dagd"]
 
-    timeout = aiohttp.ClientTimeout(total=15, connect=8)
-    connector = aiohttp.TCPConnector(ssl=False)
+    timeout = aiohttp.ClientTimeout(total=12, connect=6)
+    connector = create_fast_aiohttp_connector(limit=16, limit_per_host=8)
     short_url = ""
     used_provider = ""
     errors: list[str] = []

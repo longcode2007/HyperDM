@@ -12,8 +12,10 @@ from urllib.parse import urlparse
 import yt_dlp
 
 from .config import detect_category, get_ffmpeg_path, sanitize_filename
+from .fast_net import install_fast_network
 from .models import DownloadTask
 
+install_fast_network()
 _NODE_PATH: Optional[str] = shutil.which("node")
 
 
@@ -24,14 +26,21 @@ def _is_youtube_url(url: str) -> bool:
         return False
     return host in ("youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be") or host.endswith(".youtube.com")
 
-# Public-first platforms where yt-dlp's native extractor works cleanly WITHOUT browser cookies
-# (sending mismatched Chrome cookies/UA often triggers 403 Forbidden WAF, e.g. TikTok).
-# If the clean attempt fails (e.g. private/age-gated/login-required), we automatically fall back to browser cookies!
+# Public-first platforms where yt-dlp's native extractor works cleanly & FAST (3-5s) WITHOUT browser cookies
+# (sending 40+ Chrome cookies slows down Facebook/TikTok/YouTube or triggers 403/missing-format errors).
+# If the clean attempt fails (e.g. private/group/age-gated/login-required), we automatically fall back to browser cookies!
 _PUBLIC_FIRST_HOSTS = (
     "tiktok.com",
     "douyin.com",
     "youtube.com",
     "youtu.be",
+    "facebook.com",
+    "fb.watch",
+    "instagram.com",
+    "threads.net",
+    "threads.com",
+    "x.com",
+    "twitter.com",
     "pinterest.com",
     "pin.it",
     "vimeo.com",
@@ -97,10 +106,10 @@ def _extract_with_cascade(
     has_extra = bool(has_auth or headers)
 
     if _is_youtube_url(url):
-        yt_fast = dict(clean_opts)
-        yt_fast["extractor_args"] = {"youtube": {"player_client": ["android_sdkless"]}}
-        # Never force Chrome cookies on YouTube unless clean strategies hit an auth/age/private gate!
-        strategies: list[tuple[dict, bool]] = [(yt_fast, False), (clean_opts, False)]
+        yt_clean = dict(clean_opts)
+        yt_clean["extractor_args"] = {"youtube": {"skip": ["translated_subs"]}}
+        # Never force Chrome cookies on YouTube unless clean strategy hits an auth/age/private gate!
+        strategies: list[tuple[dict, bool]] = [(yt_clean, False)]
         if has_auth:
             strategies.append((auth_opts, True))
     elif _is_public_first_url(url):
@@ -687,6 +696,8 @@ async def run_video_download(
         return info or {}
 
     task.status = "downloading"
+    task.progress = 0.0
+    task.speed = 0.0
     task.error = None
     await on_progress(task)
 

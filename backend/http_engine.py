@@ -13,6 +13,7 @@ from urllib.parse import unquote, urlparse
 import aiohttp
 
 from .config import TEMP_DIR, detect_category, sanitize_filename
+from .fast_net import create_fast_aiohttp_connector
 from .models import DownloadTask, SegmentInfo
 from .url_resolver import extract_direct_from_html, is_stream_url, rewrite_direct_url
 
@@ -219,8 +220,8 @@ async def probe_url(
     """
     resolved_url, rewrite_note = rewrite_direct_url(url, export_format=export_format)
     headers = build_browser_headers(resolved_url, user_agent, referer=referer, cookies=cookies)
-    timeout = aiohttp.ClientTimeout(total=25, connect=12)
-    connector = aiohttp.TCPConnector(ssl=False)
+    timeout = aiohttp.ClientTimeout(total=20, connect=8)
+    connector = create_fast_aiohttp_connector(limit=32, limit_per_host=16)
     jar = aiohttp.CookieJar(unsafe=True)
 
     filename = _filename_from_url(resolved_url)
@@ -405,8 +406,8 @@ async def _single_stream_fallback(
     task.supports_range = False
     part_path = temp_dir / "part_000"
 
-    connector = aiohttp.TCPConnector(ssl=False)
-    timeout = aiohttp.ClientTimeout(total=None, connect=25, sock_read=60)
+    connector = create_fast_aiohttp_connector(limit=16, limit_per_host=8)
+    timeout = aiohttp.ClientTimeout(total=None, connect=15, sock_read=24)
     jar = aiohttp.CookieJar(unsafe=True)
 
     for attempt in range(1, MAX_RETRIES + 1):
@@ -628,8 +629,8 @@ async def run_http_download(
     stop_event = asyncio.Event()
     reporter = asyncio.create_task(report_loop(stop_event))
     try:
-        connector = aiohttp.TCPConnector(limit=64, limit_per_host=64, ttl_dns_cache=300, ssl=False)
-        timeout = aiohttp.ClientTimeout(total=None, connect=20, sock_read=24)
+        connector = create_fast_aiohttp_connector(limit=64, limit_per_host=64)
+        timeout = aiohttp.ClientTimeout(total=None, connect=15, sock_read=24)
         jar = aiohttp.CookieJar(unsafe=True)
         try:
             async with aiohttp.ClientSession(connector=connector, timeout=timeout, cookie_jar=jar) as session:

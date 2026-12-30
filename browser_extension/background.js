@@ -479,24 +479,31 @@ if (chrome.runtime.onStartup) {
   });
 }
 
+const _cookieCache = new Map(); // rootDomain -> { ts, entries }
+
 async function collectLocalCookies(targetUrl, cfg) {
   if (!cfg.sendSocialCookies || !chrome.cookies?.getAll) return null;
   try {
     const u = new URL(targetUrl);
     if (!u.protocol.startsWith("http")) return null;
-    // Collect cookies for the root domain so subdomains (api/www/m) work for TikTok, FB, IG, X, YouTube
     const parts = u.hostname.split(".");
     const rootDomain = parts.length >= 2 ? parts.slice(-2).join(".") : u.hostname;
+    const cached = _cookieCache.get(rootDomain);
+    if (cached && Date.now() - cached.ts < 30000) return cached.entries;
     const list = await chrome.cookies.getAll({ domain: rootDomain });
-    if (!list || !list.length) return null;
-    return list.map((c) => ({
-      domain: c.domain,
-      name: c.name,
-      value: c.value,
-      path: c.path || "/",
-      secure: !!c.secure,
-      expirationDate: c.expirationDate ? Math.floor(c.expirationDate) : 0,
-    }));
+    const entries =
+      list && list.length
+        ? list.map((c) => ({
+            domain: c.domain,
+            name: c.name,
+            value: c.value,
+            path: c.path || "/",
+            secure: !!c.secure,
+            expirationDate: c.expirationDate ? Math.floor(c.expirationDate) : 0,
+          }))
+        : null;
+    _cookieCache.set(rootDomain, { ts: Date.now(), entries });
+    return entries;
   } catch {
     return null;
   }
