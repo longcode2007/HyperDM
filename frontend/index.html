@@ -121,6 +121,10 @@
           <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71"/></svg></span>
           <span>Rút gọn link + UTM</span>
         </button>
+        <button class="nav-item toolkit-nav-item" data-toolkit-tab="cleaner">
+          <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 011-1h4a1 1 0 011 1v2"/></svg></span>
+          <span>Dọn rác &amp; Khôi phục</span>
+        </button>
       </nav>
 
       <div class="sidebar-footer">
@@ -256,6 +260,10 @@
               <button class="tk-seg-tab" data-tk-tab="shortener">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71"/></svg>
                 <span>Rút gọn link</span>
+              </button>
+              <button class="tk-seg-tab" data-tk-tab="cleaner">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/></svg>
+                <span>Dọn rác PC</span>
               </button>
             </div>
           </div>
@@ -1386,6 +1394,291 @@
                 </div>
                 <div class="tk-queue-list" id="sh-hist-list" style="max-height:330px">
                   <div class="tk-queue-empty">Chưa có link rút gọn nào.</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ================================================================
+             WORKSPACE 7: HYPERCLEAN — PC JUNK CLEANER (ALL DRIVES & APPS)
+             + 3 CLEANING MODES + DATE/TIME DATA RECOVERY VAULT
+             ================================================================ -->
+        <div class="tk-ws-pane hidden" id="tk-pane-cleaner">
+          <div style="display:flex;flex-direction:column;gap:12px;height:100%">
+            <!-- Cleaner Mode Bar + Disk Overview -->
+            <div class="tk-card" style="padding:10px 14px">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+                <div style="display:flex;gap:6px;flex-wrap:wrap" id="cl-subtabs">
+                  <button class="btn btn-primary" data-cl-sub="scan">🔍 Quét &amp; Dọn Chọn Lọc</button>
+                  <button class="btn" data-cl-sub="auto">🤖 Dọn Tự Động</button>
+                  <button class="btn" data-cl-sub="schedule">🗓️ Dọn Lên Lịch</button>
+                  <button class="btn" data-cl-sub="recovery">♻️ Khôi Phục Dữ Liệu (<span id="cl-vault-badge">0</span>)</button>
+                </div>
+                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                  <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#34d399;cursor:pointer;font-weight:600" title="Mọi tệp đã xóa đều được lưu tạm an toàn vào Kho Khôi Phục để lấy lại nếu xóa nhầm">
+                    <input type="checkbox" id="cl-safe-vault" checked />
+                    <span>🛡️ Kho Khôi Phục Chống Mất Dữ Liệu</span>
+                  </label>
+                  <span class="tk-tag" id="cl-sched-pill">Lịch: Đang tắt</span>
+                </div>
+              </div>
+              <div id="cl-drives-bar" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px;margin-top:10px"></div>
+            </div>
+
+            <!-- SUB-VIEW 1: SCAN & SELECTIVE CLEAN -->
+            <div id="cl-view-scan" class="tk-studio-grid" style="grid-template-columns:0.95fr 1.25fr;flex:1;min-height:0">
+              <div class="tk-rail">
+                <div class="tk-card">
+                  <div class="tk-card-head">
+                    <span class="tk-card-title">📊 Phân tích toàn ổ &amp; mọi ứng dụng</span>
+                    <span class="tk-tag" id="cl-scan-meta">Chưa quét</span>
+                  </div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap">
+                    <button class="btn btn-primary" id="cl-btn-scan" style="flex:1;justify-content:center">🔍 Quét toàn bộ máy tính</button>
+                    <button class="btn" id="cl-btn-clean-safe" title="Chỉ dọn các mục An toàn tuyệt đối (không chạm vào tệp lớn hay dữ liệu cá nhân)" disabled>⚡ Dọn nhanh An toàn</button>
+                  </div>
+                  <div id="cl-summary-box" class="hidden" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-top:4px">
+                    <div style="background:#0b101a;border:1px solid #1f2b3f;border-radius:8px;padding:7px;text-align:center">
+                      <div style="font-size:10.5px;color:#94a3b8">Tổng tìm thấy</div>
+                      <strong id="cl-sum-total" style="color:#f8fafc;font-size:13.5px">0 B</strong>
+                    </div>
+                    <div style="background:rgba(16,185,129,0.1);border:1px solid rgba(16,185,129,0.35);border-radius:8px;padding:7px;text-align:center">
+                      <div style="font-size:10.5px;color:#6ee7b7">🟢 An toàn dọn ngay</div>
+                      <strong id="cl-sum-safe" style="color:#34d399;font-size:13.5px">0 B</strong>
+                    </div>
+                    <div style="background:rgba(245,158,11,0.1);border:1px solid rgba(245,158,11,0.35);border-radius:8px;padding:7px;text-align:center">
+                      <div style="font-size:10.5px;color:#fcd34d">🟡 Cần tự xem lại</div>
+                      <strong id="cl-sum-review" style="color:#fbbf24;font-size:13.5px">0 B</strong>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="tk-card tk-queue-card" style="min-height:190px">
+                  <div class="tk-card-head">
+                    <span class="tk-card-title">Nhóm rác phân loại (Tick để lọc / dọn)</span>
+                    <button class="btn-link" id="cl-cat-safe-sel">Chỉ chọn 🟢 An toàn</button>
+                  </div>
+                  <div id="cl-cat-list" class="tk-queue-list" style="max-height:230px">
+                    <div class="tk-queue-empty">Bấm <strong>Quét toàn bộ máy tính</strong> để phân tích mọi ổ đĩa, trình duyệt và ứng dụng trên máy bạn!</div>
+                  </div>
+                </div>
+
+                <div class="tk-card tk-queue-card" style="min-height:150px">
+                  <div class="tk-card-head">
+                    <span class="tk-card-title" id="cl-apps-title">Ứng dụng phát hiện trên máy (0)</span>
+                  </div>
+                  <div id="cl-apps-list" class="tk-queue-list" style="max-height:185px">
+                    <div class="tk-queue-empty">Danh sách từng ứng dụng (Chrome, Edge, Zalo, Discord, VS Code, CapCut, NVIDIA...) sẽ hiện sau khi quét.</div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Right: Detailed Per-File List with Selective Checkboxes -->
+              <div class="tk-stage-col">
+                <div class="tk-card tk-queue-card" style="flex:1;min-height:420px">
+                  <div class="tk-card-head" style="flex-wrap:wrap;gap:6px">
+                    <span class="tk-card-title" id="cl-files-title">Chi tiết từng tệp (0)</span>
+                    <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">
+                      <select id="cl-filter-cat" style="background:#0b101a;color:#e2e8f0;border:1px solid #243249;border-radius:6px;padding:3px 7px;font-size:11.5px">
+                        <option value="all">Tất cả nhóm</option>
+                      </select>
+                      <select id="cl-filter-drive" style="background:#0b101a;color:#e2e8f0;border:1px solid #243249;border-radius:6px;padding:3px 7px;font-size:11.5px">
+                        <option value="all">Tất cả ổ</option>
+                      </select>
+                      <input type="text" id="cl-filter-q" placeholder="Tìm tệp / ứng dụng..." style="width:155px;padding:4px 8px;font-size:11.5px" />
+                    </div>
+                  </div>
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 2px;border-bottom:1px solid var(--border);font-size:11.5px">
+                    <div style="display:flex;gap:8px;align-items:center">
+                      <button class="btn-link" id="cl-sel-all">Chọn tất cả đang lọc</button>
+                      <button class="btn-link" id="cl-sel-none">Bỏ chọn hết</button>
+                      <span id="cl-sel-count" style="color:#38bdf8;font-weight:700">Đã chọn: 0 tệp (0 B)</span>
+                    </div>
+                    <button class="btn btn-primary" id="cl-btn-clean-selected" disabled>🧹 Dọn các mục đã chọn</button>
+                  </div>
+                  <div id="cl-files-list" class="tk-queue-list" style="max-height:460px;flex:1">
+                    <div class="tk-queue-empty">Mọi tệp rác, đường dẫn đầy đủ, dung lượng, ngày sửa và mức độ an toàn sẽ được liệt kê minh bạch tại đây.</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- SUB-VIEW 2: AUTO CLEAN -->
+            <div id="cl-view-auto" class="hidden tk-studio-grid" style="grid-template-columns:1fr 1fr">
+              <div class="tk-card">
+                <div class="tk-card-head">
+                  <span class="tk-card-title">🤖 Chế độ Dọn Tự Động Thông Minh (An toàn 100%)</span>
+                  <span class="tk-tag" id="cl-auto-pill">Đang tắt</span>
+                </div>
+                <div class="tk-hint">Khi bật, HyperClean tự theo dõi định kỳ và <strong>CHỈ dọn nhóm 🟢 An toàn tuyệt đối</strong> (Temp, Cache trình duyệt &amp; ứng dụng, GPU/Dev cache, log cũ) — đồng thời đưa vào <strong>Kho Khôi Phục</strong> để không bao giờ mất dữ liệu!</div>
+                <label class="tk-switch">
+                  <input type="checkbox" id="cl-auto-enabled" />
+                  <span class="tk-switch-track"></span>
+                  <span class="tk-switch-text"><strong>Bật Dọn Rác Tự Động chạy nền</strong></span>
+                </label>
+                <div class="grid-2">
+                  <label class="field">
+                    <span>Kiểm tra định kỳ mỗi (phút)</span>
+                    <input type="number" id="cl-auto-interval" min="10" max="1440" value="60" />
+                  </label>
+                  <label class="field">
+                    <span>Tự dọn khi rác vượt mức (MB)</span>
+                    <input type="number" id="cl-auto-minmb" min="20" max="50000" value="200" />
+                  </label>
+                </div>
+                <div class="grid-2">
+                  <label class="field">
+                    <span>Tự dọn khi ổ C: còn trống dưới (GB)</span>
+                    <input type="number" id="cl-auto-lowgb" min="2" max="500" value="15" />
+                  </label>
+                  <label class="field">
+                    <span>Giữ bản sao Kho Khôi Phục (ngày)</span>
+                    <input type="number" id="cl-vault-days" min="1" max="365" value="30" />
+                  </label>
+                </div>
+                <div style="display:flex;gap:8px;margin-top:6px">
+                  <button class="btn btn-primary" id="cl-auto-save" style="flex:1;justify-content:center">💾 Lưu cấu hình Dọn Tự Động</button>
+                  <button class="btn" id="cl-auto-run-now">⚡ Chạy Dọn Tự Động ngay</button>
+                </div>
+              </div>
+              <div class="tk-card tk-queue-card">
+                <div class="tk-card-head">
+                  <span class="tk-card-title">📜 Lịch sử các phiên dọn rác gần đây</span>
+                </div>
+                <div id="cl-history-list" class="tk-queue-list" style="max-height:360px">
+                  <div class="tk-queue-empty">Chưa có lịch sử dọn rác nào.</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- SUB-VIEW 3: SCHEDULED CLEAN -->
+            <div id="cl-view-schedule" class="hidden tk-studio-grid" style="grid-template-columns:1fr 1fr">
+              <div class="tk-card">
+                <div class="tk-card-head">
+                  <span class="tk-card-title">🗓️ Chế độ Dọn Lên Lịch Định Kỳ</span>
+                  <span class="tk-tag" id="cl-sched-next">Đang tắt</span>
+                </div>
+                <label class="tk-switch">
+                  <input type="checkbox" id="cl-sched-enabled" />
+                  <span class="tk-switch-track"></span>
+                  <span class="tk-switch-text"><strong>Bật Dọn Rác Theo Lịch Hẹn</strong></span>
+                </label>
+                <div class="grid-3">
+                  <label class="field">
+                    <span>Tần suất</span>
+                    <select id="cl-sched-freq">
+                      <option value="daily" selected>Hàng ngày</option>
+                      <option value="weekly">Hàng tuần</option>
+                      <option value="monthly">Hàng tháng</option>
+                    </select>
+                  </label>
+                  <label class="field">
+                    <span>Giờ chạy (HH:MM)</span>
+                    <input type="time" id="cl-sched-time" value="22:00" />
+                  </label>
+                  <label class="field" id="cl-sched-wd-wrap" style="display:none">
+                    <span>Chọn thứ</span>
+                    <select id="cl-sched-wd">
+                      <option value="0">Thứ 2</option><option value="1">Thứ 3</option><option value="2">Thứ 4</option>
+                      <option value="3">Thứ 5</option><option value="4">Thứ 6</option><option value="5">Thứ 7</option><option value="6" selected>Chủ Nhật</option>
+                    </select>
+                  </label>
+                  <label class="field" id="cl-sched-day-wrap" style="display:none">
+                    <span>Ngày trong tháng</span>
+                    <input type="number" id="cl-sched-day" min="1" max="28" value="1" />
+                  </label>
+                </div>
+                <div style="font-size:12px;font-weight:600;color:#cbd5e1;margin-top:4px">Chọn các nhóm tự dọn khi đến lịch (tất cả đều bảo lưu Kho Khôi Phục):</div>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:12px" id="cl-sched-cats">
+                  <label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" value="win_temp" checked /> 🪟 Rác Windows Temp</label>
+                  <label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" value="browser_cache" checked /> 🌐 Cache Trình duyệt</label>
+                  <label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" value="app_cache" checked /> 📦 Cache Mọi Ứng dụng</label>
+                  <label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" value="gpu_dev_cache" checked /> 🎮 Cache GPU &amp; Dev</label>
+                  <label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" value="logs_dumps" checked /> 📋 Logs &amp; Crash Dumps</label>
+                  <label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" value="drive_junk" /> 💾 Tệp tạm toàn các ổ</label>
+                </div>
+                <div style="display:flex;gap:8px;margin-top:8px">
+                  <button class="btn btn-primary" id="cl-sched-save" style="flex:1;justify-content:center">💾 Lưu Lịch Dọn Rác</button>
+                  <button class="btn" id="cl-sched-run-now">▶️ Chạy lịch ngay bây giờ</button>
+                </div>
+              </div>
+              <div class="tk-card">
+                <div class="tk-card-title">🛡️ Cam kết An toàn Dữ liệu của HyperClean</div>
+                <div class="tk-hint" style="line-height:1.65">
+                  • <strong>Tuyệt đối KHÔNG đụng vào:</strong> Tài liệu (Documents), Ảnh/Video cá nhân, Mật khẩu &amp; Cookie trình duyệt, Tệp hệ thống Windows System32/Program Files.<br/>
+                  • <strong>Mọi tệp đã dọn (Chọn lọc / Tự động / Lên lịch)</strong> đều được bảo toàn nguyên vẹn kèm đường dẫn gốc và mốc thời gian trong <strong>Kho Khôi Phục</strong>.<br/>
+                  • Nếu lỡ xóa nhầm bất kỳ tệp nào, chỉ cần sang tab <strong>♻️ Khôi Phục Dữ Liệu</strong> chọn đúng <strong>Ngày &amp; Mốc thời gian</strong> là lấy lại 100%!
+                </div>
+              </div>
+            </div>
+
+            <!-- SUB-VIEW 4: TIMESTAMPED DATA RECOVERY CENTER -->
+            <div id="cl-view-recovery" class="hidden" style="display:flex;flex-direction:column;gap:10px;flex:1">
+              <div class="tk-card" style="padding:10px 14px">
+                <div class="tk-card-head" style="margin-bottom:6px">
+                  <span class="tk-card-title">♻️ Trung tâm Khôi phục Dữ liệu Đã xóa (Kho HyperClean + Thùng rác Windows tất cả ổ)</span>
+                  <div style="display:flex;gap:5px;flex-wrap:wrap">
+                    <button class="btn cl-rec-preset" data-rec-preset="today" style="padding:3px 8px;font-size:11px">Hôm nay</button>
+                    <button class="btn cl-rec-preset" data-rec-preset="24h" style="padding:3px 8px;font-size:11px">24 giờ qua</button>
+                    <button class="btn cl-rec-preset" data-rec-preset="7d" style="padding:3px 8px;font-size:11px">7 ngày qua</button>
+                    <button class="btn cl-rec-preset" data-rec-preset="30d" style="padding:3px 8px;font-size:11px">30 ngày qua</button>
+                    <button class="btn cl-rec-preset btn-primary" data-rec-preset="all" style="padding:3px 8px;font-size:11px">Tất cả mốc</button>
+                  </div>
+                </div>
+                <div style="display:grid;grid-template-columns:1fr 1fr 0.75fr 0.85fr 1fr auto;gap:8px;align-items:end">
+                  <label class="field">
+                    <span>📅 Từ ngày &amp; mốc giờ</span>
+                    <input type="datetime-local" id="cl-rec-from" />
+                  </label>
+                  <label class="field">
+                    <span>📅 Đến ngày &amp; mốc giờ</span>
+                    <input type="datetime-local" id="cl-rec-to" />
+                  </label>
+                  <label class="field">
+                    <span>Ổ đĩa</span>
+                    <select id="cl-rec-drive"><option value="">Tất cả ổ</option></select>
+                  </label>
+                  <label class="field">
+                    <span>Nguồn khôi phục</span>
+                    <select id="cl-rec-source">
+                      <option value="all" selected>Tất cả nguồn</option>
+                      <option value="vault">🛡️ Kho HyperClean</option>
+                      <option value="recycle_bin">🗑️ Thùng rác Windows</option>
+                    </select>
+                  </label>
+                  <label class="field">
+                    <span>Tìm tên tệp / đuôi / đường dẫn</span>
+                    <input type="text" id="cl-rec-q" placeholder="vd: .docx, bao_cao, D:\..." />
+                  </label>
+                  <button class="btn btn-primary" id="cl-rec-search" style="height:36px">🔍 Tìm theo mốc giờ</button>
+                </div>
+              </div>
+
+              <div class="tk-studio-grid" style="grid-template-columns:0.78fr 1.42fr;flex:1;min-height:360px">
+                <!-- Left: Cleanup Sessions by Timestamp (1-Click Rollback Entire Session!) -->
+                <div class="tk-card tk-queue-card">
+                  <div class="tk-card-head">
+                    <span class="tk-card-title">🕒 Các mốc phiên đã xóa (Hoàn tác 1 chạm)</span>
+                    <button class="btn-link" id="cl-rec-purge-all" style="color:#f87171" title="Xóa vĩnh viễn Kho Khôi Phục để giải phóng dung lượng thật">Xóa vĩnh viễn Kho</button>
+                  </div>
+                  <div id="cl-rec-sessions" class="tk-queue-list" style="max-height:390px">
+                    <div class="tk-queue-empty">Chưa có mốc phiên xóa nào trong khoảng thời gian này.</div>
+                  </div>
+                </div>
+
+                <!-- Right: Individual Timestamped Recoverable Files -->
+                <div class="tk-card tk-queue-card">
+                  <div class="tk-card-head" style="flex-wrap:wrap;gap:6px">
+                    <span class="tk-card-title" id="cl-rec-title">Dữ liệu có thể khôi phục (0)</span>
+                    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                      <input type="text" id="cl-rec-target-dir" placeholder="Để trống = về đúng vị trí cũ; hoặc nhập thư mục đích..." style="width:230px;padding:4px 8px;font-size:11.5px" />
+                      <button class="btn btn-primary" id="cl-rec-restore-sel" disabled>↩️ Khôi phục đã chọn</button>
+                    </div>
+                  </div>
+                  <div id="cl-rec-list" class="tk-queue-list" style="max-height:390px">
+                    <div class="tk-queue-empty">Chọn khung ngày giờ và bấm <strong>Tìm theo mốc giờ</strong> để tra cứu &amp; khôi phục dữ liệu đã xóa!</div>
+                  </div>
                 </div>
               </div>
             </div>

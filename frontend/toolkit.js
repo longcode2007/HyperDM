@@ -205,7 +205,7 @@
     document.querySelectorAll(".toolkit-nav-item").forEach((b) => {
       b.classList.toggle("active", b.dataset.toolkitTab === tab);
     });
-    ["remove-ai", "qr", "compress", "guard", "translate", "shortener"].forEach((t) => {
+    ["remove-ai", "qr", "compress", "guard", "translate", "shortener", "cleaner"].forEach((t) => {
       $(`tk-pane-${t}`)?.classList.toggle("hidden", t !== tab);
     });
     if (tab === "qr") {
@@ -220,6 +220,9 @@
     }
     if (tab === "shortener") {
       initShortenerWorkspace();
+    }
+    if (tab === "cleaner") {
+      initCleanerWorkspace();
     }
   }
 
@@ -2305,6 +2308,582 @@
     }
     updateShortenerPreview();
     renderShortenerHistory();
+  }
+
+  // =========================================================================
+  // WORKSPACE 7: HYPERCLEAN — PC JUNK CLEANER + 3 MODES + DATE/TIME RECOVERY
+  // =========================================================================
+  let clInitialized = false;
+  let clSubMode = "scan"; // scan | auto | schedule | recovery
+  let clLastScan = null;
+  let clSelectedDrives = new Set();
+  let clSelectedFileIds = new Set();
+  let clRecSelectedIds = new Set();
+  let clLastRecItems = [];
+
+  function setCleanerSubView(sub) {
+    clSubMode = sub;
+    document.querySelectorAll("#cl-subtabs [data-cl-sub]").forEach((b) => {
+      b.classList.toggle("btn-primary", b.dataset.clSub === sub);
+    });
+    ["scan", "auto", "schedule", "recovery"].forEach((k) => {
+      $(`cl-view-${k}`)?.classList.toggle("hidden", k !== sub);
+    });
+    if (sub === "recovery") searchCleanerRecovery();
+  }
+
+  function renderCleanerDrives(drives, driveJunkMap = null) {
+    const bar = $("cl-drives-bar");
+    if (!bar) return;
+    if (!clSelectedDrives.size && drives?.length) {
+      drives.forEach((d) => clSelectedDrives.add(d.drive));
+    }
+    bar.innerHTML = (drives || [])
+      .map((d) => {
+        const checked = clSelectedDrives.has(d.drive) ? "checked" : "";
+        const barCol = d.used_pct >= 88 ? "#ef4444" : d.used_pct >= 72 ? "#f59e0b" : "#10b981";
+        const jInfo = driveJunkMap?.[d.drive];
+        const jTag = jInfo && jInfo.total_bytes > 0 ? `<span style="color:#38bdf8;font-weight:700"> • Rác: ${fmtBytes(jInfo.total_bytes)}</span>` : "";
+        return `
+          <label style="display:flex;flex-direction:column;gap:4px;padding:8px 10px;border-radius:9px;background:#0b101a;border:1px solid #243249;cursor:pointer">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px">
+              <span style="display:flex;align-items:center;gap:6px;font-weight:700;color:#f8fafc">
+                <input type="checkbox" class="cl-drv-chk" value="${esc(d.drive)}" ${checked} />
+                💾 ${esc(d.drive)} ${esc(d.label)}
+              </span>
+              <span style="font-size:11px;color:#94a3b8">${d.used_pct}%</span>
+            </div>
+            <div style="height:6px;border-radius:999px;background:#1e293b;overflow:hidden">
+              <div style="height:100%;width:${Math.min(100, d.used_pct)}%;background:${barCol}"></div>
+            </div>
+            <div style="font-size:11px;color:#94a3b8">Trống <strong style="color:#e2e8f0">${fmtBytes(d.free_bytes)}</strong> / ${fmtBytes(d.total_bytes)}${jTag}</div>
+          </label>`;
+      })
+      .join("");
+
+    bar.querySelectorAll(".cl-drv-chk").forEach((chk) => {
+      chk.addEventListener("change", () => {
+        if (chk.checked) clSelectedDrives.add(chk.value);
+        else clSelectedDrives.delete(chk.value);
+      });
+    });
+
+    // Populate recovery drive selector too
+    const recDrv = $("cl-rec-drive");
+    if (recDrv) {
+      const cur = recDrv.value;
+      recDrv.innerHTML = `<option value="">Tất cả ổ</option>` + (drives || []).map((d) => `<option value="${esc(d.drive)}">Ổ ${esc(d.drive)} (${esc(d.label)})</option>`).join("");
+      recDrv.value = cur;
+    }
+  }
+
+  function renderCleanerStatus(st) {
+    if (!st) return;
+    const c = st.config || {};
+    renderCleanerDrives(st.drives || [], clLastScan ? Object.fromEntries((clLastScan.drive_junk || []).map((x) => [x.drive, x])) : null);
+    if ($("cl-vault-badge")) $("cl-vault-badge").textContent = String(st.vault_count || 0);
+    if ($("cl-safe-vault")) $("cl-safe-vault").checked = c.safe_vault_enabled !== false;
+    if ($("cl-sched-pill")) {
+      $("cl-sched-pill").textContent = c.schedule_enabled ? `🗓️ Lịch: ${st.next_schedule}` : (c.auto_enabled ? "🤖 Tự động: BẬT" : "Lịch: Đang tắt");
+      $("cl-sched-pill").className = (c.schedule_enabled || c.auto_enabled) ? "tk-tag clean" : "tk-tag";
+    }
+    if ($("cl-auto-pill")) {
+      $("cl-auto-pill").textContent = c.auto_enabled ? "🤖 Đang bật" : "Đang tắt";
+      $("cl-auto-pill").className = c.auto_enabled ? "tk-tag clean" : "tk-tag";
+    }
+    if ($("cl-sched-next")) {
+      $("cl-sched-next").textContent = c.schedule_enabled ? `Chạy kế: ${st.next_schedule}` : "Đang tắt";
+      $("cl-sched-next").className = c.schedule_enabled ? "tk-tag clean" : "tk-tag";
+    }
+
+    if ($("cl-auto-enabled")) $("cl-auto-enabled").checked = !!c.auto_enabled;
+    if ($("cl-auto-interval")) $("cl-auto-interval").value = c.auto_interval_minutes ?? 60;
+    if ($("cl-auto-minmb")) $("cl-auto-minmb").value = c.auto_min_junk_mb ?? 200;
+    if ($("cl-auto-lowgb")) $("cl-auto-lowgb").value = c.auto_low_disk_gb ?? 15;
+    if ($("cl-vault-days")) $("cl-vault-days").value = c.vault_retention_days ?? 30;
+
+    if ($("cl-sched-enabled")) $("cl-sched-enabled").checked = !!c.schedule_enabled;
+    if ($("cl-sched-freq")) {
+      $("cl-sched-freq").value = c.schedule_freq || "daily";
+      syncScheduleFreqInputs();
+    }
+    if ($("cl-sched-time")) $("cl-sched-time").value = c.schedule_time || "22:00";
+    if ($("cl-sched-wd")) $("cl-sched-wd").value = String(c.schedule_weekday ?? 6);
+    if ($("cl-sched-day")) $("cl-sched-day").value = String(c.schedule_day ?? 1);
+    const scSet = new Set(c.schedule_categories || []);
+    document.querySelectorAll("#cl-sched-cats input[type='checkbox']").forEach((cb) => {
+      cb.checked = scSet.has(cb.value);
+    });
+
+    const histEl = $("cl-history-list");
+    if (histEl) {
+      const h = st.history || [];
+      histEl.innerHTML = !h.length
+        ? `<div class="tk-queue-empty">Chưa có lịch sử dọn rác nào.</div>`
+        : h
+            .map(
+              (ev) => `
+            <div class="tk-q-item" style="grid-template-columns:1fr auto">
+              <div class="tk-q-meta">
+                <div class="tk-q-name">${esc(ev.mode_label)} • Giải phóng <strong style="color:#34d399">${fmtBytes(ev.freed_bytes)}</strong> (${ev.cleaned_count} tệp)</div>
+                <div class="tk-q-sub">${esc(ev.time)} • Bảo lưu Kho Khôi Phục: ${ev.vault_saved || 0} tệp</div>
+              </div>
+              <button class="btn" style="padding:3px 7px;font-size:11px" data-hist-rb="${esc(ev.id)}" title="Hoàn tác phiên này">↩️</button>
+            </div>`
+            )
+            .join("");
+      histEl.querySelectorAll("[data-hist-rb]").forEach((b) => {
+        b.addEventListener("click", () => restoreCleanerItems(null, b.dataset.histRb));
+      });
+    }
+  }
+
+  function syncScheduleFreqInputs() {
+    const f = $("cl-sched-freq")?.value || "daily";
+    if ($("cl-sched-wd-wrap")) $("cl-sched-wd-wrap").style.display = f === "weekly" ? "flex" : "none";
+    if ($("cl-sched-day-wrap")) $("cl-sched-day-wrap").style.display = f === "monthly" ? "flex" : "none";
+  }
+
+  async function refreshCleanerStatus() {
+    try {
+      const r = await fetch("/api/cleaner/status");
+      if (r.ok) renderCleanerStatus(await r.json());
+    } catch {}
+  }
+
+  function updateCleanerSelectedBadge() {
+    const items = clLastScan?.items || [];
+    let bytes = 0;
+    let cnt = 0;
+    for (const it of items) {
+      if (clSelectedFileIds.has(it.id)) {
+        cnt++;
+        bytes += it.size || 0;
+      }
+    }
+    if ($("cl-sel-count")) $("cl-sel-count").textContent = `Đã chọn: ${cnt} tệp (${fmtBytes(bytes)})`;
+    if ($("cl-btn-clean-selected")) $("cl-btn-clean-selected").disabled = cnt === 0;
+  }
+
+  function getFilteredCleanerFiles() {
+    const items = clLastScan?.items || [];
+    const cat = $("cl-filter-cat")?.value || "all";
+    const drv = $("cl-filter-drive")?.value || "all";
+    const q = ($("cl-filter-q")?.value || "").trim().toLowerCase();
+    return items.filter((it) => {
+      if (cat !== "all" && it.category !== cat) return false;
+      if (drv !== "all" && it.drive !== drv) return false;
+      if (q && !`${it.name} ${it.path} ${it.app}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }
+
+  function renderCleanerFilesList() {
+    const list = $("cl-files-list");
+    if (!list || !clLastScan) return;
+    const filtered = getFilteredCleanerFiles();
+    if ($("cl-files-title")) $("cl-files-title").textContent = `Chi tiết từng tệp (${filtered.length} / ${clLastScan.total_files})`;
+    if (!filtered.length) {
+      list.innerHTML = `<div class="tk-queue-empty">Không có tệp nào khớp bộ lọc hiện tại.</div>`;
+      updateCleanerSelectedBadge();
+      return;
+    }
+    list.innerHTML = filtered
+      .slice(0, 350)
+      .map((it) => {
+        const chk = clSelectedFileIds.has(it.id) ? "checked" : "";
+        const safeTag = it.safety === "safe"
+          ? `<span class="tk-tag clean" style="font-size:10px;padding:1px 6px">🟢 An toàn</span>`
+          : `<span class="tk-tag warn" style="font-size:10px;padding:1px 6px">🟡 Xem lại</span>`;
+        return `
+          <label class="tk-q-item" style="grid-template-columns:auto 1fr auto;cursor:pointer;align-items:center">
+            <input type="checkbox" class="cl-file-chk" value="${esc(it.id)}" ${chk} />
+            <div class="tk-q-meta">
+              <div class="tk-q-name" title="${esc(it.path)}">${esc(it.name)} ${safeTag} <span style="font-size:10.5px;color:#38bdf8">${esc(it.app)}</span></div>
+              <div class="tk-q-sub" title="${esc(it.path)}">${esc(it.path)} • ${esc(it.mtime_str)}</div>
+            </div>
+            <strong style="font-size:11.5px;color:#e2e8f0;white-space:nowrap">${fmtBytes(it.size)}</strong>
+          </label>`;
+      })
+      .join("");
+
+    list.querySelectorAll(".cl-file-chk").forEach((cb) => {
+      cb.addEventListener("change", () => {
+        if (cb.checked) clSelectedFileIds.add(cb.value);
+        else clSelectedFileIds.delete(cb.value);
+        updateCleanerSelectedBadge();
+      });
+    });
+    updateCleanerSelectedBadge();
+  }
+
+  function renderCleanerScanResults(data) {
+    clLastScan = data;
+    clSelectedFileIds.clear();
+    // Auto-select ONLY 🟢 safe items by default — NEVER auto-check large files or Recycle Bin!
+    (data.items || []).forEach((it) => {
+      if (it.safety === "safe") clSelectedFileIds.add(it.id);
+    });
+
+    const jMap = Object.fromEntries((data.drive_junk || []).map((x) => [x.drive, x]));
+    renderCleanerDrives(data.drives || [], jMap);
+
+    $("cl-summary-box")?.classList.remove("hidden");
+    if ($("cl-scan-meta")) $("cl-scan-meta").textContent = `Quét xong trong ${data.scan_seconds}s (${data.total_files} tệp)`;
+    if ($("cl-sum-total")) $("cl-sum-total").textContent = fmtBytes(data.total_bytes);
+    if ($("cl-sum-safe")) $("cl-sum-safe").textContent = fmtBytes(data.safe_bytes);
+    if ($("cl-sum-review")) $("cl-sum-review").textContent = fmtBytes(data.review_bytes);
+    if ($("cl-btn-clean-safe")) $("cl-btn-clean-safe").disabled = (data.safe_bytes || 0) <= 0;
+
+    // Categories
+    const catList = $("cl-cat-list");
+    const fCat = $("cl-filter-cat");
+    if (fCat) {
+      fCat.innerHTML = `<option value="all">Tất cả nhóm (${data.total_files})</option>` +
+        (data.categories || []).map((c) => `<option value="${esc(c.id)}">${esc(c.title)} (${c.file_count})</option>`).join("");
+    }
+    const fDrv = $("cl-filter-drive");
+    if (fDrv) {
+      fDrv.innerHTML = `<option value="all">Tất cả ổ</option>` +
+        (data.drives || []).map((d) => `<option value="${esc(d.drive)}">Ổ ${esc(d.drive)}</option>`).join("");
+    }
+    if (catList) {
+      catList.innerHTML = (data.categories || [])
+        .map((c) => {
+          const isSafe = c.safety === "safe";
+          const checked = isSafe && c.file_count > 0 ? "checked" : "";
+          const badge = isSafe ? "🟢" : "🟡";
+          return `
+            <div class="tk-q-item" style="grid-template-columns:auto 1fr auto;align-items:center">
+              <input type="checkbox" class="cl-cat-chk" data-cat-id="${esc(c.id)}" ${checked} ${c.file_count === 0 ? "disabled" : ""} />
+              <div class="tk-q-meta" data-cat-focus="${esc(c.id)}" style="cursor:pointer">
+                <div class="tk-q-name">${badge} ${esc(c.title)}</div>
+                <div class="tk-q-sub">${c.file_count} tệp • ${esc(c.desc)}</div>
+              </div>
+              <strong style="font-size:11.5px;color:${isSafe ? "#34d399" : "#fbbf24"};white-space:nowrap">${fmtBytes(c.total_bytes)}</strong>
+            </div>`;
+        })
+        .join("");
+
+      catList.querySelectorAll(".cl-cat-chk").forEach((cb) => {
+        cb.addEventListener("change", () => {
+          const cid = cb.dataset.catId;
+          (clLastScan?.items || []).forEach((it) => {
+            if (it.category === cid) {
+              if (cb.checked) clSelectedFileIds.add(it.id);
+              else clSelectedFileIds.delete(it.id);
+            }
+          });
+          renderCleanerFilesList();
+        });
+      });
+      catList.querySelectorAll("[data-cat-focus]").forEach((el) => {
+        el.addEventListener("click", () => {
+          if ($("cl-filter-cat")) $("cl-filter-cat").value = el.dataset.catFocus;
+          renderCleanerFilesList();
+        });
+      });
+    }
+
+    // Apps breakdown
+    const apps = data.apps || [];
+    if ($("cl-apps-title")) $("cl-apps-title").textContent = `Ứng dụng & Nguồn phát hiện (${apps.length})`;
+    const appsList = $("cl-apps-list");
+    if (appsList) {
+      appsList.innerHTML = !apps.length
+        ? `<div class="tk-queue-empty">Máy rất sạch! Không thấy rác ứng dụng.</div>`
+        : apps
+            .map(
+              (a) => `
+            <div class="tk-q-item" style="grid-template-columns:1fr auto;cursor:pointer" data-app-pick="${esc(a.app)}">
+              <div class="tk-q-meta">
+                <div class="tk-q-name">${a.safety === "safe" ? "🟢" : "🟡"} ${esc(a.app)}</div>
+                <div class="tk-q-sub">${a.file_count} tệp</div>
+              </div>
+              <strong style="font-size:11.5px;color:#38bdf8">${fmtBytes(a.total_bytes)}</strong>
+            </div>`
+            )
+            .join("");
+      appsList.querySelectorAll("[data-app-pick]").forEach((el) => {
+        el.addEventListener("click", () => {
+          if ($("cl-filter-q")) $("cl-filter-q").value = el.dataset.appPick;
+          renderCleanerFilesList();
+        });
+      });
+    }
+
+    renderCleanerFilesList();
+  }
+
+  async function runCleanerScan() {
+    const btn = $("cl-btn-scan");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "⏳ Đang quét toàn ổ & mọi ứng dụng...";
+    }
+    tkToast("🔍 Đang phân tích tất cả các ổ đĩa, trình duyệt & mọi ứng dụng trên máy...");
+    try {
+      const r = await fetch("/api/cleaner/scan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ drives: Array.from(clSelectedDrives), include_large_files: true, large_min_mb: 120 }),
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.detail || "Lỗi quét máy tính");
+      renderCleanerScanResults(d);
+      tkToast(`✅ Quét xong ${d.total_files} mục (${fmtBytes(d.total_bytes)}, an toàn dọn ngay ${fmtBytes(d.safe_bytes)})!`, "success");
+    } catch (e) {
+      tkToast(e.message, "error");
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "🔍 Quét toàn bộ máy tính";
+      }
+    }
+  }
+
+  async function runCleanerExecute(opts) {
+    tkToast("🧹 Đang dọn an toàn & bảo lưu vào Kho Khôi Phục...");
+    try {
+      const r = await fetch("/api/cleaner/clean", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...opts,
+          use_vault: $("cl-safe-vault") ? $("cl-safe-vault").checked : true,
+        }),
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.detail || "Lỗi dọn rác");
+      if (d.status) renderCleanerStatus(d.status);
+      tkToast(`✅ ${d.message}`, "success");
+      await runCleanerScan();
+    } catch (e) {
+      tkToast(e.message, "error");
+    }
+  }
+
+  async function saveCleanerConfig(msg = "✅ Đã lưu cấu hình HyperClean!") {
+    const schedCats = Array.from(document.querySelectorAll("#cl-sched-cats input:checked")).map((cb) => cb.value);
+    const payload = {
+      safe_vault_enabled: $("cl-safe-vault") ? $("cl-safe-vault").checked : true,
+      auto_enabled: $("cl-auto-enabled") ? $("cl-auto-enabled").checked : false,
+      auto_interval_minutes: Number($("cl-auto-interval")?.value) || 60,
+      auto_min_junk_mb: Number($("cl-auto-minmb")?.value) || 200,
+      auto_low_disk_gb: Number($("cl-auto-lowgb")?.value) || 15,
+      vault_retention_days: Number($("cl-vault-days")?.value) || 30,
+      schedule_enabled: $("cl-sched-enabled") ? $("cl-sched-enabled").checked : false,
+      schedule_freq: $("cl-sched-freq")?.value || "daily",
+      schedule_time: $("cl-sched-time")?.value || "22:00",
+      schedule_weekday: Number($("cl-sched-wd")?.value ?? 6),
+      schedule_day: Number($("cl-sched-day")?.value ?? 1),
+      schedule_categories: schedCats,
+      selected_drives: Array.from(clSelectedDrives),
+    };
+    const r = await fetch("/api/cleaner/config", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (r.ok) {
+      renderCleanerStatus(await r.json());
+      tkToast(msg, "success");
+    }
+  }
+
+  function toDatetimeLocalValue(dt) {
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}T${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
+  }
+
+  function applyRecoveryTimePreset(preset) {
+    document.querySelectorAll(".cl-rec-preset").forEach((b) => {
+      b.classList.toggle("btn-primary", b.dataset.recPreset === preset);
+    });
+    const now = new Date();
+    const fromEl = $("cl-rec-from");
+    const toEl = $("cl-rec-to");
+    if (!fromEl || !toEl) return;
+    if (preset === "all") {
+      fromEl.value = "";
+      toEl.value = "";
+    } else if (preset === "today") {
+      const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0);
+      fromEl.value = toDatetimeLocalValue(start);
+      toEl.value = toDatetimeLocalValue(now);
+    } else if (preset === "24h") {
+      fromEl.value = toDatetimeLocalValue(new Date(now.getTime() - 24 * 3600 * 1000));
+      toEl.value = toDatetimeLocalValue(now);
+    } else if (preset === "7d") {
+      fromEl.value = toDatetimeLocalValue(new Date(now.getTime() - 7 * 24 * 3600 * 1000));
+      toEl.value = toDatetimeLocalValue(now);
+    } else if (preset === "30d") {
+      fromEl.value = toDatetimeLocalValue(new Date(now.getTime() - 30 * 24 * 3600 * 1000));
+      toEl.value = toDatetimeLocalValue(now);
+    }
+    searchCleanerRecovery();
+  }
+
+  async function searchCleanerRecovery() {
+    const params = new URLSearchParams();
+    if ($("cl-rec-from")?.value) params.set("date_from", $("cl-rec-from").value);
+    if ($("cl-rec-to")?.value) params.set("date_to", $("cl-rec-to").value);
+    if ($("cl-rec-drive")?.value) params.set("drive", $("cl-rec-drive").value);
+    if ($("cl-rec-source")?.value) params.set("source", $("cl-rec-source").value);
+    if ($("cl-rec-q")?.value) params.set("q", $("cl-rec-q").value.trim());
+
+    try {
+      const r = await fetch(`/api/cleaner/recovery?${params.toString()}`);
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.detail || "Lỗi tra cứu khôi phục");
+      clLastRecItems = d.items || [];
+      clRecSelectedIds.clear();
+      if ($("cl-rec-restore-sel")) $("cl-rec-restore-sel").disabled = true;
+      if ($("cl-rec-title")) $("cl-rec-title").textContent = `Dữ liệu tìm thấy theo mốc giờ (${d.count} tệp • ${fmtBytes(d.total_bytes)})`;
+
+      const sessEl = $("cl-rec-sessions");
+      if (sessEl) {
+        const sess = d.sessions || [];
+        sessEl.innerHTML = !sess.length
+          ? `<div class="tk-queue-empty">Không có mốc phiên xóa nào trong khung thời gian đã chọn.</div>`
+          : sess
+              .map(
+                (s) => `
+              <div class="tk-q-item" style="grid-template-columns:1fr auto;align-items:center">
+                <div class="tk-q-meta">
+                  <div class="tk-q-name">${s.source === "recycle_bin" ? "🗑️" : "🛡️"} ${esc(s.label)}</div>
+                  <div class="tk-q-sub">${s.count} tệp • ${fmtBytes(s.bytes)} • ${esc(s.time)}</div>
+                </div>
+                <button class="btn btn-primary" style="padding:4px 8px;font-size:11px" data-rb-sess="${esc(s.session_id)}">↩️ Hoàn tác cả mốc</button>
+              </div>`
+              )
+              .join("");
+        sessEl.querySelectorAll("[data-rb-sess]").forEach((b) => {
+          b.addEventListener("click", () => restoreCleanerItems(null, b.dataset.rbSess));
+        });
+      }
+
+      const listEl = $("cl-rec-list");
+      if (listEl) {
+        listEl.innerHTML = !clLastRecItems.length
+          ? `<div class="tk-queue-empty">Không tìm thấy tệp đã xóa nào trong khung thời gian này. Hãy mở rộng mốc ngày hoặc chọn "Tất cả mốc"!</div>`
+          : clLastRecItems
+              .map(
+                (it) => `
+              <div class="tk-q-item" style="grid-template-columns:auto 1fr auto;align-items:center">
+                <input type="checkbox" class="cl-rec-chk" value="${esc(it.id)}" />
+                <div class="tk-q-meta">
+                  <div class="tk-q-name" title="${esc(it.original_path)}">
+                    ${it.source === "recycle_bin" ? "🗑️" : "🛡️"} ${esc(it.filename)}
+                    <span style="font-size:10.5px;color:#38bdf8">(${fmtBytes(it.size)} · Ổ ${esc(it.drive)})</span>
+                  </div>
+                  <div class="tk-q-sub" title="${esc(it.original_path)}">🕒 Xóa lúc: <strong>${esc(it.deleted_time)}</strong> • Vị trí gốc: ${esc(it.original_path)}</div>
+                </div>
+                <button class="btn" style="padding:4px 8px;font-size:11px" data-rb-one="${esc(it.id)}">↩️ Khôi phục</button>
+              </div>`
+              )
+              .join("");
+
+        listEl.querySelectorAll(".cl-rec-chk").forEach((cb) => {
+          cb.addEventListener("change", () => {
+            if (cb.checked) clRecSelectedIds.add(cb.value);
+            else clRecSelectedIds.delete(cb.value);
+            if ($("cl-rec-restore-sel")) $("cl-rec-restore-sel").disabled = clRecSelectedIds.size === 0;
+          });
+        });
+        listEl.querySelectorAll("[data-rb-one]").forEach((b) => {
+          b.addEventListener("click", () => restoreCleanerItems([b.dataset.rbOne], null));
+        });
+      }
+    } catch (e) {
+      tkToast(e.message, "error");
+    }
+  }
+
+  async function restoreCleanerItems(itemIds, sessionId) {
+    const targetDir = ($("cl-rec-target-dir")?.value || "").trim() || null;
+    try {
+      const r = await fetch("/api/cleaner/restore", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ item_ids: itemIds, session_id: sessionId, target_dir: targetDir }),
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.detail || "Không khôi phục được dữ liệu");
+      tkToast(d.message, "success");
+      if (d.restored_paths?.[0]) showSavedPathBanner(d.restored_paths[0]);
+      await refreshCleanerStatus();
+      await searchCleanerRecovery();
+    } catch (e) {
+      tkToast(e.message, "error");
+    }
+  }
+
+  function initCleanerWorkspace() {
+    if (!clInitialized) {
+      clInitialized = true;
+      document.querySelectorAll("#cl-subtabs [data-cl-sub]").forEach((b) => {
+        b.addEventListener("click", () => setCleanerSubView(b.dataset.clSub));
+      });
+      $("cl-btn-scan")?.addEventListener("click", runCleanerScan);
+      $("cl-btn-clean-safe")?.addEventListener("click", () => runCleanerExecute({ mode: "selective", safe_only: true }));
+      $("cl-btn-clean-selected")?.addEventListener("click", () => runCleanerExecute({ mode: "selective", item_ids: Array.from(clSelectedFileIds) }));
+      $("cl-cat-safe-sel")?.addEventListener("click", () => {
+        clSelectedFileIds.clear();
+        (clLastScan?.items || []).forEach((it) => { if (it.safety === "safe") clSelectedFileIds.add(it.id); });
+        document.querySelectorAll(".cl-cat-chk").forEach((cb) => {
+          const cat = (clLastScan?.categories || []).find((c) => c.id === cb.dataset.catId);
+          cb.checked = Boolean(cat && cat.safety === "safe" && cat.file_count > 0);
+        });
+        renderCleanerFilesList();
+      });
+      $("cl-sel-all")?.addEventListener("click", () => {
+        getFilteredCleanerFiles().forEach((it) => clSelectedFileIds.add(it.id));
+        renderCleanerFilesList();
+      });
+      $("cl-sel-none")?.addEventListener("click", () => {
+        getFilteredCleanerFiles().forEach((it) => clSelectedFileIds.delete(it.id));
+        renderCleanerFilesList();
+      });
+      ["cl-filter-cat", "cl-filter-drive"].forEach((id) => $(id)?.addEventListener("change", renderCleanerFilesList));
+      $("cl-filter-q")?.addEventListener("input", renderCleanerFilesList);
+      $("cl-safe-vault")?.addEventListener("change", () => saveCleanerConfig("🛡️ Đã cập nhật chế độ Kho Khôi Phục!"));
+
+      // Auto & Schedule
+      $("cl-auto-save")?.addEventListener("click", () => saveCleanerConfig("🤖 Đã lưu cấu hình Dọn Tự Động!"));
+      $("cl-auto-run-now")?.addEventListener("click", async () => {
+        await runCleanerScan();
+        await runCleanerExecute({ mode: "auto", safe_only: true });
+      });
+      $("cl-sched-freq")?.addEventListener("change", syncScheduleFreqInputs);
+      $("cl-sched-save")?.addEventListener("click", () => saveCleanerConfig("🗓️ Đã lưu Lịch Dọn Rác định kỳ!"));
+      $("cl-sched-run-now")?.addEventListener("click", async () => {
+        const cats = Array.from(document.querySelectorAll("#cl-sched-cats input:checked")).map((cb) => cb.value);
+        await runCleanerScan();
+        await runCleanerExecute({ mode: "scheduled", category_ids: cats, safe_only: true });
+      });
+
+      // Recovery
+      document.querySelectorAll(".cl-rec-preset").forEach((b) => {
+        b.addEventListener("click", () => applyRecoveryTimePreset(b.dataset.recPreset));
+      });
+      $("cl-rec-search")?.addEventListener("click", searchCleanerRecovery);
+      $("cl-rec-drive")?.addEventListener("change", searchCleanerRecovery);
+      $("cl-rec-source")?.addEventListener("change", searchCleanerRecovery);
+      $("cl-rec-q")?.addEventListener("keydown", (e) => { if (e.key === "Enter") searchCleanerRecovery(); });
+      $("cl-rec-restore-sel")?.addEventListener("click", () => restoreCleanerItems(Array.from(clRecSelectedIds), null));
+      $("cl-rec-purge-all")?.addEventListener("click", async () => {
+        if (!confirm("Xóa vĩnh viễn toàn bộ tệp trong Kho Khôi Phục HyperClean? Sau khi xóa vĩnh viễn sẽ không thể khôi phục các tệp này nữa!")) return;
+        const r = await fetch("/api/cleaner/purge-vault", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+        if (r.ok) {
+          const d = await r.json();
+          if (d.status) renderCleanerStatus(d.status);
+          tkToast(`🔥 Đã xóa vĩnh viễn ${d.removed} tệp (${fmtBytes(d.freed_bytes)}) khỏi Kho Khôi Phục.`, "info");
+          searchCleanerRecovery();
+        }
+      });
+    }
+    refreshCleanerStatus();
   }
 
   // Init default QR fields

@@ -30,6 +30,7 @@ from .github_updater import apply_github_update, check_github_update, request_se
 from .manager import DownloadManager
 from .privacy_guard import INTRUDER_DIR, OWNER_VOICE_WAV_FILE, PrivacyGuardManager
 from .sync_manager import SyncManager
+from .system_cleaner import SystemCleanerManager
 from .translator import (
     HAS_VIENEU_TTS,
     STYLE_LABELS,
@@ -103,6 +104,7 @@ async def _no_cache_frontend(request, call_next):
 manager = DownloadManager()
 sync_mgr = SyncManager()
 privacy_guard = PrivacyGuardManager()
+system_cleaner = SystemCleanerManager()
 ws_clients: Set[WebSocket] = set()
 _loop: asyncio.AbstractEventLoop | None = None
 _watch_task: asyncio.Task | None = None
@@ -137,6 +139,7 @@ async def _on_startup() -> None:
 
     _watch_task = asyncio.create_task(sync_mgr.watch_loop(_on_files_changed, interval_sec=2.0))
     await privacy_guard.start_monitor()
+    await system_cleaner.start_scheduler()
 
 
 @app.on_event("shutdown")
@@ -144,6 +147,7 @@ async def _on_shutdown() -> None:
     if _watch_task:
         _watch_task.cancel()
     await privacy_guard.stop_monitor()
+    await system_cleaner.stop_scheduler()
 
 
 @app.get("/api/health")
@@ -865,6 +869,98 @@ async def shortener_export_csv():
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="HyperDM-ShortLinks.csv"'},
     )
+
+
+# --- HyperClean: System & All-App Junk Cleaner + Scheduled/Auto/Selective + Date/Time Data Recovery ---
+@app.get("/api/cleaner/status")
+async def cleaner_status():
+    return system_cleaner.get_status()
+
+
+@app.put("/api/cleaner/config")
+async def cleaner_update_config(payload: dict = Body(...)):
+    try:
+        return system_cleaner.update_config(payload)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/cleaner/scan")
+async def cleaner_scan(payload: dict = Body(default_factory=dict)):
+    loop = asyncio.get_running_loop()
+    try:
+        drives = payload.get("drives") or None
+        include_large = bool(payload.get("include_large_files", True))
+        large_mb = int(payload.get("large_min_mb") or 120)
+        return await loop.run_in_executor(None, system_cleaner.scan_system_sync, drives, include_large, large_mb)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/cleaner/clean")
+async def cleaner_clean(payload: dict = Body(...)):
+    loop = asyncio.get_running_loop()
+    try:
+        return await loop.run_in_executor(
+            None,
+            system_cleaner.clean_items_sync,
+            str(payload.get("mode") or "selective"),
+            payload.get("category_ids") or None,
+            payload.get("app_names") or None,
+            payload.get("item_ids") or None,
+            bool(payload.get("safe_only", False)),
+            payload.get("use_vault"),
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/cleaner/recovery")
+async def cleaner_recovery_search(
+    date_from: Optional[str] = Query(default=None),
+    date_to: Optional[str] = Query(default=None),
+    drive: Optional[str] = Query(default=None),
+    source: str = Query(default="all"),
+    q: str = Query(default=""),
+):
+    loop = asyncio.get_running_loop()
+    try:
+        return await loop.run_in_executor(
+            None,
+            system_cleaner.search_recoverable_items,
+            date_from,
+            date_to,
+            drive,
+            source,
+            q,
+            False,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/cleaner/restore")
+async def cleaner_restore(payload: dict = Body(...)):
+    loop = asyncio.get_running_loop()
+    try:
+        return await loop.run_in_executor(
+            None,
+            system_cleaner.restore_items_sync,
+            payload.get("item_ids") or None,
+            str(payload.get("session_id") or "").strip() or None,
+            str(payload.get("target_dir") or "").strip() or None,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/cleaner/purge-vault")
+async def cleaner_purge_vault(payload: dict = Body(default_factory=dict)):
+    loop = asyncio.get_running_loop()
+    try:
+        return await loop.run_in_executor(None, system_cleaner.purge_vault_sync, payload.get("item_ids") or None)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.post("/api/guard/clear-owner")
