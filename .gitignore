@@ -19,6 +19,7 @@ venv/
 build/
 dist/
 HyperDM_App/
+src-tauri/target/
 *.spec
 
 # Downloaded user media & temporary unpacked extension folders

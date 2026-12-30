@@ -1319,7 +1319,20 @@
           : "Tắt: chỉ chạy khi bạn mở HyperDM thủ công.";
       }
     } catch {}
+    try {
+      const hw = await api("/api/system/hardware");
+      if ($("set-hw-mode")) $("set-hw-mode").value = hw.mode_setting || "auto";
+      if ($("set-hw-info") && hw.specs) {
+        $("set-hw-info").textContent = `Phần cứng máy: ${hw.specs.cpu_cores} luồng CPU • ${hw.specs.ram_total_gb} GB RAM (còn trống ${hw.specs.ram_avail_gb} GB) → Đang chạy: ${hw.profile?.label || hw.active_mode}`;
+      }
+      document.body.classList.toggle("low-spec-mode", !!hw.profile?.ui_low_spec);
+    } catch {}
   });
+
+  // Auto-apply low-spec UI optimizations on startup
+  api("/api/system/hardware").then((hw) => {
+    if (hw?.profile?.ui_low_spec) document.body.classList.add("low-spec-mode");
+  }).catch(() => {});
 
   $("btn-save-settings").addEventListener("click", async () => {
     const payload = {
@@ -1338,6 +1351,13 @@
           method: "POST",
           body: JSON.stringify({ enabled: $("set-autostart").checked, hidden: true }),
         }).catch(() => {});
+      }
+      if ($("set-hw-mode")) {
+        const hw = await api("/api/system/hardware", {
+          method: "POST",
+          body: JSON.stringify({ mode: $("set-hw-mode").value }),
+        }).catch(() => null);
+        if (hw?.profile) document.body.classList.toggle("low-spec-mode", !!hw.profile.ui_low_spec);
       }
       closeModal("modal-settings");
       toast("Đã lưu cài đặt!", "success");

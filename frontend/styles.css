@@ -1045,3 +1045,11 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .guard-ev-body { flex: 1; min-width: 0; }
 .guard-ev-msg { font-size: 12.3px; font-weight: 600; }
 .guard-ev-time { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+/* Low-Spec PC Performance Mode (auto-enabled on <=6GB RAM / low-end GPUs) */
+body.low-spec-mode *, body.low-spec-mode *::before, body.low-spec-mode *::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  transition-duration: 0.05s !important;
+  animation-duration: 0.05s !important;
+}

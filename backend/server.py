@@ -19,6 +19,7 @@ install_fast_network()
 
 from .cache_cleaner import cleanup_old_software_caches
 from .config import APP_NAME, APP_VERSION, BASE_DIR, IS_FROZEN, get_ffmpeg_path
+from .hardware_profile import get_hardware_status, set_hardware_mode
 from .editor import (
     apply_edit,
     compute_hashes,
@@ -49,6 +50,7 @@ from .translator import (
     transcribe_and_translate_audio_chunk,
     translate_batch,
     translate_text,
+    unload_whisper_if_idle,
 )
 from .models import (
     AddDownloadRequest,
@@ -109,6 +111,7 @@ system_cleaner = SystemCleanerManager()
 ws_clients: Set[WebSocket] = set()
 _loop: asyncio.AbstractEventLoop | None = None
 _watch_task: asyncio.Task | None = None
+_ram_task: asyncio.Task | None = None
 _pending_prefill: dict | None = None
 
 
@@ -131,14 +134,23 @@ def _broadcast(message: dict) -> None:
 
 @app.on_event("startup")
 async def _on_startup() -> None:
-    global _loop, _watch_task
+    global _loop, _watch_task, _ram_task
     _loop = asyncio.get_running_loop()
     manager.subscribe(_broadcast)
 
     async def _on_files_changed(scopes: list[str], status: dict) -> None:
         _broadcast({"event": "system_updated", "data": {"scopes": scopes, **status}})
 
+    async def _idle_ram_reaper() -> None:
+        while True:
+            await asyncio.sleep(30.0)
+            try:
+                unload_whisper_if_idle()
+            except Exception:
+                pass
+
     _watch_task = asyncio.create_task(sync_mgr.watch_loop(_on_files_changed, interval_sec=2.0))
+    _ram_task = asyncio.create_task(_idle_ram_reaper())
     await privacy_guard.start_monitor()
     await system_cleaner.start_scheduler()
 
@@ -147,6 +159,8 @@ async def _on_startup() -> None:
 async def _on_shutdown() -> None:
     if _watch_task:
         _watch_task.cancel()
+    if _ram_task:
+        _ram_task.cancel()
     await privacy_guard.stop_monitor()
     await system_cleaner.stop_scheduler()
 
@@ -889,7 +903,21 @@ async def get_system_runtime():
         "standalone_all_in_one": IS_FROZEN,
         "base_dir": str(BASE_DIR),
         "ffmpeg": bool(get_ffmpeg_path()),
+        "hardware": get_hardware_status(),
     }
+
+
+@app.get("/api/system/hardware")
+async def api_get_hardware():
+    return get_hardware_status()
+
+
+@app.post("/api/system/hardware")
+async def api_set_hardware(payload: dict = Body(...)):
+    try:
+        return set_hardware_mode(str(payload.get("mode") or "auto"))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 # --- HyperDM URL Shortener Pro API (UTM + Custom Alias + Seeding Batch + QR + CSV) ---

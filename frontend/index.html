@@ -2466,6 +2466,16 @@
         <label class="checkbox-field"><input type="checkbox" id="set-organize" /><span>Tự động phân loại tệp vào thư mục con theo định dạng (Video / Am_thanh / Trinh_chieu / Van_ban...)</span></label>
         <label class="checkbox-field"><input type="checkbox" id="set-autostart" /><span>🚀 Tự động khởi động ẩn cùng Windows (chạy ngầm khay hệ thống, không bật cửa sổ làm phiền)</span></label>
         <div id="set-autostart-info" style="font-size:11.5px;color:var(--text-muted);margin-top:-4px;padding-left:24px"></div>
+        <label class="field" style="margin-top:8px">
+          <span>⚙️ Chế độ tối ưu phần cứng (Máy yếu ↔ Máy mạnh)</span>
+          <select id="set-hw-mode">
+            <option value="auto">Tự động nhận diện cấu hình máy (Khuyên dùng)</option>
+            <option value="low">🟢 Máy yếu / Tiết kiệm RAM (≤6GB RAM, giảm hiệu ứng, tự xả RAM AI)</option>
+            <option value="balanced">🔵 Máy trung bình / Cân bằng (8–12GB RAM)</option>
+            <option value="high">🟣 Máy mạnh / Tối đa tốc độ (≥16GB RAM, 32 luồng)</option>
+          </select>
+        </label>
+        <div id="set-hw-info" style="font-size:11.5px;color:var(--text-muted);margin-top:-2px"></div>
       </div>
       <div class="modal-footer">
         <button class="btn" data-close="modal-settings">Hủy</button>
@@ -2491,7 +2501,7 @@
   </div>
 
   <div class="toast-container" id="toasts"></div>
-  <script src="/static/app.js?v=2130"></script>
-  <script src="/static/toolkit.js?v=2130"></script>
+  <script src="/static/app.js?v=300"></script>
+  <script src="/static/toolkit.js?v=300"></script>
 </body>
 </html>

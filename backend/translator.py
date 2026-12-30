@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Optional
@@ -54,6 +55,11 @@ WHISPER_MODEL_DIR = DATA_DIR / "whisper_models"
 WHISPER_MODEL_DIR.mkdir(parents=True, exist_ok=True)
 
 try:
+    try:
+        import av as _av_chk  # noqa: F401
+    except ImportError:
+        import types as _types
+        sys.modules["av"] = _types.ModuleType("av")
     from faster_whisper import WhisperModel as _WhisperModel
     HAS_WHISPER_ASR = True
 except Exception:
@@ -1164,23 +1170,63 @@ _WHISPER_HALLUCINATION_RE = re.compile(
 )
 
 
+_WHISPER_LAST_USED_TS: float = 0.0
+_WHISPER_MODEL_NAME: str = ""
+
+
+def unload_whisper_if_idle() -> bool:
+    """Release Whisper model RAM automatically on low/balanced PCs after idle timeout."""
+    global _WHISPER_INSTANCE, _WHISPER_MODEL_NAME
+    if _WHISPER_INSTANCE is None:
+        return False
+    try:
+        from .hardware_profile import get_active_profile
+        prof = get_active_profile()
+    except Exception:
+        return False
+    if not prof.get("lazy_ai_unload", True):
+        return False
+    idle_limit = float(prof.get("whisper_idle_unload_sec") or 180)
+    if (time.time() - _WHISPER_LAST_USED_TS) < idle_limit:
+        return False
+    with _WHISPER_LOCK:
+        if _WHISPER_INSTANCE is not None and (time.time() - _WHISPER_LAST_USED_TS) >= idle_limit:
+            _WHISPER_INSTANCE = None
+            _WHISPER_MODEL_NAME = ""
+            import gc
+            gc.collect()
+            return True
+    return False
+
+
 def _get_whisper_model():
-    global _WHISPER_INSTANCE
+    global _WHISPER_INSTANCE, _WHISPER_LAST_USED_TS, _WHISPER_MODEL_NAME
     if not HAS_WHISPER_ASR or _WhisperModel is None:
         raise RuntimeError("Chưa cài đặt bộ nhận diện giọng nói faster-whisper.")
+    _WHISPER_LAST_USED_TS = time.time()
+    try:
+        from .hardware_profile import get_active_profile
+        prof = get_active_profile()
+        target_model = str(prof.get("whisper_model") or "base")
+        threads = int(prof.get("whisper_threads") or max(2, min(8, os.cpu_count() or 4)))
+        workers = 1 if prof.get("id") == "low" else 2
+    except Exception:
+        target_model = "base"
+        threads = max(4, min(12, os.cpu_count() or 4))
+        workers = 2
+
     with _WHISPER_LOCK:
-        if _WHISPER_INSTANCE is None:
-            threads = max(4, min(12, os.cpu_count() or 4))
-            # Prefer higher-accuracy multilingual `base` INT8 with multi-core CPU SIMD!
+        if _WHISPER_INSTANCE is None or (_WHISPER_MODEL_NAME and _WHISPER_MODEL_NAME != target_model):
             try:
                 _WHISPER_INSTANCE = _WhisperModel(
-                    "base",
+                    target_model,
                     device="cpu",
                     compute_type="int8",
                     cpu_threads=threads,
-                    num_workers=2,
+                    num_workers=workers,
                     download_root=str(WHISPER_MODEL_DIR),
                 )
+                _WHISPER_MODEL_NAME = target_model
             except Exception:
                 _WHISPER_INSTANCE = _WhisperModel(
                     "tiny",
@@ -1189,6 +1235,8 @@ def _get_whisper_model():
                     cpu_threads=threads,
                     download_root=str(WHISPER_MODEL_DIR),
                 )
+                _WHISPER_MODEL_NAME = "tiny"
+        _WHISPER_LAST_USED_TS = time.time()
         return _WHISPER_INSTANCE
 
 

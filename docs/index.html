@@ -216,7 +216,7 @@
       <div class="brand-icon">⚡</div>
       <div>
         <div class="brand-title">HyperDM <span style="color:#38bdf8">App</span></div>
-        <div class="brand-sub" id="app-ver-lbl">v2.15.1 • Online + All-in-One</div>
+        <div class="brand-sub" id="app-ver-lbl">v3.0.0 • Rust/Tauri + Online</div>
       </div>
     </div>
 
@@ -630,7 +630,7 @@
 
   <script>
     const $ = (id) => document.getElementById(id);
-    const APP_VER = "2.15.1";
+    const APP_VER = "3.0.0";
     const GH_API = "https://api.github.com/repos/longcode2007/HyperDM/commits/main";
     const GH_RELEASE_API = "https://api.github.com/repos/longcode2007/HyperDM/releases/latest";
     const SRV_KEY = "hyperdm_online_api_base_v1";
@@ -738,14 +738,16 @@
         const r2 = await fetch(GH_RELEASE_API, { headers: { Accept: "application/vnd.github+json" }, cache: "no-cache" });
         if (r2.ok) {
           const rel = await r2.json();
-          const winAsset = (rel.assets || []).find((a) => /AllInOne.*\.zip$|\.exe$/i.test(a.name || ""));
+          const tauriAsset = (rel.assets || []).find((a) => /Setup.*\.exe$|Tauri.*\.exe$/i.test(a.name || ""));
+          const winAsset = tauriAsset || (rel.assets || []).find((a) => /AllInOne.*\.zip$|\.exe$/i.test(a.name || ""));
           if (winAsset && winAsset.browser_download_url) {
-            const mb = (winAsset.size / (1024 * 1024)).toFixed(0);
-            const txt = `💻 Tải App Windows ${rel.tag_name} (${mb} MB)`;
+            const mb = (winAsset.size / (1024 * 1024)).toFixed(1);
+            const tagName = tauriAsset ? "App Rust/Tauri" : "App Windows";
+            const txt = `💻 Tải ${tagName} ${rel.tag_name} (${mb} MB)`;
             [$("btn-dl-win-app"), $("btn-dl-win-app-2")].forEach((el) => {
               if (el) { el.href = winAsset.browser_download_url; el.textContent = txt; }
             });
-            parts.push(`Windows All-in-One ${rel.tag_name} (${mb} MB) từ GitHub Releases`);
+            parts.push(`${tagName} ${rel.tag_name} (${mb} MB) từ GitHub Releases`);
           }
         }
       } catch {}
