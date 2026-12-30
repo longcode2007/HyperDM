@@ -527,7 +527,33 @@ class StickyNotesManager:
             else:
                 cmd = [sys.executable, str(script), str(WIDGET_STATE_FILE), str(WIDGET_ACTION_FILE)]
                 cwd = str(BASE_DIR)
-            self._widget_proc = subprocess.Popen(cmd, cwd=cwd, creationflags=flags)
+            log_file = NOTES_DIR / "widget_stderr.log"
+            try:
+                log_fh = open(log_file, "wb")
+            except Exception:
+                log_fh = subprocess.DEVNULL
+            self._widget_proc = subprocess.Popen(
+                cmd,
+                cwd=cwd,
+                stdout=subprocess.DEVNULL,
+                stderr=log_fh,
+                creationflags=flags,
+            )
+            # Brief health check so startup crashes are immediately reported instead of silent failure
+            time.sleep(0.55)
+            rc = self._widget_proc.poll()
+            if rc is not None:
+                self._widget_proc = None
+                err_tail = ""
+                try:
+                    err_tail = log_file.read_text(encoding="utf-8", errors="ignore").strip().splitlines()[-1]
+                except Exception:
+                    pass
+                return {
+                    "ok": False,
+                    "widget_running": False,
+                    "message": f"⚠️ Không mở được Bảng Giấy Note Desktop (mã {rc}): {err_tail or 'Vui lòng kiểm tra PyQt6.'}",
+                }
             return {"ok": True, "widget_running": True, "message": "📌 Đã mở Bảng Giấy Note trực tiếp trên màn hình máy tính!"}
 
     def close_desktop_widget(self) -> dict[str, Any]:

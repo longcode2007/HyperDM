@@ -205,7 +205,7 @@
     document.querySelectorAll(".toolkit-nav-item").forEach((b) => {
       b.classList.toggle("active", b.dataset.toolkitTab === tab);
     });
-    ["remove-ai", "qr", "compress", "guard", "translate", "shortener", "cleaner"].forEach((t) => {
+    ["remove-ai", "qr", "compress", "guard", "translate", "shortener", "cleaner", "notes"].forEach((t) => {
       $(`tk-pane-${t}`)?.classList.toggle("hidden", t !== tab);
     });
     if (tab === "qr") {

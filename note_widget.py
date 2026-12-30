@@ -53,16 +53,19 @@ class DesktopStickyNoteBoard(QWidget):
         self._last_tasks_sig = ""
         self._expanded_height = 540
 
+        self.setWindowTitle("HyperNote — Giấy Note HyperDM")
         self._apply_window_flags(True)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.setFixedWidth(345)
-        self.resize(345, self._expanded_height)
+        self.setFixedWidth(350)
+        self.resize(350, self._expanded_height)
 
         # Position cleanly near top-right corner of primary screen
         screen = QGuiApplication.primaryScreen()
         if screen:
             avail = screen.availableGeometry()
-            self.move(avail.right() - 365, avail.top() + 28)
+            x = max(avail.left() + 12, avail.right() - 370)
+            y = max(avail.top() + 12, avail.top() + 28)
+            self.move(x, y)
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(6, 6, 6, 6)
@@ -86,7 +89,7 @@ class DesktopStickyNoteBoard(QWidget):
         hdr = QHBoxLayout()
         hdr.setSpacing(6)
         self.title_lbl = QLabel("📝 Giấy Note HyperDM")
-        self.title_lbl.setFont(QFont("Segoe UI", 10.5, QFont.Weight.Bold))
+        self.title_lbl.setFont(QFont("Segoe UI", 11, QFont.Weight.Bold))
         self.title_lbl.setStyleSheet("color: #fef08a;")
         hdr.addWidget(self.title_lbl, 1)
 
@@ -384,11 +387,23 @@ def main() -> int:
         state_file = Path(sys.argv[1])
         action_file = Path(sys.argv[2])
 
-    app = QApplication(sys.argv)
-    app.setApplicationName("HyperNote")
-    w = DesktopStickyNoteBoard(state_file, action_file)
-    w.show()
-    return app.exec()
+    try:
+        app = QApplication(sys.argv)
+        app.setApplicationName("HyperNote")
+        w = DesktopStickyNoteBoard(state_file, action_file)
+        w.show()
+        w.raise_()
+        w.activateWindow()
+        return app.exec()
+    except Exception:
+        import traceback
+        try:
+            err_log = Path.home() / ".hyperdm" / "sticky_notes" / "widget_error.log"
+            err_log.parent.mkdir(parents=True, exist_ok=True)
+            err_log.write_text(traceback.format_exc(), encoding="utf-8")
+        except Exception:
+            pass
+        raise
 
 
 if __name__ == "__main__":
