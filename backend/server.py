@@ -779,7 +779,9 @@ async def guard_enroll_voice(payload: dict = Body(default_factory=dict)):
     loop = asyncio.get_running_loop()
     try:
         append = bool(payload.get("append", False))
-        return await loop.run_in_executor(None, privacy_guard.enroll_owner_voice_sync, append)
+        audio_b64 = str(payload.get("audio_b64") or "").strip()
+        wav_bytes = decode_data_url_or_b64(audio_b64) if audio_b64 else None
+        return await loop.run_in_executor(None, privacy_guard.enroll_owner_voice_sync, append, wav_bytes)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -797,10 +799,72 @@ async def guard_voice_sample():
 
 
 @app.post("/api/guard/test-voice")
-async def guard_test_voice():
+async def guard_test_voice(payload: dict = Body(default_factory=dict)):
     loop = asyncio.get_running_loop()
     try:
-        return await loop.run_in_executor(None, privacy_guard.test_voice_unlock_sync)
+        audio_b64 = str(payload.get("audio_b64") or "").strip()
+        wav_bytes = decode_data_url_or_b64(audio_b64) if audio_b64 else None
+        return await loop.run_in_executor(None, privacy_guard.test_voice_unlock_sync, wav_bytes)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+# --- Windows Auto-Start Hidden in System Tray API ---
+def _get_windows_autostart_info() -> dict:
+    if sys.platform != "win32":
+        return {"supported": False, "enabled": False, "hidden": True, "command": ""}
+    import winreg
+    reg_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, reg_path, 0, winreg.KEY_READ) as key:
+            val, _ = winreg.QueryValueEx(key, "HyperDM")
+            val_s = str(val or "")
+            return {
+                "supported": True,
+                "enabled": bool(val_s),
+                "hidden": ("--hidden" in val_s or "--minimized" in val_s or "--tray" in val_s),
+                "command": val_s,
+            }
+    except Exception:
+        return {"supported": True, "enabled": False, "hidden": True, "command": ""}
+
+
+def _set_windows_autostart(enabled: bool, hidden: bool = True) -> dict:
+    if sys.platform != "win32":
+        return {"supported": False, "enabled": False, "hidden": hidden, "command": ""}
+    import winreg
+    reg_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
+    exe_path = BASE_DIR / "HyperDM.exe"
+    tray_script = BASE_DIR / "hyperdm_tray.py"
+    flag = " --hidden" if hidden else ""
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, reg_path, 0, winreg.KEY_SET_VALUE) as key:
+        if enabled:
+            if exe_path.is_file():
+                cmd = f'"{exe_path}"{flag}'
+            else:
+                pyw = Path(sys.executable).with_name("pythonw.exe")
+                py_bin = str(pyw) if pyw.is_file() else sys.executable
+                cmd = f'"{py_bin}" "{tray_script}"{flag}'
+            winreg.SetValueEx(key, "HyperDM", 0, winreg.REG_SZ, cmd)
+        else:
+            try:
+                winreg.DeleteValue(key, "HyperDM")
+            except FileNotFoundError:
+                pass
+    return _get_windows_autostart_info()
+
+
+@app.get("/api/system/autostart")
+async def get_system_autostart():
+    return _get_windows_autostart_info()
+
+
+@app.post("/api/system/autostart")
+async def set_system_autostart(payload: dict = Body(...)):
+    try:
+        enabled = bool(payload.get("enabled", True))
+        hidden = bool(payload.get("hidden", True))
+        return _set_windows_autostart(enabled=enabled, hidden=hidden)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 

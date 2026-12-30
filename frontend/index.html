@@ -1042,6 +1042,31 @@
                     <button class="btn" id="guard-voice-save" type="button" style="padding:6px 10px">Lưu</button>
                   </div>
                 </label>
+                <div class="grid-2">
+                  <label class="field">
+                    <span>Chọn thiết bị Micro</span>
+                    <select id="guard-mic-select">
+                      <option value="-1">Mặc định Windows (Tự động)</option>
+                    </select>
+                  </label>
+                  <label class="field">
+                    <span>Độ chặt khớp chất giọng</span>
+                    <select id="guard-voice-thresh">
+                      <option value="0.72">Thoải mái (72%)</option>
+                      <option value="0.78" selected>Cân bằng (78%)</option>
+                      <option value="0.86">Nghiêm ngặt (86%)</option>
+                    </select>
+                  </label>
+                </div>
+                <div id="guard-mic-meter-wrap" class="hidden" style="padding:8px 10px;border-radius:8px;background:#07111e;border:1px solid #1d4ed8">
+                  <div style="display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:5px">
+                    <span id="guard-mic-meter-txt" style="color:#38bdf8;font-weight:700">🎙️ Đang thu âm Micro...</span>
+                    <span id="guard-mic-meter-db" style="color:#94a3b8">0%</span>
+                  </div>
+                  <div style="height:8px;border-radius:999px;background:#1e293b;overflow:hidden">
+                    <div id="guard-mic-meter-bar" style="height:100%;width:4%;background:linear-gradient(90deg,#22c55e,#38bdf8,#f59e0b);transition:width 60ms linear"></div>
+                  </div>
+                </div>
                 <div id="guard-voice-profile-box" style="padding:8px 10px;border-radius:8px;background:#0b101a;border:1px solid #243249;font-size:11.8px;line-height:1.5">
                   <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
                     <strong style="color:#38bdf8" id="guard-voice-status-lbl">Chưa thu âm giọng mẫu chủ máy</strong>
@@ -2439,6 +2464,8 @@
         <label class="field"><span>Giới hạn tốc độ (KB/s — nhập 0 để không giới hạn)</span><input type="number" id="set-limit" min="0" step="100" /></label>
         <label class="checkbox-field"><input type="checkbox" id="set-social" /><span>Tự động nhận diện link video mạng xã hội</span></label>
         <label class="checkbox-field"><input type="checkbox" id="set-organize" /><span>Tự động phân loại tệp vào thư mục con theo định dạng (Video / Am_thanh / Trinh_chieu / Van_ban...)</span></label>
+        <label class="checkbox-field"><input type="checkbox" id="set-autostart" /><span>🚀 Tự động khởi động ẩn cùng Windows (chạy ngầm khay hệ thống, không bật cửa sổ làm phiền)</span></label>
+        <div id="set-autostart-info" style="font-size:11.5px;color:var(--text-muted);margin-top:-4px;padding-left:24px"></div>
       </div>
       <div class="modal-footer">
         <button class="btn" data-close="modal-settings">Hủy</button>
@@ -2464,7 +2491,7 @@
   </div>
 
   <div class="toast-container" id="toasts"></div>
-  <script src="/static/app.js?v=270"></script>
-  <script src="/static/toolkit.js?v=270"></script>
+  <script src="/static/app.js?v=2130"></script>
+  <script src="/static/toolkit.js?v=2130"></script>
 </body>
 </html>

@@ -1368,6 +1368,15 @@
       $("guard-unlock-input").checked = !!c.unlock_on_input;
       if ($("guard-voice-on")) $("guard-voice-on").checked = c.voice_unlock_enabled !== false;
       if ($("guard-voice-strict")) $("guard-voice-strict").checked = c.voice_require_speaker !== false;
+      if ($("guard-voice-thresh")) $("guard-voice-thresh").value = String(c.voice_threshold ?? 0.78);
+      if ($("guard-mic-select") && Array.isArray(data.mic_devices)) {
+        const sel = $("guard-mic-select");
+        const curVal = String(c.mic_index ?? -1);
+        sel.innerHTML = data.mic_devices
+          .map((d) => `<option value="${d.index}">${esc(d.name)}</option>`)
+          .join("");
+        sel.value = curVal;
+      }
       if ($("guard-voice-q") && document.activeElement !== $("guard-voice-q")) {
         $("guard-voice-q").value = c.voice_question || "Hãy đọc câu mật mã bí mật bằng giọng của bạn";
       }
@@ -1521,6 +1530,8 @@
       unlock_on_input: $("guard-unlock-input").checked,
       voice_unlock_enabled: $("guard-voice-on") ? $("guard-voice-on").checked : true,
       voice_require_speaker: $("guard-voice-strict") ? $("guard-voice-strict").checked : true,
+      voice_threshold: $("guard-voice-thresh") ? (Number($("guard-voice-thresh").value) || 0.78) : 0.78,
+      mic_index: $("guard-mic-select") ? Number($("guard-mic-select").value) : -1,
       voice_question: ($("guard-voice-q")?.value || "").trim() || "Hãy đọc câu mật mã bí mật bằng giọng của bạn",
     };
     try {
@@ -1545,8 +1556,127 @@
     "guard-enabled", "guard-idle-sec", "guard-cam-min", "guard-threshold",
     "guard-cam-on", "guard-night-glow", "guard-liveness-3d", "guard-auto-unlock", "guard-red-alert", "guard-sound-alarm",
     "guard-precheck", "guard-precheck-sec", "guard-pause-media", "guard-capture", "guard-unlock-input",
-    "guard-voice-on", "guard-voice-strict",
+    "guard-voice-on", "guard-voice-strict", "guard-voice-thresh", "guard-mic-select",
   ].forEach((id) => $(id)?.addEventListener("change", () => saveGuardConfig()));
+
+  // Encode Float32 mono PCM array -> 16kHz 16-bit PCM WAV base64 (with WebRTC AGC + Noise Suppression!)
+  function encodeFloat32ToWavBase64(samples, inputRate) {
+    const targetRate = 16000;
+    let mono = samples;
+    if (inputRate !== targetRate && samples.length > 0) {
+      const ratio = inputRate / targetRate;
+      const newLen = Math.max(1, Math.round(samples.length / ratio));
+      const resampled = new Float32Array(newLen);
+      for (let i = 0; i < newLen; i++) {
+        const srcIdx = i * ratio;
+        const i0 = Math.floor(srcIdx);
+        const i1 = Math.min(samples.length - 1, i0 + 1);
+        const frac = srcIdx - i0;
+        resampled[i] = samples[i0] * (1 - frac) + samples[i1] * frac;
+      }
+      mono = resampled;
+    }
+    const buf = new ArrayBuffer(44 + mono.length * 2);
+    const view = new DataView(buf);
+    const writeStr = (off, s) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); };
+    writeStr(0, "RIFF");
+    view.setUint32(4, 36 + mono.length * 2, true);
+    writeStr(8, "WAVE");
+    writeStr(12, "fmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, targetRate, true);
+    view.setUint32(28, targetRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, "data");
+    view.setUint32(40, mono.length * 2, true);
+    let offset = 44;
+    for (let i = 0; i < mono.length; i++) {
+      const s = Math.max(-1, Math.min(1, mono[i]));
+      view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+      offset += 2;
+    }
+    const bytes = new Uint8Array(buf);
+    let bin = "";
+    const step = 0x8000;
+    for (let i = 0; i < bytes.length; i += step) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+    }
+    return btoa(bin);
+  }
+
+  async function captureBrowserMicWav(durationSec = 4.0) {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return null;
+    const meterWrap = $("guard-mic-meter-wrap");
+    const meterBar = $("guard-mic-meter-bar");
+    const meterTxt = $("guard-mic-meter-txt");
+    const meterDb = $("guard-mic-meter-db");
+    let stream = null;
+    let ctx = null;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+          channelCount: 1,
+        },
+      });
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      ctx = new AudioCtx();
+      const src = ctx.createMediaStreamSource(stream);
+      const proc = ctx.createScriptProcessor(4096, 1, 1);
+      const chunks = [];
+      let totalLen = 0;
+      const tStart = performance.now();
+      const durMs = durationSec * 1000;
+
+      if (meterWrap) meterWrap.classList.remove("hidden");
+      return await new Promise((resolve) => {
+        let finished = false;
+        const finish = () => {
+          if (finished) return;
+          finished = true;
+          try { proc.disconnect(); src.disconnect(); } catch {}
+          try { stream.getTracks().forEach((t) => t.stop()); } catch {}
+          const sr = ctx.sampleRate || 48000;
+          try { ctx.close(); } catch {}
+          if (meterWrap) meterWrap.classList.add("hidden");
+          const merged = new Float32Array(totalLen);
+          let pos = 0;
+          for (const c of chunks) { merged.set(c, pos); pos += c.length; }
+          resolve(totalLen > 1600 ? encodeFloat32ToWavBase64(merged, sr) : null);
+        };
+        proc.onaudioprocess = (ev) => {
+          if (finished) return;
+          const inp = ev.inputBuffer.getChannelData(0);
+          const copy = new Float32Array(inp.length);
+          copy.set(inp);
+          chunks.push(copy);
+          totalLen += copy.length;
+          let sumSq = 0;
+          for (let i = 0; i < copy.length; i++) sumSq += copy[i] * copy[i];
+          const rms = Math.sqrt(sumSq / copy.length);
+          const pct = Math.min(100, Math.max(4, Math.round(rms * 420)));
+          const rem = Math.max(0, (durMs - (performance.now() - tStart)) / 1000);
+          if (meterBar) meterBar.style.width = `${pct}%`;
+          if (meterTxt) meterTxt.textContent = `🔴 Đang thu Micro WebRTC (còn ${rem.toFixed(1)}s) — Nói rõ câu mật mã!`;
+          if (meterDb) meterDb.textContent = `${pct}%`;
+          if (performance.now() - tStart >= durMs) finish();
+        };
+        src.connect(proc);
+        proc.connect(ctx.destination);
+        setTimeout(finish, durMs + 450);
+      });
+    } catch {
+      if (meterWrap) meterWrap.classList.add("hidden");
+      try { stream?.getTracks().forEach((t) => t.stop()); } catch {}
+      try { ctx?.close(); } catch {}
+      return null;
+    }
+  }
 
   $("guard-voice-save")?.addEventListener("click", () => saveGuardConfig("✅ Đã lưu câu hỏi nhắc mở khóa giọng nói!"));
   async function runEnrollVoice(append = false) {
@@ -1557,19 +1687,22 @@
       btn.disabled = true;
       btn.textContent = "🔴 Đang thu Micro (4s)... NÓI NGAY!";
     }
-    if (out) out.innerHTML = `<span style="color:#38bdf8;font-weight:700">🎙️ Đang thu âm Micro 4 giây — Hãy đọc to, rõ câu mật mã bằng giọng của bạn...</span>`;
+    if (out) out.innerHTML = `<span style="color:#38bdf8;font-weight:700">🎙️ Đang thu âm Micro 4 giây (tự lọc ồn & khuếch đại AGC) — Hãy đọc to, rõ câu mật mã!</span>`;
     tkToast("🔴 Đang thu âm Micro 4 giây — đọc câu mật mã ngay!", "info");
     try {
+      const audioB64 = await captureBrowserMicWav(4.0);
+      if (btn) btn.textContent = "⏳ Đang phân tích sinh trắc giọng & nhận diện chữ...";
       const r = await fetch("/api/guard/enroll-voice", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ append }),
+        body: JSON.stringify({ append, audio_b64: audioB64 || "" }),
       });
       const d = await r.json();
       if (!r.ok) throw new Error(d.detail || "Không thu âm được giọng mẫu");
       if (d.status) renderGuardStatus(d.status, false);
+      const srcTag = d.source === "browser_webrtc" ? "WebRTC lọc ồn" : `WinMM + AGC ${d.gain_applied || 1}x`;
       if (out) {
-        out.innerHTML = `<span style="color:#34d399;font-weight:700">✅ Đã lưu sinh trắc giọng chủ máy (${d.samples} mẫu · F0≈${d.f0_hz}Hz) • Câu đã nhận: "${esc(d.saved_phrase)}"</span>`;
+        out.innerHTML = `<span style="color:#34d399;font-weight:700">✅ Đã lưu sinh trắc giọng chủ máy (${d.samples} mẫu · F0≈${d.f0_hz}Hz · ${srcTag}) • Câu đã nhận: "${esc(d.saved_phrase)}"</span>`;
       }
       tkToast(`✅ Đã thu mẫu giọng chủ máy ("${d.saved_phrase}")!`, "success");
     } catch (err) {
@@ -1604,9 +1737,15 @@
     const out = $("guard-voice-test-res");
     btn.disabled = true;
     btn.textContent = "🎙️ Đang nghe Micro (4s)... Hãy đọc câu mật mã!";
-    if (out) out.innerHTML = `<span style="color:#38bdf8">🎙️ Đang thu âm 4 giây để kiểm tra CHẤT GIỌNG + CÂU ĐỌC...</span>`;
+    if (out) out.innerHTML = `<span style="color:#38bdf8">🎙️ Đang thu âm 4 giây (tự lọc ồn & AGC) để kiểm tra CHẤT GIỌNG + CÂU ĐỌC...</span>`;
     try {
-      const r = await fetch("/api/guard/test-voice", { method: "POST" });
+      const audioB64 = await captureBrowserMicWav(4.0);
+      btn.textContent = "⏳ Đang đối chiếu sinh trắc giọng nói...";
+      const r = await fetch("/api/guard/test-voice", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ audio_b64: audioB64 || "" }),
+      });
       const d = await r.json();
       if (!r.ok) throw new Error(d.detail || "Không thu được Micro");
       const vTxt = d.voice_similarity !== null && d.voice_similarity !== undefined

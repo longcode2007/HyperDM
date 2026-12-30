@@ -73,7 +73,8 @@ DEFAULT_GUARD_CONFIG: dict[str, Any] = {
     "voice_question": "Hãy đọc câu mật mã bí mật bằng giọng của bạn",
     "voice_answer": "",
     "voice_require_speaker": True,
-    "voice_threshold": 0.74,
+    "voice_threshold": 0.78,
+    "mic_index": -1,
     "threshold": 0.72,
     "camera_index": 0,
 }
@@ -461,19 +462,56 @@ class _WAVEHDR(ctypes.Structure):
     ]
 
 
-def record_mic_wav_bytes(duration_sec: float = 3.8, sample_rate: int = 16000) -> bytes:
-    """Record 16kHz 16-bit mono PCM WAV directly from Windows default microphone (zero external deps)."""
+class _WAVEINCAPSW(ctypes.Structure):
+    _fields_ = [
+        ("wMid", wintypes.WORD),
+        ("wPid", wintypes.WORD),
+        ("vDriverVersion", wintypes.UINT),
+        ("szPname", wintypes.WCHAR * 32),
+        ("dwFormats", wintypes.DWORD),
+        ("wChannels", wintypes.WORD),
+        ("wReserved1", wintypes.WORD),
+    ]
+
+
+def list_mic_devices() -> list[dict[str, Any]]:
+    """List Windows audio input microphones via winmm.dll (zero external dependencies)."""
+    devices: list[dict[str, Any]] = [{"index": -1, "name": "Mặc định Windows (Tự động)"}]
+    if sys.platform != "win32":
+        return devices
+    try:
+        winmm = ctypes.windll.winmm
+        count = int(winmm.waveInGetNumDevs())
+        for idx in range(count):
+            caps = _WAVEINCAPSW()
+            if winmm.waveInGetDevCapsW(idx, ctypes.byref(caps), ctypes.sizeof(caps)) == 0:
+                name = (caps.szPname or f"Microphone #{idx + 1}").strip()
+                devices.append({"index": idx, "name": name, "channels": int(caps.wChannels or 1)})
+            else:
+                devices.append({"index": idx, "name": f"Microphone #{idx + 1}", "channels": 1})
+    except Exception:
+        pass
+    return devices
+
+
+def record_mic_wav_bytes(duration_sec: float = 3.8, sample_rate: int = 16000, mic_index: int = -1) -> bytes:
+    """Record 16kHz 16-bit mono PCM WAV directly from Windows microphone (zero external deps)."""
     if sys.platform != "win32":
         raise RuntimeError("Thu âm Micro trực tiếp hiện chỉ hỗ trợ Windows.")
     winmm = ctypes.windll.winmm
-    if winmm.waveInGetNumDevs() <= 0:
+    num_devs = int(winmm.waveInGetNumDevs())
+    if num_devs <= 0:
         raise RuntimeError("Không tìm thấy Micro trên máy tính.")
 
+    dev_id = 0xFFFFFFFF if (mic_index is None or int(mic_index) < 0 or int(mic_index) >= num_devs) else int(mic_index)
     dur = max(1.0, min(8.0, float(duration_sec)))
     buf_len = int(sample_rate * 2 * dur)
     wfx = _WAVEFORMATEX(1, 1, sample_rate, sample_rate * 2, 2, 16, 0)
     hwi = ctypes.c_void_p()
-    rc = winmm.waveInOpen(ctypes.byref(hwi), 0xFFFFFFFF, ctypes.byref(wfx), 0, 0, 0)
+    rc = winmm.waveInOpen(ctypes.byref(hwi), dev_id, ctypes.byref(wfx), 0, 0, 0)
+    if rc != 0 and dev_id != 0xFFFFFFFF:
+        # Fallback to Windows default mapper if selected index fails
+        rc = winmm.waveInOpen(ctypes.byref(hwi), 0xFFFFFFFF, ctypes.byref(wfx), 0, 0, 0)
     if rc != 0 or not hwi.value:
         raise RuntimeError(f"Không mở được Micro (mã winmm {rc}). Hãy kiểm tra quyền Microphone Windows.")
 
@@ -486,10 +524,10 @@ def record_mic_wav_bytes(duration_sec: float = 3.8, sample_rate: int = 16000) ->
         winmm.waveInAddBuffer(hwi, ctypes.byref(hdr), ctypes.sizeof(hdr))
         winmm.waveInStart(hwi)
         t0 = time.time()
-        while (time.time() - t0) < dur + 0.2:
+        while (time.time() - t0) < dur + 0.25:
             if hdr.dwBytesRecorded >= buf_len:
                 break
-            time.sleep(0.06)
+            time.sleep(0.05)
         winmm.waveInStop(hwi)
         winmm.waveInUnprepareHeader(hwi, ctypes.byref(hdr), ctypes.sizeof(hdr))
     finally:
@@ -507,6 +545,101 @@ def record_mic_wav_bytes(duration_sec: float = 3.8, sample_rate: int = 16000) ->
         wf.setframerate(sample_rate)
         wf.writeframes(pcm)
     return bio.getvalue()
+
+
+def _decode_wav_to_16k_mono(wav_bytes: bytes) -> tuple[np.ndarray, int]:
+    """Decode any 16-bit PCM WAV (mono/stereo, any sample rate) into 16kHz mono float32 in [-1, 1]."""
+    with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
+        sr = int(wf.getframerate() or 16000)
+        ch = int(wf.getnchannels() or 1)
+        sw = int(wf.getsampwidth() or 2)
+        raw = wf.readframes(wf.getnframes())
+    if sw != 2:
+        raise RuntimeError("Định dạng WAV không phải PCM 16-bit.")
+    pcm = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+    if ch > 1:
+        pcm = pcm[: (pcm.size // ch) * ch].reshape(-1, ch).mean(axis=1)
+    if sr != 16000 and pcm.size > 16:
+        new_len = max(1, int(round(pcm.size * 16000.0 / float(sr))))
+        xp = np.linspace(0.0, 1.0, pcm.size, dtype=np.float32)
+        x = np.linspace(0.0, 1.0, new_len, dtype=np.float32)
+        pcm = np.interp(x, xp, pcm).astype(np.float32)
+        sr = 16000
+    return pcm, sr
+
+
+def _pcm_to_wav_bytes(pcm: np.ndarray, sr: int = 16000) -> bytes:
+    clipped = np.clip(pcm, -0.99, 0.99)
+    int16 = (clipped * 32767.0).astype(np.int16)
+    bio = io.BytesIO()
+    with wave.open(bio, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(int16.tobytes())
+    return bio.getvalue()
+
+
+def _preprocess_mic_pcm(pcm: np.ndarray, sr: int = 16000) -> tuple[np.ndarray, dict[str, Any]]:
+    """
+    Studio-grade Microphone Preprocessor for Windows Realtek / quiet laptop mics:
+    1) DC offset removal + 85Hz 2nd-order Butterworth High-Pass Filter (removes fan rumble & 50/60Hz AC hum)
+    2) Adaptive noise-floor & SNR measurement
+    3) Automatic Gain Control (AGC up to 28x) with gentle tanh soft-limiting so quiet mics become loud & clear!
+    """
+    if pcm.size < int(sr * 0.25):
+        return pcm, {"raw_peak_rms": 0.0, "raw_peak": 0.0, "snr_db": 0.0, "gain": 1.0, "noise_floor": 0.0}
+
+    x = pcm.astype(np.float32) - float(np.mean(pcm))
+    # 85Hz High-Pass Butterworth filter removes laptop fan / desk bump / power hum
+    try:
+        from scipy.signal import butter, filtfilt
+
+        b, a = butter(2, 85.0 / (sr * 0.5), btype="highpass")
+        if x.size > 32:
+            x = filtfilt(b, a, x).astype(np.float32)
+    except Exception:
+        pass
+
+    # Measure raw frame RMS & noise floor before AGC
+    win = max(160, int(sr * 0.025))
+    hop = max(80, int(sr * 0.010))
+    n_fr = 1 + max(0, (x.size - win) // hop)
+    if n_fr >= 4:
+        idx = np.arange(win)[None, :] + np.arange(n_fr)[:, None] * hop
+        fr_rms = np.sqrt(np.mean(x[idx] ** 2, axis=1) + 1e-12)
+        raw_peak_rms = float(np.percentile(fr_rms, 97))
+        noise_floor = float(np.percentile(fr_rms, 15))
+    else:
+        raw_peak_rms = float(np.sqrt(np.mean(x ** 2) + 1e-12))
+        noise_floor = raw_peak_rms * 0.5
+
+    raw_peak = float(np.max(np.abs(x)))
+    snr_db = float(20.0 * np.log10(max(raw_peak_rms, 1e-6) / max(noise_floor, 1e-6)))
+
+    # Adaptive AGC: lift quiet laptop mics (e.g. peak=0.008 -> 0.22..0.72) without clipping
+    gain = 1.0
+    if raw_peak > 1e-4:
+        target_peak = 0.78 if snr_db >= 4.0 else 0.55
+        gain = min(28.0, max(1.0, target_peak / max(raw_peak, 1e-4)))
+        if gain > 1.05:
+            x = np.tanh(x * gain * 1.15) / np.tanh(1.15)
+
+    # Gentle spectral-floor gate ONLY on pure silence frames when SNR is clean
+    if n_fr >= 6 and snr_db >= 6.0:
+        norm_noise = noise_floor * gain
+        env = np.abs(x)
+        # Keep everything comfortably above noise floor untouched; attenuate deep floor by 50%
+        quiet_mask = env < (norm_noise * 1.35)
+        x = np.where(quiet_mask, x * 0.55, x).astype(np.float32)
+
+    return x.astype(np.float32), {
+        "raw_peak_rms": round(raw_peak_rms, 5),
+        "raw_peak": round(raw_peak, 5),
+        "snr_db": round(snr_db, 1),
+        "gain": round(gain, 2),
+        "noise_floor": round(noise_floor, 5),
+    }
 
 
 _VN_DIGIT_WORDS = {
@@ -572,41 +705,76 @@ def match_voice_passphrase(spoken: str, expected_answer: str, expected_pin: str 
             return True, 1.0
         r1 = difflib.SequenceMatcher(None, s_acc, e_acc).ratio()
         r2 = difflib.SequenceMatcher(None, s_raw, e_raw).ratio()
-        score = max(r1, r2)
+        # Word-level overlap handles minor Whisper accent/spacing variations on Vietnamese speech
+        s_words = set(s_raw.split())
+        e_words = set(e_raw.split())
+        word_ov = (len(s_words & e_words) / float(max(1, len(e_words)))) if e_words else 0.0
+        score = max(r1, r2, word_ov * 0.92 if len(e_words) >= 2 else 0.0)
         if score > best_score:
             best_score = score
-        if score >= 0.72:
+        if score >= 0.68:
             return True, score
 
     return False, best_score
 
 
 def transcribe_mic_wav_sync(wav_bytes: bytes, hint_lang: str = "vi") -> str:
-    """Transcribe recorded microphone WAV locally via faster-whisper-base-int8."""
+    """Transcribe recorded microphone WAV locally via faster-whisper-base-int8 with AGC + direct float32 PCM (avoids PyAV issues!)."""
     from .translator import _get_whisper_model
 
     model = _get_whisper_model()
     if model is None:
         raise RuntimeError("Chưa có mô hình nhận diện giọng nói Whisper cục bộ.")
 
-    fd, tmp_wav = tempfile.mkstemp(prefix="hyperguard_mic_", suffix=".wav")
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(wav_bytes)
-        segs, _ = model.transcribe(
-            tmp_wav,
-            language=hint_lang if hint_lang else None,
-            beam_size=2,
-            vad_filter=True,
-            vad_parameters={"min_silence_duration_ms": 260},
-        )
-        text = " ".join((s.text or "").strip() for s in segs).strip()
+    # Decode to 16kHz mono float32 & run 85Hz high-pass + adaptive AGC before Whisper!
+    # Passing float32 numpy array directly to faster-whisper bypasses PyAV decode_audio completely & is faster!
+    pcm, sr = _decode_wav_to_16k_mono(wav_bytes)
+    clean_pcm, _ = _preprocess_mic_pcm(pcm, sr)
+    audio_input = np.ascontiguousarray(clean_pcm, dtype=np.float32)
+
+    lang_arg = hint_lang if hint_lang else None
+    prompt = "Mở khóa máy tính, câu mật mã bí mật của chủ máy." if lang_arg == "vi" else None
+
+    # Pass 1: Sensitive Silero VAD (threshold 0.28)
+    segs, _ = model.transcribe(
+        audio_input,
+        language=lang_arg,
+        beam_size=3,
+        initial_prompt=prompt,
+        condition_on_previous_text=False,
+        vad_filter=True,
+        vad_parameters={"threshold": 0.28, "min_silence_duration_ms": 200, "speech_pad_ms": 180},
+    )
+    text = " ".join((s.text or "").strip() for s in segs).strip()
+    if len(_normalize_phrase(text, strip_acc=True)) >= 2:
         return text
-    finally:
-        try:
-            os.remove(tmp_wav)
-        except Exception:
-            pass
+
+    # Pass 2: Retry WITHOUT vad_filter (crucial for soft-spoken voices & laptop mics!)
+    segs2, _ = model.transcribe(
+        audio_input,
+        language=lang_arg,
+        beam_size=3,
+        initial_prompt=prompt,
+        condition_on_previous_text=False,
+        vad_filter=False,
+    )
+    text2 = " ".join((s.text or "").strip() for s in segs2).strip()
+    if len(_normalize_phrase(text2, strip_acc=True)) >= 2:
+        return text2
+
+    # Pass 3: Auto-language without VAD if language hint missed (e.g. English phrase on VI PC)
+    if lang_arg is not None:
+        segs3, _ = model.transcribe(
+            audio_input,
+            language=None,
+            beam_size=2,
+            condition_on_previous_text=False,
+            vad_filter=False,
+        )
+        text3 = " ".join((s.text or "").strip() for s in segs3).strip()
+        if len(_normalize_phrase(text3, strip_acc=True)) >= 2:
+            return text3
+    return text2 or text
 
 
 # =========================================================================
@@ -635,22 +803,29 @@ def _build_mel_filterbank(n_fft: int, sr: int, n_mels: int = 26, fmin: float = 8
 def extract_speaker_voiceprint(wav_bytes: bytes) -> dict[str, Any]:
     """
     Extract speaker biometric voiceprint from 16kHz PCM WAV (100% offline NumPy/SciPy):
+    - 85Hz High-Pass + Adaptive AGC (handles quiet Realtek laptop mics down to peak_rms=0.0018!)
     - Active-speech VAD frame selection (ignores room silence)
-    - 57-dim MFCC + Std + Delta-MFCC timbre vector
+    - 57-dim MFCC + Std + Delta-MFCC timbre vector (robust to mic gain & room echo)
     - 16-band spectral formant envelope vector
-    - Median Pitch F0 (Hz) vocal-cord range signature
+    - Confidence-weighted Median Pitch F0 (Hz) vocal-cord range signature
     """
     from scipy.fft import dct
 
-    with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
-        sr = wf.getframerate() or 16000
-        raw = wf.readframes(wf.getnframes())
-    pcm = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
-    if pcm.size < int(sr * 0.35):
+    raw_pcm, sr = _decode_wav_to_16k_mono(wav_bytes)
+    if raw_pcm.size < int(sr * 0.35):
         raise RuntimeError("Đoạn ghi âm quá ngắn — hãy nói rõ trong 2–4 giây!")
 
-    # Pre-emphasis filter boosts vocal tract formants
-    y = np.append(pcm[0], pcm[1:] - 0.97 * pcm[:-1])
+    pcm, diag = _preprocess_mic_pcm(raw_pcm, sr)
+    raw_peak_rms = float(diag["raw_peak_rms"])
+    snr_db = float(diag["snr_db"])
+    if raw_peak_rms < 0.0015 or (raw_peak_rms < 0.0038 and snr_db < 2.2):
+        raise RuntimeError(
+            f"Tín hiệu Micro quá yếu (mức âm {raw_peak_rms * 1000:.1f} / SNR {snr_db:.1f}dB). "
+            "Hãy nói to hơn, gần Micro hơn hoặc chọn đúng Micro trong danh sách!"
+        )
+
+    # Gentle pre-emphasis (0.65 instead of 0.97) boosts vocal formants without amplifying mic hiss by +30dB
+    y = np.append(pcm[0], pcm[1:] - 0.65 * pcm[:-1])
     win_len = int(sr * 0.025)  # 25ms (400 samples)
     hop_len = int(sr * 0.010)  # 10ms (160 samples)
     n_fft = 512
@@ -661,79 +836,114 @@ def extract_speaker_voiceprint(wav_bytes: bytes) -> dict[str, Any]:
     raw_frames = pcm[idx]
 
     frame_rms = np.sqrt(np.mean(raw_frames ** 2, axis=1) + 1e-10)
-    peak_rms = float(np.max(frame_rms))
-    if peak_rms < 0.012:
-        raise RuntimeError("Không nghe thấy giọng nói từ Micro — hãy nói to và gần Micro hơn!")
+    peak_rms = float(np.percentile(frame_rms, 97))
+    floor_rms = float(np.percentile(frame_rms, 15))
+    if peak_rms < 0.008:
+        raise RuntimeError("Không nghe thấy giọng nói từ Micro — hãy kiểm tra xem Micro có đang bị tắt tiếng (Mute) không!")
 
-    vad_mask = frame_rms >= max(0.010, peak_rms * 0.16)
+    vad_thr = max(floor_rms * 2.2, peak_rms * 0.22, 0.018)
+    vad_mask = frame_rms >= vad_thr
     active_idx = np.where(vad_mask)[0]
-    if active_idx.size < 14:
+    if active_idx.size < 12:
+        active_idx = np.where(frame_rms >= max(peak_rms * 0.12, 0.008))[0]
+    if active_idx.size < 10:
         raise RuntimeError("Giọng nói thu được quá ngắn — hãy đọc rõ trọn câu vào Micro!")
 
     hamming = np.hamming(win_len).astype(np.float32)
-    spec = np.abs(np.fft.rfft(frames[active_idx] * hamming[None, :], n=n_fft)) ** 2
-    fb = _build_mel_filterbank(n_fft, sr, n_mels=26)
-    mel_e = np.log(np.maximum(spec @ fb.T, 1e-9))
+    all_spec = np.abs(np.fft.rfft(frames * hamming[None, :], n=n_fft)) ** 2
+    # Spectral noise subtraction: estimate per-bin room/mic noise PSD from quietest 15% frames & subtract!
+    noise_psd = np.percentile(all_spec, 12, axis=0)
+    active_spec = all_spec[active_idx]
+    spec = np.maximum(active_spec - noise_psd[None, :] * 1.15, active_spec * 0.02 + 1e-8)
 
-    # 20 MFCCs (skip C0 loudness for volume invariance -> 19 dims)
-    mfcc = dct(mel_e, type=2, axis=1, norm="ortho")[:, 1:20]
-    # Cepstral Mean Variance Normalization helper & delta
-    delta = np.diff(mfcc, axis=0, prepend=mfcc[:1])
-    timbre_vec = np.concatenate([
-        np.mean(mfcc, axis=0),
-        np.std(mfcc, axis=0) * 0.65,
-        np.mean(np.abs(delta), axis=0) * 0.50,
-    ]).astype(np.float32)
+    # Focus strictly on human vocal-tract formant range (85..3800 Hz) + -35dB floor clamp
+    fb = _build_mel_filterbank(n_fft, sr, n_mels=24, fmin=85.0, fmax=3800.0)
+    mel_pow = spec @ fb.T
+    mel_floor = np.maximum(np.max(mel_pow, axis=1, keepdims=True) * 3e-4, 1e-7)
+    mel_e = np.log(np.maximum(mel_pow, mel_floor))
+
+    # 18 MFCCs (skip C0 loudness for volume invariance -> 17 signed vocal-tract timbre dims)
+    mfcc = dct(mel_e, type=2, axis=1, norm="ortho")[:, 1:18]
+    # Purely signed mean vocal-tract MFCC vector (no all-positive std/abs inflation!)
+    mfcc_mean = np.mean(mfcc, axis=0).astype(np.float32)
+    mfcc_med = np.median(mfcc, axis=0).astype(np.float32)
+    timbre_vec = np.concatenate([mfcc_mean, mfcc_med * 0.75]).astype(np.float32)
+    timbre_vec = timbre_vec - float(np.mean(timbre_vec))
     timbre_vec /= float(np.linalg.norm(timbre_vec)) + 1e-6
 
-    # 16-band log spectral envelope shape (subtract per-frame mean for gain invariance)
-    log_pow = np.log(np.maximum(spec[:, 2:162], 1e-9))
-    bands = log_pow.reshape(log_pow.shape[0], 16, 10).mean(axis=2)
+    # 16-band vocal-formant spectral envelope (93 Hz .. 3593 Hz) with -35dB floor clamp
+    band_pow = spec[:, 3:115]
+    band_floor = np.maximum(np.max(band_pow, axis=1, keepdims=True) * 3e-4, 1e-7)
+    log_pow = np.log(np.maximum(band_pow, band_floor))
+    bands = log_pow.reshape(log_pow.shape[0], 16, 7).mean(axis=2)
     bands = bands - np.mean(bands, axis=1, keepdims=True)
     spec_vec = np.mean(bands, axis=0).astype(np.float32)
+    spec_vec = spec_vec - float(np.mean(spec_vec))
     spec_vec /= float(np.linalg.norm(spec_vec)) + 1e-6
 
-    # Vectorized Pitch F0 (Hz) estimation on active frames (70 Hz .. 380 Hz)
+    # First-peak autocorrelation Pitch F0 (Hz) on voiced frames (75 Hz .. 360 Hz) — avoids octave-halving!
     f0_vals: list[float] = []
-    min_lag = max(16, int(sr / 380))
-    max_lag = min(win_len - 10, int(sr / 70))
-    for fi in active_idx[::2]:
+    min_lag = max(16, int(sr / 360))
+    max_lag = min(win_len - 10, int(sr / 75))
+    for fi in active_idx:
         fr = raw_frames[fi]
         fr = fr - float(np.mean(fr))
         e0 = float(np.dot(fr, fr))
-        if e0 < 1e-6:
+        if e0 < 1e-5:
             continue
-        ac = np.correlate(fr, fr, mode="full")[len(fr) - 1 :]
+        ac = np.correlate(fr, fr, mode="full")[len(fr) - 1 :] / (e0 + 1e-9)
         seg = ac[min_lag:max_lag]
-        if seg.size == 0:
+        if seg.size < 3:
             continue
-        best_i = int(np.argmax(seg))
-        corr = float(seg[best_i]) / (e0 + 1e-9)
-        if corr >= 0.42:
-            f0_vals.append(float(sr) / float(min_lag + best_i))
+        global_max = float(np.max(seg))
+        if global_max < 0.42:
+            continue
+        # Pick the FIRST local peak that reaches >= 82% of global_max (prevents picking 2T double-period lag!)
+        chosen_i = int(np.argmax(seg))
+        for k in range(1, seg.size - 1):
+            if seg[k] >= global_max * 0.82 and seg[k] >= seg[k - 1] and seg[k] >= seg[k + 1]:
+                chosen_i = k
+                break
+        f0_vals.append(float(sr) / float(min_lag + chosen_i))
 
     median_f0 = float(np.median(f0_vals)) if len(f0_vals) >= 3 else 160.0
+    clean_wav = _pcm_to_wav_bytes(pcm, sr)
     return {
         "timbre": timbre_vec,
         "spec": spec_vec,
         "f0": np.float32(median_f0),
         "active_sec": round(active_idx.size * 0.01, 2),
+        "raw_peak_rms": diag["raw_peak_rms"],
+        "snr_db": diag["snr_db"],
+        "gain_applied": diag["gain"],
+        "clean_wav": clean_wav,
     }
 
 
 def compare_voiceprint_to_owner(vp: dict[str, Any], owner_vp_db: dict[str, np.ndarray]) -> float:
-    """Return speaker identity similarity in [0.0, 1.0] combining MFCC timbre, spectral shape & F0 pitch."""
+    """Return speaker identity similarity in [0.0, 1.0] combining signed MFCC timbre, spectral shape & F0 pitch."""
     timbre = vp["timbre"]
     spec = vp["spec"]
     f0 = float(vp["f0"])
 
-    t_sims = np.clip((owner_vp_db["timbre"] @ timbre + 1.0) * 0.5, 0.0, 1.0)
-    s_sims = np.clip((owner_vp_db["spec"] @ spec + 1.0) * 0.5, 0.0, 1.0)
-    f0_arr = owner_vp_db["f0"].astype(np.float32)
-    f0_ratios = np.abs(np.log2(np.maximum(f0, 50.0) / np.maximum(f0_arr, 50.0)))
-    f0_sims = np.exp(-f0_ratios * 2.5)
+    # Handle backward-compatibility if old 57-dim profile exists on disk
+    db_timbre = owner_vp_db["timbre"]
+    if db_timbre.shape[1] != timbre.shape[0]:
+        k = min(db_timbre.shape[1], timbre.shape[0], 19)
+        t_a = db_timbre[:, :k]
+        t_b = timbre[:k]
+        t_a = t_a / (np.linalg.norm(t_a, axis=1, keepdims=True) + 1e-6)
+        t_b = t_b / (float(np.linalg.norm(t_b)) + 1e-6)
+        t_sims = np.clip(t_a @ t_b, 0.0, 1.0)
+    else:
+        t_sims = np.clip(db_timbre @ timbre, 0.0, 1.0)
 
-    combined = 0.54 * t_sims + 0.22 * s_sims + 0.24 * f0_sims
+    s_sims = np.clip(owner_vp_db["spec"] @ spec, 0.0, 1.0)
+    f0_arr = owner_vp_db["f0"].astype(np.float32)
+    f0_octaves = np.abs(np.log2(np.maximum(f0, 55.0) / np.maximum(f0_arr, 55.0)))
+    f0_sims = np.exp(-f0_octaves * 3.0)
+
+    combined = 0.45 * t_sims + 0.22 * s_sims + 0.33 * f0_sims
     return float(np.max(combined))
 
 
@@ -888,12 +1098,8 @@ class PrivacyGuardManager:
         sample_count = int(self.owner_db["lbp"].shape[0]) if self.owner_db is not None else 0
         is_3d_profile = bool(self.owner_db.get("is_3d")) if self.owner_db is not None else False
         media_active, media_reason = self.is_media_or_fullscreen_active()
-        mic_count = 0
-        if sys.platform == "win32":
-            try:
-                mic_count = int(ctypes.windll.winmm.waveInGetNumDevs())
-            except Exception:
-                mic_count = 0
+        mic_devices = list_mic_devices()
+        mic_count = max(0, len(mic_devices) - 1)
         voice_samples = int(self.owner_voice_db["timbre"].shape[0]) if self.owner_voice_db is not None else 0
         voice_f0 = round(float(np.median(self.owner_voice_db["f0"])), 1) if (self.owner_voice_db is not None and voice_samples > 0) else None
         return {
@@ -912,6 +1118,7 @@ class PrivacyGuardManager:
             "enroll_progress": self.enroll_progress,
             "mic_available": mic_count > 0,
             "mic_count": mic_count,
+            "mic_devices": mic_devices,
             "last_light_mode": self.last_light_mode,
             "last_light_luma": self.last_light_luma,
             "idle_seconds_now": round(get_system_idle_seconds(), 1),
@@ -936,7 +1143,9 @@ class PrivacyGuardManager:
             elif k == "threshold":
                 self.config[k] = max(0.55, min(0.92, float(v)))
             elif k == "voice_threshold":
-                self.config[k] = max(0.58, min(0.92, float(v)))
+                self.config[k] = max(0.55, min(0.92, float(v)))
+            elif k == "mic_index":
+                self.config[k] = max(-1, min(16, int(v)))
             elif k == "pin_code":
                 s = str(v or "").strip()
                 if s:
@@ -1165,23 +1374,28 @@ class PrivacyGuardManager:
         finally:
             cap.release()
 
-    def enroll_owner_voice_sync(self, append: bool = False) -> dict[str, Any]:
+    def enroll_owner_voice_sync(self, append: bool = False, wav_bytes: Optional[bytes] = None) -> dict[str, Any]:
         """
-        Record 4.0s from Microphone to enroll BOTH:
+        Enroll BOTH:
         1) Owner's biometric Speaker Voiceprint (MFCC timbre + spectral formants + F0 pitch)
-        2) Exact spoken passphrase transcript (via offline faster-whisper-base-int8)
-        No typing required — works directly from real voice recording!
+        2) Exact spoken passphrase transcript (via offline faster-whisper-base-int8 with AGC + multi-pass fallback)
+        Accepts either browser WebAudio WAV (with WebRTC noise suppression + AGC) or native Windows winmm.dll mic!
         """
         if self.state != "idle":
             raise RuntimeError("Hãy mở khóa màn hình trước khi thu âm giọng mẫu.")
-        wav = record_mic_wav_bytes(duration_sec=4.0)
+        source = "browser_webrtc" if wav_bytes else "winmm_mic"
+        mic_idx = int(self.config.get("mic_index", -1))
+        wav = wav_bytes if wav_bytes else record_mic_wav_bytes(duration_sec=4.0, mic_index=mic_idx)
         vp = extract_speaker_voiceprint(wav)
-        spoken = transcribe_mic_wav_sync(wav, hint_lang="vi").strip()
-        if not spoken or len(spoken) < 2:
-            # Retry auto-language in case owner spoke an English secret phrase!
-            spoken = transcribe_mic_wav_sync(wav, hint_lang="").strip()
-        if not spoken or len(spoken) < 2:
-            raise RuntimeError("Không nhận diện được lời nói trong bản ghi — hãy đọc rõ câu mật mã vào Micro!")
+        clean_wav = vp.get("clean_wav") or wav
+        spoken = transcribe_mic_wav_sync(clean_wav, hint_lang="vi").strip()
+        if not spoken or len(_normalize_phrase(spoken, strip_acc=True)) < 2:
+            spoken = transcribe_mic_wav_sync(clean_wav, hint_lang="").strip()
+        if not spoken or len(_normalize_phrase(spoken, strip_acc=True)) < 2:
+            raise RuntimeError(
+                f"Đã thu được âm thanh (SNR {vp.get('snr_db', 0)}dB, khuếch đại {vp.get('gain_applied', 1)}x) "
+                "nhưng chưa nhận rõ chữ — hãy đọc chậm, rõ từng chữ câu mật mã vào Micro!"
+            )
 
         if append and self.owner_voice_db is not None:
             timbres = np.vstack([self.owner_voice_db["timbre"], vp["timbre"][None, :]])[-5:]
@@ -1193,7 +1407,7 @@ class PrivacyGuardManager:
             f0s = np.array([vp["f0"]], dtype=np.float32)
 
         np.savez(str(OWNER_VOICE_EMB_FILE), timbre=timbres, spec=specs, f0=f0s)
-        OWNER_VOICE_WAV_FILE.write_bytes(wav)
+        OWNER_VOICE_WAV_FILE.write_bytes(clean_wav)
         self.owner_voice_db = self._load_owner_voice_db()
 
         if not append or not (self.config.get("voice_answer") or "").strip():
@@ -1203,7 +1417,7 @@ class PrivacyGuardManager:
 
         self._add_event(
             "enroll",
-            f'🎙️ Đã thu âm sinh trắc giọng nói chủ máy ({timbres.shape[0]} mẫu, F0≈{float(vp["f0"]):.0f}Hz) • Câu đọc: "{self.config["voice_answer"]}".',
+            f'🎙️ Đã thu âm sinh trắc giọng nói chủ máy ({timbres.shape[0]} mẫu, F0≈{float(vp["f0"]):.0f}Hz, AGC {vp.get("gain_applied", 1)}x) • Câu đọc: "{self.config["voice_answer"]}".',
         )
         return {
             "ok": True,
@@ -1211,6 +1425,9 @@ class PrivacyGuardManager:
             "saved_phrase": self.config["voice_answer"],
             "f0_hz": round(float(vp["f0"]), 1),
             "samples": int(timbres.shape[0]),
+            "snr_db": vp.get("snr_db", 0),
+            "gain_applied": vp.get("gain_applied", 1),
+            "source": source,
             "status": self.get_status(),
         }
 
@@ -1235,11 +1452,12 @@ class PrivacyGuardManager:
             raise RuntimeError("Bạn chưa thu âm mẫu giọng nói chủ máy!")
 
         vp = extract_speaker_voiceprint(wav)
+        clean_wav = vp.get("clean_wav") or wav
         has_vn = bool(re.search(r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]", expected.lower()))
-        spoken = transcribe_mic_wav_sync(wav, hint_lang="vi" if has_vn else "")
+        spoken = transcribe_mic_wav_sync(clean_wav, hint_lang="vi" if has_vn else "")
         phrase_ok, text_sim = match_voice_passphrase(spoken, expected, pin)
 
-        voice_thresh = float(self.config.get("voice_threshold") or 0.74)
+        voice_thresh = float(self.config.get("voice_threshold") or 0.78)
         require_speaker = bool(self.config.get("voice_require_speaker", True))
         voice_sim: Optional[float] = None
         speaker_ok = True
@@ -1270,11 +1488,14 @@ class PrivacyGuardManager:
             "voice_similarity": round(voice_sim * 100, 1) if voice_sim is not None else None,
             "voice_threshold": round(voice_thresh * 100, 1),
             "f0_hz": round(float(vp["f0"]), 1),
+            "snr_db": vp.get("snr_db", 0),
+            "gain_applied": vp.get("gain_applied", 1),
         }
 
-    def test_voice_unlock_sync(self) -> dict[str, Any]:
-        """Record 4.0s from microphone and verify BOTH Speaker Voiceprint AND Spoken Phrase!"""
-        wav = record_mic_wav_bytes(duration_sec=4.0)
+    def test_voice_unlock_sync(self, wav_bytes: Optional[bytes] = None) -> dict[str, Any]:
+        """Verify BOTH Speaker Voiceprint AND Spoken Phrase from browser WAV or native Windows mic!"""
+        mic_idx = int(self.config.get("mic_index", -1))
+        wav = wav_bytes if wav_bytes else record_mic_wav_bytes(duration_sec=4.0, mic_index=mic_idx)
         return self._evaluate_voice_wav(wav)
 
     def verify_voice_unlock_locked_sync(self) -> None:
@@ -1297,7 +1518,8 @@ class PrivacyGuardManager:
                 f"❓ {q}",
                 voice_status="🎙️ Đang thu âm Micro... Nói ngay bây giờ!",
             )
-            wav = record_mic_wav_bytes(duration_sec=4.0)
+            mic_idx = int(self.config.get("mic_index", -1))
+            wav = record_mic_wav_bytes(duration_sec=4.0, mic_index=mic_idx)
             self._write_overlay_state(
                 True,
                 "voice_listen",

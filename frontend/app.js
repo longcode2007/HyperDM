@@ -1301,7 +1301,7 @@
   });
 
   // Settings modal
-  $("btn-settings").addEventListener("click", () => {
+  $("btn-settings").addEventListener("click", async () => {
     const s = state.settings || {};
     $("set-dir").value = s.download_dir || "";
     $("set-conns").value = s.default_connections || 8;
@@ -1310,6 +1310,15 @@
     $("set-social").checked = s.auto_detect_social !== false;
     $("set-organize").checked = !!s.organize_by_category;
     openModal("modal-settings");
+    try {
+      const auto = await api("/api/system/autostart");
+      if ($("set-autostart")) $("set-autostart").checked = !!auto.enabled;
+      if ($("set-autostart-info")) {
+        $("set-autostart-info").textContent = auto.enabled
+          ? "✅ Đang bật: HyperDM tự khởi động ẩn trong khay hệ thống mỗi khi bật máy."
+          : "Tắt: chỉ chạy khi bạn mở HyperDM thủ công.";
+      }
+    } catch {}
   });
 
   $("btn-save-settings").addEventListener("click", async () => {
@@ -1324,6 +1333,12 @@
     };
     try {
       state.settings = await api("/api/settings", { method: "PUT", body: JSON.stringify(payload) });
+      if ($("set-autostart")) {
+        await api("/api/system/autostart", {
+          method: "POST",
+          body: JSON.stringify({ enabled: $("set-autostart").checked, hidden: true }),
+        }).catch(() => {});
+      }
       closeModal("modal-settings");
       toast("Đã lưu cài đặt!", "success");
     } catch (err) {

@@ -138,9 +138,11 @@ def set_windows_startup(enabled: bool) -> None:
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, STARTUP_REG_PATH, 0, winreg.KEY_SET_VALUE) as key:
         if enabled:
             if IS_FROZEN:
-                cmd = f'"{sys.executable}" --minimized'
+                cmd = f'"{sys.executable}" --hidden'
             else:
-                cmd = f'"{sys.executable}" "{Path(__file__).resolve()}" --minimized'
+                pyw = Path(sys.executable).with_name("pythonw.exe")
+                py_bin = str(pyw) if pyw.is_file() else sys.executable
+                cmd = f'"{py_bin}" "{Path(__file__).resolve()}" --hidden'
             winreg.SetValueEx(key, STARTUP_REG_NAME, 0, winreg.REG_SZ, cmd)
         else:
             try:
@@ -335,7 +337,8 @@ def acquire_single_instance_mutex() -> tuple[bool, int | None]:
 
 
 def main() -> int:
-    minimized = "--minimized" in sys.argv or "--no-open" in sys.argv
+    hidden = any(f in sys.argv for f in ("--hidden", "--tray", "--silent"))
+    minimized = hidden or "--minimized" in sys.argv or "--no-open" in sys.argv
     url = f"http://127.0.0.1:{DEFAULT_PORT}"
 
     # Single-instance check: if HyperDM.exe is already running in tray, focus/reopen NATIVE desktop window!
@@ -395,22 +398,27 @@ def main() -> int:
     act_publish = QAction("🚀 Tự động Kiểm tra & Đẩy GitHub", menu)
     menu.addAction(act_publish)
 
+    act_online = QAction("🌐 Mở HyperDM Online (GitHub Pages)", menu)
+    act_online.triggered.connect(lambda: os.startfile("https://longcode2007.github.io/HyperDM/"))
+    menu.addAction(act_online)
+
     act_folder = QAction("📂 Mở thư mục HyperDM", menu)
     act_folder.triggered.connect(lambda: os.startfile(str(APP_DIR)))
     menu.addAction(act_folder)
 
     menu.addSeparator()
 
-    act_startup = QAction("Khởi động cùng Windows", menu)
+    act_startup = QAction("🚀 Tự động khởi động ẩn cùng Windows", menu)
     act_startup.setCheckable(True)
     act_startup.setChecked(is_windows_startup_enabled())
+    menu.aboutToShow.connect(lambda: act_startup.setChecked(is_windows_startup_enabled()))
 
     def _toggle_startup(checked: bool) -> None:
         try:
             set_windows_startup(checked)
             bridge.notify.emit(
                 "HyperDM",
-                "Đã bật tự khởi động cùng Windows!" if checked else "Đã tắt khởi động cùng Windows.",
+                "Đã bật tự khởi động ẩn cùng Windows!" if checked else "Đã tắt khởi động cùng Windows.",
             )
         except Exception as exc:
             bridge.notify.emit("HyperDM — Lỗi", str(exc))
@@ -543,7 +551,7 @@ def main() -> int:
     QTimer.singleShot(8000, lambda: run_github_update(silent_if_latest=True))
 
     tray.show()
-    if minimized:
+    if minimized and not hidden:
         tray.showMessage(
             "HyperDM đang chạy nền",
             "Server :8765 đã sẵn sàng. Nhấp đúp biểu tượng khay hệ thống để mở ứng dụng Desktop HyperDM.",
