@@ -68,6 +68,16 @@ from .toolkit import (
     remove_ai_labels,
     save_output_to_dir,
 )
+from .url_shortener import (
+    UTM_MEDIUM_PRESETS,
+    UTM_SOURCE_PRESETS,
+    clear_short_history,
+    delete_short_history_item,
+    export_history_csv,
+    list_short_history,
+    shorten_batch_seeding,
+    shorten_single_url,
+)
 
 app = FastAPI(title=APP_NAME, version=APP_VERSION)
 app.add_middleware(
@@ -751,9 +761,84 @@ async def guard_update_config(payload: dict = Body(...)):
 async def guard_enroll():
     loop = asyncio.get_running_loop()
     try:
-        return await loop.run_in_executor(None, privacy_guard.enroll_owner_face_sync, 12)
+        return await loop.run_in_executor(None, privacy_guard.enroll_owner_face_sync, 20)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/guard/test-voice")
+async def guard_test_voice():
+    loop = asyncio.get_running_loop()
+    try:
+        return await loop.run_in_executor(None, privacy_guard.test_voice_unlock_sync)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+# --- HyperDM URL Shortener Pro API (UTM + Custom Alias + Seeding Batch + QR + CSV) ---
+@app.get("/api/shortener/history")
+async def shortener_history():
+    return {
+        "ok": True,
+        "items": list_short_history(),
+        "utm_sources": UTM_SOURCE_PRESETS,
+        "utm_mediums": UTM_MEDIUM_PRESETS,
+    }
+
+
+@app.post("/api/shortener/shorten")
+async def shortener_shorten(payload: dict = Body(...)):
+    try:
+        return await shorten_single_url(
+            url=str(payload.get("url") or ""),
+            custom_alias=str(payload.get("custom_alias") or ""),
+            provider=str(payload.get("provider") or "auto"),
+            utm_source=str(payload.get("utm_source") or ""),
+            utm_medium=str(payload.get("utm_medium") or ""),
+            utm_campaign=str(payload.get("utm_campaign") or ""),
+            utm_content=str(payload.get("utm_content") or ""),
+            utm_term=str(payload.get("utm_term") or ""),
+            include_qr=bool(payload.get("include_qr", True)),
+            save_history=True,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/shortener/batch")
+async def shortener_batch(payload: dict = Body(...)):
+    try:
+        return await shorten_batch_seeding(
+            url=str(payload.get("url") or ""),
+            lines=list(payload.get("lines") or []),
+            provider=str(payload.get("provider") or "auto"),
+            utm_source=str(payload.get("utm_source") or ""),
+            utm_medium=str(payload.get("utm_medium") or ""),
+            utm_campaign=str(payload.get("utm_campaign") or ""),
+            utm_term=str(payload.get("utm_term") or ""),
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.delete("/api/shortener/history/{item_id}")
+async def shortener_delete_item(item_id: str):
+    return {"ok": True, "items": delete_short_history_item(item_id)}
+
+
+@app.post("/api/shortener/clear")
+async def shortener_clear():
+    return {"ok": True, "items": clear_short_history()}
+
+
+@app.get("/api/shortener/export-csv")
+async def shortener_export_csv():
+    data = export_history_csv().encode("utf-8")
+    return Response(
+        content=data,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="HyperDM-ShortLinks.csv"'},
+    )
 
 
 @app.post("/api/guard/clear-owner")

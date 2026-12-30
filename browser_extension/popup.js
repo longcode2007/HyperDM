@@ -314,6 +314,32 @@ $("btn-edit-page").addEventListener("click", () => {
   const target = activePageItem?.url || currentTabUrl;
   if (target) sendDownload(target, {}, true);
 });
+$("btn-shorten-page")?.addEventListener("click", () => {
+  const target = activePageItem?.url || currentTabUrl;
+  if (!target || !target.startsWith("http")) {
+    setMsg("Trang hiện tại không phải đường dẫn web hợp lệ.", true);
+    return;
+  }
+  const btn = $("btn-shorten-page");
+  const out = $("short-page-res");
+  btn.disabled = true;
+  btn.textContent = "⏳...";
+  chrome.runtime.sendMessage({ type: "HYPERDM_SHORTEN_URL", url: target }, async (res) => {
+    btn.disabled = false;
+    btn.textContent = "🔗 Rút gọn";
+    if (res?.ok && res.data?.short_url) {
+      const shortUrl = res.data.short_url;
+      try { await navigator.clipboard.writeText(shortUrl); } catch {}
+      if (out) {
+        out.style.display = "block";
+        out.textContent = `✅ Đã rút gọn & sao chép: ${shortUrl}`;
+      }
+      setMsg(`🔗 Đã sao chép link ngắn: ${shortUrl}`);
+    } else {
+      setMsg(`Lỗi rút gọn: ${res?.error || "Hãy mở HyperDM trước."}`, true);
+    }
+  });
+});
 $("btn-rescan").addEventListener("click", () => {
   setMsg("Đang quét lại toàn bộ video & định dạng...");
   scanActiveTab();

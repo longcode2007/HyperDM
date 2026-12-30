@@ -166,6 +166,10 @@ class VideoDownloadPaused(Exception):
     pass
 
 
+class VideoDownloadStalled(Exception):
+    pass
+
+
 def _human_res(height: Optional[int]) -> str:
     if not height:
         return "Tốt nhất"
@@ -443,28 +447,39 @@ async def run_video_download(
         outtmpl = str(Path(task.save_dir) / f"{base_stem}.%(ext)s")
 
     last_emit = 0.0
+    last_bytes_seen = 0
+    last_bytes_ts = time.monotonic()
     final_filepath: list[str] = []
 
     def emit() -> None:
-        fut = asyncio.run_coroutine_threadsafe(on_progress(task), loop)
+        # Completely non-blocking dispatch so yt-dlp's download thread NEVER stalls waiting on disk/WS!
         try:
-            fut.result(timeout=2)
+            loop.call_soon_threadsafe(lambda: asyncio.create_task(on_progress(task)))
         except Exception:
             pass
 
     def progress_hook(d: dict) -> None:
-        nonlocal last_emit
+        nonlocal last_emit, last_bytes_seen, last_bytes_ts
         if should_cancel():
             raise VideoDownloadCanceled("Đã hủy tải xuống.")
         if should_pause():
             raise VideoDownloadPaused("Đã tạm dừng tải xuống.")
 
         status = d.get("status")
+        now = time.monotonic()
         if status == "downloading":
             downloaded = int(d.get("downloaded_bytes") or 0)
             total = int(d.get("total_bytes") or d.get("total_bytes_estimate") or 0)
             speed = float(d.get("speed") or 0.0)
             eta = d.get("eta")
+
+            if downloaded > last_bytes_seen:
+                last_bytes_seen = downloaded
+                last_bytes_ts = now
+            elif (now - last_bytes_ts) >= 28.0 and speed < 1024:
+                # Active stall watchdog: reconnect cleanly and resume from .part with fresh CDN URLs!
+                last_bytes_ts = now
+                raise VideoDownloadStalled("Kết nối video bị khựng quá 28s — đang tự kết nối lại và tải tiếp...")
 
             task.status = "downloading"
             task.downloaded_bytes = downloaded
@@ -480,12 +495,12 @@ async def run_video_download(
                 final_filepath.clear()
                 final_filepath.append(fn)
 
-            now = time.monotonic()
-            if now - last_emit >= 0.25:
+            if now - last_emit >= 0.30:
                 last_emit = now
                 emit()
 
         elif status == "finished":
+            last_bytes_ts = now
             fn = d.get("filename")
             if fn:
                 final_filepath.clear()
@@ -499,6 +514,11 @@ async def run_video_download(
 
     def _download_sync() -> dict:
         cookie_file = _write_temp_netscape_cookies(cookie_entries)
+        # Anti-stall yt-dlp configuration:
+        # - socket_timeout=20s prevents infinite socket hang when CDN drops mid-stream
+        # - http_chunk_size=10MB defeats YouTube/CDN bandwidth throttling stalls
+        # - concurrent_fragment_downloads capped at 6 prevents CDN 429/TCP resets
+        # - retries=10 + fragment_retries=12 + continuedl=True ensures seamless recovery!
         ydl_opts: dict = {
             "outtmpl": outtmpl,
             "windowsfilenames": True,
@@ -506,11 +526,19 @@ async def run_video_download(
             "no_warnings": True,
             "noplaylist": True,
             "nocheckcertificate": True,
-            "concurrent_fragment_downloads": max(1, min(task.connections, 16)),
+            "socket_timeout": 20,
+            "http_chunk_size": 10 * 1024 * 1024,
+            "concurrent_fragment_downloads": max(1, min(task.connections, 6)),
             "progress_hooks": [progress_hook],
             "continuedl": True,
-            "retries": 5,
-            "fragment_retries": 5,
+            "retries": 10,
+            "fragment_retries": 12,
+            "extractor_retries": 4,
+            "file_access_retries": 5,
+            "retry_sleep_functions": {
+                "http": lambda n: min(1.5 * n, 6.0),
+                "fragment": lambda n: min(1.2 * n, 5.0),
+            },
             "merge_output_format": "mp4" if not task.audio_only else None,
         }
         if speed_limit_kbps > 0:
@@ -542,16 +570,36 @@ async def run_video_download(
                 ydl_opts["subtitlesformat"] = "srt/vtt/best"
 
         try:
-            info = _extract_with_cascade(
-                url=task.url,
-                base_opts=ydl_opts,
-                download=True,
-                referer=task.referer,
-                cookies=task.cookies,
-                user_agent=user_agent,
-                cookie_file=cookie_file,
-                audio_only=task.audio_only,
-            )
+            # Up to 3 full anti-stall recovery cycles: if a signed social CDN link stalls/expires mid-download,
+            # re-extract fresh URLs and resume cleanly from the existing .part file!
+            info = None
+            for recovery_try in range(3):
+                try:
+                    info = _extract_with_cascade(
+                        url=task.url,
+                        base_opts=ydl_opts,
+                        download=True,
+                        referer=task.referer,
+                        cookies=task.cookies,
+                        user_agent=user_agent,
+                        cookie_file=cookie_file,
+                        audio_only=task.audio_only,
+                    )
+                    break
+                except (VideoDownloadCanceled, VideoDownloadPaused):
+                    raise
+                except VideoDownloadStalled:
+                    if recovery_try >= 2:
+                        raise RuntimeError("Luồng tải video bị máy chủ ngắt/khựng nhiều lần — hãy thử Tiếp tục tải lại.")
+                    time.sleep(1.5)
+                    continue
+                except Exception as exc:
+                    low_err = str(exc).lower()
+                    transient = any(k in low_err for k in ("timed out", "timeout", "connection reset", "eof", "broken pipe", "incomplete", "chunked", "temporarily unavailable", "502", "503", "504", "429"))
+                    if transient and recovery_try < 2:
+                        time.sleep(2.0 * (recovery_try + 1))
+                        continue
+                    raise
         finally:
             _cleanup_cookiefile(cookie_file)
 

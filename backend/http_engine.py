@@ -19,7 +19,8 @@ from .url_resolver import extract_direct_from_html, is_stream_url, rewrite_direc
 CHUNK_SIZE = 256 * 1024  # 256 KB
 MIN_SEGMENT_SIZE = 512 * 1024  # 512 KB minimum per segment
 MERGE_BUFFER = 4 * 1024 * 1024  # 4 MB merge buffer
-MAX_RETRIES = 4
+MAX_RETRIES = 6
+STALL_CHUNK_TIMEOUT = 22.0  # Auto-reconnect a hung segment after 22s of zero bytes!
 
 MIME_EXT_MAP = {
     # Video
@@ -584,11 +585,17 @@ async def run_http_download(
                             raise RuntimeError("RANGE_IGNORED")
 
                     with open(part_path, mode) as fh:
-                        async for chunk in resp.content.iter_chunked(CHUNK_SIZE):
+                        while True:
                             if should_cancel():
                                 raise DownloadCanceled()
                             if should_pause():
                                 raise DownloadPaused()
+                            chunk = await asyncio.wait_for(
+                                resp.content.read(CHUNK_SIZE),
+                                timeout=STALL_CHUNK_TIMEOUT,
+                            )
+                            if not chunk:
+                                break
                             if use_range and seg.end >= 0:
                                 remaining = (seg.end - seg.start + 1) - seg.downloaded
                                 if remaining <= 0:
@@ -622,7 +629,7 @@ async def run_http_download(
     reporter = asyncio.create_task(report_loop(stop_event))
     try:
         connector = aiohttp.TCPConnector(limit=64, limit_per_host=64, ttl_dns_cache=300, ssl=False)
-        timeout = aiohttp.ClientTimeout(total=None, connect=20, sock_read=45)
+        timeout = aiohttp.ClientTimeout(total=None, connect=20, sock_read=24)
         jar = aiohttp.CookieJar(unsafe=True)
         try:
             async with aiohttp.ClientSession(connector=connector, timeout=timeout, cookie_jar=jar) as session:

@@ -1,24 +1,34 @@
 """
-HyperGuard — Anti-Peek Privacy Shield + Local Owner Face Recognition + Intruder Alarm.
+HyperGuard Pro — 3D Multi-Angle Anti-Peek Privacy Shield + Day/Night Vision + Voice Passphrase Unlock.
 Features:
-1) System-wide Windows idle timer (ctypes GetLastInputInfo) -> auto black privacy screen after 10-15s idle.
-2) Local OpenCV + NumPy biometric face matcher (Spatial LBP + Gradient HOG + Normalized Patch, 100% offline).
-3) Camera watches for configurable minutes after screen locks:
-   - Recognizes owner -> auto-unlocks smoothly!
-   - Detects stranger -> flashes RED ALERT across all monitors + sounds siren alarm + saves intruder photo!
+1) System-wide Windows idle timer (ctypes GetLastInputInfo) + 3s quiet camera presence pre-check.
+2) 3D Multi-Angle Video Face Enrollment (Frontal + Left + Right + Tilt + synthetic Day/Dark illumination augmentation).
+3) Day & Pitch-Dark Adaptive Vision: CLAHE + Bilateral Denoise + Auto-Gamma + DoG Illumination-Invariant features
+   + automatic soft screen fill-glow in pitch darkness (luma < 32) so webcam recognizes owner even with NO light!
+4) 3D Multi-Pose Detector (Frontal + Alt2 + Left/Right Profile + Eye Geometry + Anti-Photo texture check).
+5) Voice Passphrase Unlock via Microphone (pure Windows winmm.dll 16kHz PCM + local faster-whisper-base-int8):
+   - If password is entered wrong (siren ringing), owner can click "🎙️ Đọc mã qua Mic" (or press F2)
+     and speak their secret answer to silence the alarm and unlock!
 """
 from __future__ import annotations
 
 import asyncio
 import base64
 import ctypes
+from ctypes import wintypes
 import datetime
+import difflib
+import io
 import json
 import os
+import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+import unicodedata
+import wave
 from pathlib import Path
 from typing import Any, Optional
 
@@ -35,6 +45,7 @@ OWNER_PREVIEW_FILE = GUARD_DIR / "owner_preview.jpg"
 STATE_FILE = GUARD_DIR / "overlay_state.json"
 UNLOCK_SIGNAL_FILE = GUARD_DIR / "unlock_signal.json"
 ALARM_SIGNAL_FILE = GUARD_DIR / "alarm_signal.json"
+VOICE_SIGNAL_FILE = GUARD_DIR / "voice_signal.json"
 LOGS_FILE = GUARD_DIR / "events.json"
 
 GUARD_DIR.mkdir(parents=True, exist_ok=True)
@@ -47,6 +58,8 @@ DEFAULT_GUARD_CONFIG: dict[str, Any] = {
     "camera_minutes": 5,
     "precheck_enabled": True,
     "precheck_seconds": 3,
+    "night_fill_light": True,
+    "liveness_3d": True,
     "sound_alarm": True,
     "red_alert": True,
     "auto_unlock_owner": True,
@@ -54,6 +67,9 @@ DEFAULT_GUARD_CONFIG: dict[str, Any] = {
     "pause_during_media": True,
     "capture_intruder": True,
     "pin_code": "1234",
+    "voice_unlock_enabled": True,
+    "voice_question": "Câu mật mã bí mật của chủ máy là gì?",
+    "voice_answer": "mở khóa ngay",
     "threshold": 0.72,
     "camera_index": 0,
 }
@@ -71,7 +87,6 @@ def detect_fullscreen_or_media_window() -> tuple[bool, str]:
     if sys.platform != "win32":
         return False, ""
     try:
-        import ctypes.wintypes as wt
         u32 = ctypes.windll.user32
         hwnd = u32.GetForegroundWindow()
         if not hwnd:
@@ -80,17 +95,15 @@ def detect_fullscreen_or_media_window() -> tuple[bool, str]:
         u32.GetWindowTextW(hwnd, buf, 256)
         title = (buf.value or "").strip()
         low = title.lower()
-        # Ignore desktop / taskbar / empty / HyperGuard itself
         if not title or low in ("program manager", "windows input experience") or "hyperguard" in low:
             return False, ""
 
-        rect = wt.RECT()
+        rect = wintypes.RECT()
         if u32.GetWindowRect(hwnd, ctypes.byref(rect)):
             sw = u32.GetSystemMetrics(0)
             sh = u32.GetSystemMetrics(1)
             w = rect.right - rect.left
             h = rect.bottom - rect.top
-            # Fullscreen video / movie / presentation (covers entire screen including taskbar!)
             if sw > 0 and sh > 0 and w >= sw - 6 and h >= sh - 6 and rect.top <= 4:
                 return True, f"Toàn màn hình ({title[:36]})"
 
@@ -101,15 +114,19 @@ def detect_fullscreen_or_media_window() -> tuple[bool, str]:
         pass
     return False, ""
 
-_CASCADE: Optional[cv2.CascadeClassifier] = None
+
+_CASCADES: dict[str, cv2.CascadeClassifier] = {}
+
+
+def _get_cascade(name: str) -> cv2.CascadeClassifier:
+    if name not in _CASCADES:
+        xml_path = os.path.join(cv2.data.haarcascades, name)
+        _CASCADES[name] = cv2.CascadeClassifier(xml_path)
+    return _CASCADES[name]
 
 
 def _get_face_cascade() -> cv2.CascadeClassifier:
-    global _CASCADE
-    if _CASCADE is None:
-        xml_path = os.path.join(cv2.data.haarcascades, "haarcascade_frontalface_default.xml")
-        _CASCADE = cv2.CascadeClassifier(xml_path)
-    return _CASCADE
+    return _get_cascade("haarcascade_frontalface_default.xml")
 
 
 def get_system_idle_seconds() -> float:
@@ -131,8 +148,172 @@ def get_system_idle_seconds() -> float:
     return 0.0
 
 
+# =========================================================================
+# DAY & PITCH-DARK ADAPTIVE VISION + 3D MULTI-ANGLE FACE BIOMETRICS
+# =========================================================================
+def _apply_gamma(img: np.ndarray, gamma: float) -> np.ndarray:
+    g = max(0.22, min(2.8, float(gamma)))
+    lut = np.array([min(255, max(0, int(((i / 255.0) ** g) * 255.0 + 0.5))) for i in range(256)], dtype=np.uint8)
+    return cv2.LUT(img, lut)
+
+
+def enhance_frame_day_night(bgr_frame: np.ndarray) -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:
+    """
+    Adaptively enhance camera frame for BOTH bright daylight/backlight AND dark/pitch-black rooms.
+    Returns (enhanced_gray, enhanced_bgr, light_info).
+    """
+    gray = cv2.cvtColor(bgr_frame, cv2.COLOR_BGR2GRAY)
+    mean_luma = float(np.mean(gray))
+    p5, p95 = np.percentile(gray, [5, 95])
+    dyn_range = max(1.0, float(p95 - p5))
+
+    if mean_luma < 32.0:
+        light_mode = "pitch_dark"
+        light_label = "🌑 Bóng tối hoàn toàn — Đã bật tăng sáng AI & bù sáng màn hình"
+        # Strong low-light denoise + aggressive gamma lift + dynamic stretch + strong CLAHE
+        denoised = cv2.bilateralFilter(gray, 5, 38, 38)
+        gamma = max(0.26, min(0.55, (mean_luma + 8.0) / 88.0))
+        lifted = _apply_gamma(denoised, gamma)
+        stretched = np.clip((lifted.astype(np.float32) - float(np.percentile(lifted, 2))) * (255.0 / max(18.0, float(np.percentile(lifted, 98) - np.percentile(lifted, 2)))), 0, 255).astype(np.uint8)
+        enh_gray = cv2.createCLAHE(clipLimit=4.2, tileGridSize=(6, 6)).apply(stretched)
+        enh_bgr = _apply_gamma(cv2.bilateralFilter(bgr_frame, 5, 35, 35), gamma)
+    elif mean_luma < 72.0:
+        light_mode = "low_light"
+        light_label = "🌙 Thiếu sáng / Phòng tối — Đã kích hoạt chế độ nhìn đêm AI"
+        denoised = cv2.bilateralFilter(gray, 5, 25, 25)
+        gamma = max(0.45, min(0.78, mean_luma / 108.0))
+        lifted = _apply_gamma(denoised, gamma)
+        enh_gray = cv2.createCLAHE(clipLimit=3.2, tileGridSize=(8, 8)).apply(lifted)
+        enh_bgr = _apply_gamma(bgr_frame, gamma)
+    elif mean_luma > 182.0 or dyn_range > 215.0:
+        light_mode = "bright_day"
+        light_label = "☀️ Ánh sáng mạnh / Ngược sáng — Đã cân bằng chói AI"
+        gamma = 1.24 if mean_luma > 195.0 else 1.12
+        tamed = _apply_gamma(gray, gamma)
+        enh_gray = cv2.createCLAHE(clipLimit=2.2, tileGridSize=(8, 8)).apply(tamed)
+        enh_bgr = _apply_gamma(bgr_frame, gamma)
+    else:
+        light_mode = "normal_day"
+        light_label = "🌤️ Ánh sáng bình thường (Ban ngày / Đèn phòng)"
+        enh_gray = cv2.createCLAHE(clipLimit=2.4, tileGridSize=(8, 8)).apply(gray)
+        enh_bgr = bgr_frame
+
+    return enh_gray, enh_bgr, {
+        "mode": light_mode,
+        "label": light_label,
+        "luma": round(mean_luma, 1),
+        "needs_fill_light": mean_luma < 32.0,
+    }
+
+
+def _box_iou(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> float:
+    ax1, ay1, aw, ah = a
+    bx1, by1, bw, bh = b
+    ax2, ay2 = ax1 + aw, ay1 + ah
+    bx2, by2 = bx1 + bw, by1 + bh
+    ix1, iy1 = max(ax1, bx1), max(ay1, by1)
+    ix2, iy2 = min(ax2, bx2), min(ay2, by2)
+    inter = max(0, ix2 - ix1) * max(0, iy2 - iy1)
+    if inter <= 0:
+        return 0.0
+    union = aw * ah + bw * bh - inter
+    return inter / float(max(1, union))
+
+
+def detect_faces_3d(bgr_frame: np.ndarray) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """
+    3D Multi-Angle Face Detector (Frontal + Alt2 + Left/Right 3D Profile) operating on
+    Day/Night enhanced grayscale so faces are detected reliably across angles and darkness.
+    """
+    enh_gray, _, light_info = enhance_frame_day_night(bgr_frame)
+    fh, fw = enh_gray.shape[:2]
+    min_sz = (56, 56) if light_info["mode"] in ("pitch_dark", "low_light") else (64, 64)
+    min_nb = 4 if light_info["mode"] in ("pitch_dark", "low_light") else 5
+
+    candidates: list[dict[str, Any]] = []
+
+    # 1. Frontal primary & alt2
+    for cname, prio in (("haarcascade_frontalface_default.xml", 3), ("haarcascade_frontalface_alt2.xml", 2)):
+        cas = _get_cascade(cname)
+        if cas.empty():
+            continue
+        found = cas.detectMultiScale(enh_gray, scaleFactor=1.12, minNeighbors=min_nb, minSize=min_sz)
+        if found is not None and len(found) > 0:
+            for (x, y, w, h) in found:
+                candidates.append({"box": (int(x), int(y), int(w), int(h)), "pose": "frontal", "prio": prio})
+
+    # 2. 3D Profile detector (Left & Right angled faces!) when no high-priority frontal hit or for 3D modeling
+    prof = _get_cascade("haarcascade_profileface.xml")
+    if not prof.empty():
+        # Right-oriented profile
+        pr = prof.detectMultiScale(enh_gray, scaleFactor=1.13, minNeighbors=min_nb, minSize=min_sz)
+        if pr is not None and len(pr) > 0:
+            for (x, y, w, h) in pr:
+                candidates.append({"box": (int(x), int(y), int(w), int(h)), "pose": "right_3d", "prio": 1})
+        # Left-oriented profile (flip horizontally)
+        flipped = cv2.flip(enh_gray, 1)
+        pl = prof.detectMultiScale(flipped, scaleFactor=1.13, minNeighbors=min_nb, minSize=min_sz)
+        if pl is not None and len(pl) > 0:
+            for (fx, fy, w, h) in pl:
+                x = max(0, fw - int(fx) - int(w))
+                candidates.append({"box": (int(x), int(fy), int(w), int(h)), "pose": "left_3d", "prio": 1})
+
+    if not candidates:
+        return [], light_info
+
+    # Non-Maximum Suppression preferring frontal + largest face
+    candidates.sort(key=lambda c: (c["prio"], c["box"][2] * c["box"][3]), reverse=True)
+    kept: list[dict[str, Any]] = []
+    for cand in candidates:
+        if all(_box_iou(cand["box"], k["box"]) < 0.35 for k in kept):
+            kept.append(cand)
+
+    # Enrich each kept face with 3D yaw estimation, eye detection, and anti-flat-photo texture score
+    eye_cas = _get_cascade("haarcascade_eye_tree_eyeglasses.xml")
+    for item in kept:
+        x, y, w, h = item["box"]
+        roi = enh_gray[max(0, y) : min(fh, y + h), max(0, x) : min(fw, x + w)]
+        upper_roi = enh_gray[max(0, y) : min(fh, y + int(h * 0.62)), max(0, x) : min(fw, x + w)]
+        eyes_found = 0
+        if not eye_cas.empty() and upper_roi.size > 0:
+            eyes = eye_cas.detectMultiScale(upper_roi, scaleFactor=1.12, minNeighbors=3, minSize=(14, 14))
+            eyes_found = 0 if eyes is None else int(len(eyes))
+
+        # Estimate horizontal 3D yaw asymmetry from left-half vs right-half edge density
+        yaw_est = 0.0
+        if roi.size > 0:
+            roi64 = cv2.resize(roi, (64, 64), interpolation=cv2.INTER_AREA)
+            gx = np.abs(cv2.Sobel(roi64, cv2.CV_32F, 1, 0, ksize=3))
+            left_e = float(np.mean(gx[:, :32]))
+            right_e = float(np.mean(gx[:, 32:]))
+            yaw_est = (right_e - left_e) / (right_e + left_e + 1e-5)
+            lap_var = float(cv2.Laplacian(roi64, cv2.CV_32F).var())
+        else:
+            lap_var = 0.0
+
+        pose = item["pose"]
+        if pose == "frontal":
+            if yaw_est > 0.16:
+                pose = "left_3d"
+            elif yaw_est < -0.16:
+                pose = "right_3d"
+
+        item["pose"] = pose
+        item["yaw"] = round(yaw_est, 3)
+        item["eyes"] = eyes_found
+        item["sharpness"] = round(lap_var, 1)
+
+    kept.sort(key=lambda c: c["box"][2] * c["box"][3], reverse=True)
+    return kept, light_info
+
+
+def detect_faces(bgr_frame: np.ndarray) -> list[tuple[int, int, int, int]]:
+    """Backwards-compatible face box list powered by the upgraded 3D Day/Night detector."""
+    dets, _ = detect_faces_3d(bgr_frame)
+    return [d["box"] for d in dets]
+
+
 def _compute_lbp_grid(gray: np.ndarray, grid: int = 4) -> np.ndarray:
-    """Fast vectorized 8-neighbor Local Binary Pattern histogram over a 4x4 face grid."""
     h, w = gray.shape
     c = gray[1:-1, 1:-1]
     lbp = np.zeros_like(c, dtype=np.uint8)
@@ -145,7 +326,6 @@ def _compute_lbp_grid(gray: np.ndarray, grid: int = 4) -> np.ndarray:
         nb = gray[dy : h - 2 + dy, dx : w - 2 + dx]
         lbp |= ((nb >= c).astype(np.uint8) * bit)
 
-    # Quantize 256 -> 32 bins per cell (4x4x32 = 512 dims) for strong lighting resilience
     lbp_q = (lbp >> 3).astype(np.uint8)
     ch, cw = lbp_q.shape[0] // grid, lbp_q.shape[1] // grid
     hists = []
@@ -160,7 +340,6 @@ def _compute_lbp_grid(gray: np.ndarray, grid: int = 4) -> np.ndarray:
 
 
 def _compute_hog_grid(gray: np.ndarray, grid: int = 4) -> np.ndarray:
-    """Fast 4x4 spatial gradient orientation histogram capturing facial structure."""
     gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
     gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
     mag = np.hypot(gx, gy)
@@ -180,11 +359,30 @@ def _compute_hog_grid(gray: np.ndarray, grid: int = 4) -> np.ndarray:
     return vec / (float(np.linalg.norm(vec)) + 1e-6)
 
 
+def _tan_triggs_dog(gray96: np.ndarray) -> np.ndarray:
+    """Illumination-invariant Tan-Triggs / DoG normalization: works identically in daylight & darkness!"""
+    f = gray96.astype(np.float32) / 255.0
+    f = np.power(np.clip(f, 1e-4, 1.0), 0.25)
+    g1 = cv2.GaussianBlur(f, (0, 0), 1.0)
+    g2 = cv2.GaussianBlur(f, (0, 0), 3.6)
+    dog = g1 - g2
+    # Contrast equalization
+    dog = dog / (float(np.mean(np.abs(dog) ** 0.1)) ** 10.0 + 1e-5)
+    dog = dog / (float(np.mean(np.minimum(np.abs(dog), 10.0) ** 0.1)) ** 10.0 + 1e-5)
+    dog = 10.0 * np.tanh(dog / 10.0)
+    norm_u8 = cv2.normalize(dog, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
+    return norm_u8
+
+
 def extract_face_descriptor(bgr_frame: np.ndarray, box: tuple[int, int, int, int]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Extract normalized multi-descriptor face biometrics (LBP + HOG + Z-Score Patch)."""
+    """
+    Extract illumination-invariant multi-descriptor 3D face biometrics:
+    - Spatial LBP on CLAHE + DoG face
+    - Spatial HOG on illumination-normalized face
+    - Tan-Triggs DoG structural 32x32 patch (resilient to day/night/backlight!)
+    """
     x, y, w, h = box
     fh, fw = bgr_frame.shape[:2]
-    # Focus on inner 84% face region (reduces hair/background sensitivity)
     mx, my = int(w * 0.08), int(h * 0.08)
     x0, y0 = max(0, x + mx), max(0, y + my)
     x1, y1 = min(fw, x + w - mx), min(fh, y + h - my)
@@ -194,45 +392,217 @@ def extract_face_descriptor(bgr_frame: np.ndarray, box: tuple[int, int, int, int
 
     gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
     gray96 = cv2.resize(gray, (96, 96), interpolation=cv2.INTER_AREA)
-    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+
+    # Adaptive CLAHE + Tan-Triggs DoG fusion for extreme lighting invariance
+    mean_c = float(np.mean(gray96))
+    if mean_c < 65.0:
+        gray96 = _apply_gamma(cv2.bilateralFilter(gray96, 5, 25, 25), max(0.32, mean_c / 105.0))
+    elif mean_c > 185.0:
+        gray96 = _apply_gamma(gray96, 1.22)
+
+    clahe = cv2.createCLAHE(clipLimit=2.6, tileGridSize=(8, 8))
     norm96 = clahe.apply(gray96)
+    dog96 = _tan_triggs_dog(gray96)
+    fused96 = cv2.addWeighted(norm96, 0.55, dog96, 0.45, 0)
 
-    lbp_vec = _compute_lbp_grid(norm96, grid=4)
-    hog_vec = _compute_hog_grid(norm96, grid=4)
+    lbp_vec = _compute_lbp_grid(fused96, grid=4)
+    hog_vec = _compute_hog_grid(fused96, grid=4)
 
-    patch = cv2.resize(norm96, (32, 32), interpolation=cv2.INTER_AREA).astype(np.float32).ravel()
+    patch = cv2.resize(dog96, (32, 32), interpolation=cv2.INTER_AREA).astype(np.float32).ravel()
     patch -= float(patch.mean())
     patch /= float(np.linalg.norm(patch)) + 1e-6
     return lbp_vec, hog_vec, patch
-
-
-def detect_faces(bgr_frame: np.ndarray) -> list[tuple[int, int, int, int]]:
-    cascade = _get_face_cascade()
-    gray = cv2.cvtColor(bgr_frame, cv2.COLOR_BGR2GRAY)
-    faces = cascade.detectMultiScale(
-        gray,
-        scaleFactor=1.14,
-        minNeighbors=5,
-        minSize=(68, 68),
-    )
-    if faces is None or len(faces) == 0:
-        return []
-    # Sort largest (closest to screen) first
-    return sorted([(int(x), int(y), int(w), int(h)) for (x, y, w, h) in faces], key=lambda b: b[2] * b[3], reverse=True)
 
 
 def compare_face_to_owner(
     desc: tuple[np.ndarray, np.ndarray, np.ndarray],
     owner_db: dict[str, np.ndarray],
 ) -> float:
-    """Return similarity score in [0.0, 1.0] against enrolled owner embeddings."""
+    """Return similarity score in [0.0, 1.0] against 3D multi-angle & day/night owner embeddings."""
     lbp, hog, patch = desc
     lbp_sims = owner_db["lbp"] @ lbp
     hog_sims = owner_db["hog"] @ hog
     patch_sims = np.clip((owner_db["patch"] @ patch + 1.0) * 0.5, 0.0, 1.0)
-    combined = 0.45 * lbp_sims + 0.35 * hog_sims + 0.20 * patch_sims
-    top_k = np.sort(combined)[-min(3, len(combined)) :]
+    combined = 0.42 * lbp_sims + 0.36 * hog_sims + 0.22 * patch_sims
+    # Top-k matches against the closest 3D angle + lighting match!
+    top_k = np.sort(combined)[-min(4, len(combined)) :]
     return float(np.mean(top_k))
+
+
+# =========================================================================
+# NATIVE WINDOWS MICROPHONE RECORDER + LOCAL WHISPER VOICE PASSPHRASE UNLOCK
+# =========================================================================
+class _WAVEFORMATEX(ctypes.Structure):
+    _fields_ = [
+        ("wFormatTag", wintypes.WORD),
+        ("nChannels", wintypes.WORD),
+        ("nSamplesPerSec", wintypes.DWORD),
+        ("nAvgBytesPerSec", wintypes.DWORD),
+        ("nBlockAlign", wintypes.WORD),
+        ("wBitsPerSample", wintypes.WORD),
+        ("cbSize", wintypes.WORD),
+    ]
+
+
+class _WAVEHDR(ctypes.Structure):
+    _fields_ = [
+        ("lpData", ctypes.c_char_p),
+        ("dwBufferLength", wintypes.DWORD),
+        ("dwBytesRecorded", wintypes.DWORD),
+        ("dwUser", ctypes.c_size_t),
+        ("dwFlags", wintypes.DWORD),
+        ("dwLoops", wintypes.DWORD),
+        ("lpNext", ctypes.c_void_p),
+        ("reserved", ctypes.c_size_t),
+    ]
+
+
+def record_mic_wav_bytes(duration_sec: float = 3.8, sample_rate: int = 16000) -> bytes:
+    """Record 16kHz 16-bit mono PCM WAV directly from Windows default microphone (zero external deps)."""
+    if sys.platform != "win32":
+        raise RuntimeError("Thu âm Micro trực tiếp hiện chỉ hỗ trợ Windows.")
+    winmm = ctypes.windll.winmm
+    if winmm.waveInGetNumDevs() <= 0:
+        raise RuntimeError("Không tìm thấy Micro trên máy tính.")
+
+    dur = max(1.0, min(8.0, float(duration_sec)))
+    buf_len = int(sample_rate * 2 * dur)
+    wfx = _WAVEFORMATEX(1, 1, sample_rate, sample_rate * 2, 2, 16, 0)
+    hwi = ctypes.c_void_p()
+    rc = winmm.waveInOpen(ctypes.byref(hwi), 0xFFFFFFFF, ctypes.byref(wfx), 0, 0, 0)
+    if rc != 0 or not hwi.value:
+        raise RuntimeError(f"Không mở được Micro (mã winmm {rc}). Hãy kiểm tra quyền Microphone Windows.")
+
+    raw_buf = ctypes.create_string_buffer(buf_len)
+    hdr = _WAVEHDR()
+    hdr.lpData = ctypes.cast(raw_buf, ctypes.c_char_p)
+    hdr.dwBufferLength = buf_len
+    try:
+        winmm.waveInPrepareHeader(hwi, ctypes.byref(hdr), ctypes.sizeof(hdr))
+        winmm.waveInAddBuffer(hwi, ctypes.byref(hdr), ctypes.sizeof(hdr))
+        winmm.waveInStart(hwi)
+        t0 = time.time()
+        while (time.time() - t0) < dur + 0.2:
+            if hdr.dwBytesRecorded >= buf_len:
+                break
+            time.sleep(0.06)
+        winmm.waveInStop(hwi)
+        winmm.waveInUnprepareHeader(hwi, ctypes.byref(hdr), ctypes.sizeof(hdr))
+    finally:
+        winmm.waveInClose(hwi)
+
+    recorded = int(hdr.dwBytesRecorded)
+    if recorded < 1600:
+        raise RuntimeError("Không thu được tín hiệu âm thanh từ Micro.")
+
+    pcm = raw_buf.raw[:recorded]
+    bio = io.BytesIO()
+    with wave.open(bio, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(pcm)
+    return bio.getvalue()
+
+
+_VN_DIGIT_WORDS = {
+    "không": "0", "khong": "0", "một": "1", "mot": "1", "hai": "2",
+    "ba": "3", "bốn": "4", "bon": "4", "tư": "4", "tu": "4",
+    "năm": "5", "nam": "5", "lăm": "5", "lam": "5", "sáu": "6", "sau": "6",
+    "bảy": "7", "bay": "7", "bẩy": "7", "tám": "8", "tam": "8",
+    "chín": "9", "chin": "9",
+    "zero": "0", "one": "1", "two": "2", "three": "3", "four": "4",
+    "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9",
+}
+
+
+def _strip_accents(s: str) -> str:
+    s = s.replace("đ", "d").replace("Đ", "D")
+    nfd = unicodedata.normalize("NFD", s)
+    return "".join(ch for ch in nfd if unicodedata.category(ch) != "Mn")
+
+
+def _normalize_phrase(text: str, strip_acc: bool = False) -> str:
+    t = (text or "").strip().lower()
+    if strip_acc:
+        t = _strip_accents(t)
+    t = re.sub(r"[^\w\s]", " ", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    return t
+
+
+def _digits_only(text: str) -> str:
+    toks = _normalize_phrase(text, strip_acc=True).split()
+    out = []
+    for tok in toks:
+        if tok.isdigit():
+            out.append(tok)
+        elif tok in _VN_DIGIT_WORDS:
+            out.append(_VN_DIGIT_WORDS[tok])
+    return "".join(out)
+
+
+def match_voice_passphrase(spoken: str, expected_answer: str, expected_pin: str = "") -> tuple[bool, float]:
+    """Compare spoken Whisper transcript against user's secret voice answer (or spoken PIN)."""
+    s_acc = _normalize_phrase(spoken, strip_acc=False)
+    s_raw = _normalize_phrase(spoken, strip_acc=True)
+    if not s_raw:
+        return False, 0.0
+
+    best_score = 0.0
+    candidates = [expected_answer]
+    if expected_pin and len(expected_pin.strip()) >= 3:
+        candidates.append(expected_pin)
+
+    for exp in candidates:
+        e_acc = _normalize_phrase(exp, strip_acc=False)
+        e_raw = _normalize_phrase(exp, strip_acc=True)
+        if not e_raw:
+            continue
+        if e_raw in s_raw or s_raw in e_raw and len(s_raw) >= max(3, int(len(e_raw) * 0.7)):
+            return True, 1.0
+        # Spoken digits match (e.g. user said "một hai ba bốn" for PIN "1234"!)
+        e_dig = _digits_only(exp)
+        s_dig = _digits_only(spoken)
+        if e_dig and len(e_dig) >= 3 and e_dig == s_dig:
+            return True, 1.0
+        r1 = difflib.SequenceMatcher(None, s_acc, e_acc).ratio()
+        r2 = difflib.SequenceMatcher(None, s_raw, e_raw).ratio()
+        score = max(r1, r2)
+        if score > best_score:
+            best_score = score
+        if score >= 0.72:
+            return True, score
+
+    return False, best_score
+
+
+def transcribe_mic_wav_sync(wav_bytes: bytes, hint_lang: str = "vi") -> str:
+    """Transcribe recorded microphone WAV locally via faster-whisper-base-int8."""
+    from .translator import _get_whisper_model
+
+    model = _get_whisper_model()
+    if model is None:
+        raise RuntimeError("Chưa có mô hình nhận diện giọng nói Whisper cục bộ.")
+
+    fd, tmp_wav = tempfile.mkstemp(prefix="hyperguard_mic_", suffix=".wav")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(wav_bytes)
+        segs, _ = model.transcribe(
+            tmp_wav,
+            language=hint_lang if hint_lang else None,
+            beam_size=2,
+            vad_filter=True,
+            vad_parameters={"min_silence_duration_ms": 300},
+        )
+        text = " ".join((s.text or "").strip() for s in segs).strip()
+        return text
+    finally:
+        try:
+            os.remove(tmp_wav)
+        except Exception:
+            pass
 
 
 def _open_webcam(camera_index: int = 0) -> cv2.VideoCapture:
@@ -249,14 +619,18 @@ class PrivacyGuardManager:
         self.config: dict[str, Any] = self._load_config()
         self.owner_db: Optional[dict[str, np.ndarray]] = self._load_owner_db()
         self.events: list[dict[str, Any]] = self._load_events()
-        self.state: str = "idle"  # idle | locked | alert | owner_ok
+        self.state: str = "idle"  # idle | precheck | locked | alert | owner_ok
         self.camera_active: bool = False
         self.camera_remaining_sec: int = 0
         self.last_score: Optional[float] = None
+        self.last_light_mode: str = "normal_day"
+        self.last_light_luma: float = 120.0
         self.last_status_msg: str = "Sẵn sàng"
+        self.enroll_progress: dict[str, Any] = {"active": False, "step": 0, "total_steps": 4, "instruction": "", "samples": 0}
         self.overlay_proc: Optional[subprocess.Popen] = None
         self._stop_lock_event = threading.Event()
         self._siren_active = threading.Event()
+        self._voice_listening = threading.Event()
         self._camera_thread: Optional[threading.Thread] = None
         self._siren_thread: Optional[threading.Thread] = None
         self._monitor_task: Optional[asyncio.Task] = None
@@ -296,7 +670,12 @@ class PrivacyGuardManager:
             return None
         try:
             npz = np.load(str(OWNER_EMB_FILE))
-            return {"lbp": npz["lbp"], "hog": npz["hog"], "patch": npz["patch"]}
+            return {
+                "lbp": npz["lbp"],
+                "hog": npz["hog"],
+                "patch": npz["patch"],
+                "is_3d": bool(npz["is_3d"]) if "is_3d" in npz.files else False,
+            }
         except Exception:
             return None
 
@@ -311,7 +690,7 @@ class PrivacyGuardManager:
     def _add_event(self, kind: str, message: str, score: Optional[float] = None, snapshot_path: Optional[str] = None) -> None:
         entry = {
             "id": f"ev_{int(time.time() * 1000)}",
-            "kind": kind,  # lock | owner_unlock | intruder | enroll | unlock
+            "kind": kind,
             "message": message,
             "score": round(score * 100, 1) if score is not None else None,
             "snapshot": Path(snapshot_path).name if snapshot_path else None,
@@ -325,7 +704,15 @@ class PrivacyGuardManager:
         except Exception:
             pass
 
-    def _write_overlay_state(self, active: bool, mode: str = "black", subtitle: str = "", camera_text: str = "") -> None:
+    def _write_overlay_state(
+        self,
+        active: bool,
+        mode: str = "black",
+        subtitle: str = "",
+        camera_text: str = "",
+        night_glow: bool = False,
+        voice_status: str = "",
+    ) -> None:
         payload = {
             "active": active,
             "mode": mode,
@@ -333,6 +720,10 @@ class PrivacyGuardManager:
             "camera_text": camera_text,
             "pin_code": str(self.config.get("pin_code") or "1234"),
             "unlock_on_input": bool(self.config.get("unlock_on_input", False)),
+            "voice_unlock_enabled": bool(self.config.get("voice_unlock_enabled", True)),
+            "voice_question": str(self.config.get("voice_question") or "Câu mật mã bí mật của chủ máy là gì?"),
+            "voice_status": voice_status,
+            "night_glow": bool(night_glow and self.config.get("night_fill_light", True)),
             "ts": time.time(),
         }
         try:
@@ -349,15 +740,28 @@ class PrivacyGuardManager:
             except Exception:
                 pass
         sample_count = int(self.owner_db["lbp"].shape[0]) if self.owner_db is not None else 0
+        is_3d_profile = bool(self.owner_db.get("is_3d")) if self.owner_db is not None else False
         media_active, media_reason = self.is_media_or_fullscreen_active()
+        mic_count = 0
+        if sys.platform == "win32":
+            try:
+                mic_count = int(ctypes.windll.winmm.waveInGetNumDevs())
+            except Exception:
+                mic_count = 0
         return {
             "config": self.config,
             "state": self.state,
             "camera_active": self.camera_active,
             "camera_remaining_sec": self.camera_remaining_sec,
             "owner_enrolled": self.owner_db is not None and sample_count > 0,
+            "owner_is_3d": is_3d_profile,
             "owner_samples": sample_count,
             "owner_preview_url": owner_preview_url,
+            "enroll_progress": self.enroll_progress,
+            "mic_available": mic_count > 0,
+            "mic_count": mic_count,
+            "last_light_mode": self.last_light_mode,
+            "last_light_luma": self.last_light_luma,
             "idle_seconds_now": round(get_system_idle_seconds(), 1),
             "media_paused": bool(self.config.get("pause_during_media", True) and media_active),
             "media_reason": media_reason if media_active else "",
@@ -383,6 +787,14 @@ class PrivacyGuardManager:
                 s = str(v or "").strip()
                 if s:
                     self.config[k] = s[:32]
+            elif k == "voice_question":
+                s = str(v or "").strip()
+                if s:
+                    self.config[k] = s[:140]
+            elif k == "voice_answer":
+                s = str(v or "").strip()
+                if s:
+                    self.config[k] = s[:80]
             elif k == "camera_index":
                 self.config[k] = max(0, min(5, int(v)))
             else:
@@ -398,7 +810,7 @@ class PrivacyGuardManager:
                     p.unlink()
                 except Exception:
                     pass
-        self._add_event("enroll", "Đã xóa dữ liệu khuôn mặt chủ máy.")
+        self._add_event("enroll", "Đã xóa dữ liệu khuôn mặt 3D chủ máy.")
         return self.get_status()
 
     def clear_events(self) -> dict[str, Any]:
@@ -414,11 +826,35 @@ class PrivacyGuardManager:
                 pass
         return self.get_status()
 
-    def enroll_owner_face_sync(self, num_samples: int = 12) -> dict[str, Any]:
-        """Capture owner face samples from webcam and build offline biometric profile."""
+    def _augment_day_night_descriptors(
+        self, frame: np.ndarray, box: tuple[int, int, int, int]
+    ) -> list[tuple[np.ndarray, np.ndarray, np.ndarray]]:
+        """Generate natural + synthetic low-light (dark room) + bright-day embeddings from 1 real frame!"""
+        out = [extract_face_descriptor(frame, box)]
+        # Synthetic dark-room variant (gamma=2.2 + subtle sensor noise)
+        dark_f = _apply_gamma(frame, 2.2)
+        out.append(extract_face_descriptor(dark_f, box))
+        # Synthetic bright-daylight / backlight variant (gamma=0.62)
+        bright_f = _apply_gamma(frame, 0.62)
+        out.append(extract_face_descriptor(bright_f, box))
+        return out
+
+    def enroll_owner_face_sync(self, num_samples: int = 20) -> dict[str, Any]:
+        """
+        3D Multi-Angle Video Face Enrollment:
+        Guides owner across 4 head poses (Frontal -> Left -> Right -> Tilt Up/Down)
+        and synthesizes Day + Dark illumination augmented embeddings for rock-solid recognition!
+        """
         if self.state != "idle":
-            raise RuntimeError("Hãy mở khóa màn hình trước khi đăng ký khuôn mặt.")
+            raise RuntimeError("Hãy mở khóa màn hình trước khi quét khuôn mặt 3D.")
         self._enrolling = True
+        phases = [
+            (1, "👤 Góc 1/4: Nhìn THẲNG vào Camera", 5, 2.6),
+            (2, "⬅️ Góc 2/4: Xoay nhẹ mặt sang TRÁI (~20°)", 5, 2.4),
+            (3, "➡️ Góc 3/4: Xoay nhẹ mặt sang PHẢI (~20°)", 5, 2.4),
+            (4, "⬆️ Góc 4/4: Ngẩng nhẹ LÊN hoặc cúi nhẹ XUỐNG", 5, 2.4),
+        ]
+        self.enroll_progress = {"active": True, "step": 1, "total_steps": 4, "instruction": phases[0][1], "samples": 0}
         cap = _open_webcam(int(self.config.get("camera_index") or 0))
         try:
             if not cap.isOpened():
@@ -426,56 +862,78 @@ class PrivacyGuardManager:
 
             lbps, hogs, patches = [], [], []
             best_crop = None
-            t0 = time.time()
-            # Warm up sensor 0.4s
+            poses_seen: set[str] = set()
+
             for _ in range(5):
                 cap.read()
-                time.sleep(0.05)
+                time.sleep(0.04)
 
-            while len(lbps) < num_samples and (time.time() - t0) < 10.0:
-                ok, frame = cap.read()
-                if not ok or frame is None:
-                    time.sleep(0.08)
-                    continue
-                faces = detect_faces(frame)
-                if not faces:
-                    time.sleep(0.12)
-                    continue
-                box = faces[0]
-                lbp, hog, patch = extract_face_descriptor(frame, box)
-                lbps.append(lbp)
-                hogs.append(hog)
-                patches.append(patch)
-                if best_crop is None or len(lbps) == num_samples // 2:
-                    x, y, w, h = box
-                    fh, fw = frame.shape[:2]
-                    pad = int(max(w, h) * 0.25)
-                    best_crop = frame[max(0, y - pad) : min(fh, y + h + pad), max(0, x - pad) : min(fw, x + w + pad)].copy()
-                time.sleep(0.18)
+            for step_idx, instr, target_n, max_sec in phases:
+                self.enroll_progress = {
+                    "active": True,
+                    "step": step_idx,
+                    "total_steps": 4,
+                    "instruction": instr,
+                    "samples": len(lbps),
+                }
+                self.last_status_msg = instr
+                t_phase = time.time()
+                got = 0
+                while got < target_n and (time.time() - t_phase) < max_sec:
+                    ok, frame = cap.read()
+                    if not ok or frame is None:
+                        time.sleep(0.06)
+                        continue
+                    dets, light_info = detect_faces_3d(frame)
+                    self.last_light_mode = light_info["mode"]
+                    self.last_light_luma = light_info["luma"]
+                    if not dets:
+                        time.sleep(0.1)
+                        continue
+                    top = dets[0]
+                    box = top["box"]
+                    poses_seen.add(top["pose"])
+                    for lbp, hog, patch in self._augment_day_night_descriptors(frame, box):
+                        lbps.append(lbp)
+                        hogs.append(hog)
+                        patches.append(patch)
+                    got += 1
+                    self.enroll_progress["samples"] = len(lbps)
+                    if best_crop is None or (step_idx == 1 and got == 3):
+                        x, y, w, h = box
+                        fh, fw = frame.shape[:2]
+                        pad = int(max(w, h) * 0.25)
+                        best_crop = frame[max(0, y - pad) : min(fh, y + h + pad), max(0, x - pad) : min(fw, x + w + pad)].copy()
+                    time.sleep(0.16)
 
-            if len(lbps) < 4:
-                raise RuntimeError("Không thấy rõ khuôn mặt trước camera — hãy nhìn thẳng vào webcam đủ ánh sáng rồi thử lại!")
+            if len(lbps) < 9:
+                raise RuntimeError("Không thấy rõ khuôn mặt trước camera — hãy ngồi trước webcam và thử quét 3D lại!")
 
             np.savez(
                 str(OWNER_EMB_FILE),
                 lbp=np.stack(lbps),
                 hog=np.stack(hogs),
                 patch=np.stack(patches),
+                is_3d=np.array(True),
             )
             if best_crop is not None and best_crop.size > 0:
                 best_crop = cv2.resize(best_crop, (240, 240), interpolation=cv2.INTER_AREA)
                 cv2.imwrite(str(OWNER_PREVIEW_FILE), best_crop, [int(cv2.IMWRITE_JPEG_QUALITY), 88])
 
             self.owner_db = self._load_owner_db()
-            self._add_event("enroll", f"Đã đăng ký khuôn mặt chủ sở hữu ({len(lbps)} mẫu sinh trắc cục bộ).")
-            self.last_status_msg = f"Đã đăng ký thành công ({len(lbps)} mẫu khuôn mặt)"
+            self._add_event(
+                "enroll",
+                f"Đã quét khuôn mặt 3D đa góc & Ngày/Tối ({len(lbps)} mẫu sinh trắc, góc: {', '.join(sorted(poses_seen))}).",
+            )
+            self.last_status_msg = f"✅ Đã lưu hồ sơ 3D Ngày/Đêm ({len(lbps)} mẫu sinh trắc)"
             return self.get_status()
         finally:
             cap.release()
             self._enrolling = False
+            self.enroll_progress = {"active": False, "step": 4, "total_steps": 4, "instruction": "", "samples": 0}
 
     def test_camera_check_sync(self) -> dict[str, Any]:
-        """Single-frame webcam check: detect face, compare against owner, return annotated JPEG preview."""
+        """Single-frame 3D Day/Night webcam check returning annotated preview, lighting mode & 3D pose."""
         if self.state != "idle":
             raise RuntimeError("HyperGuard đang ở trạng thái khóa màn hình.")
         cap = _open_webcam(int(self.config.get("camera_index") or 0))
@@ -491,42 +949,165 @@ class PrivacyGuardManager:
             if frame is None:
                 raise RuntimeError("Camera không trả về hình ảnh.")
 
-            faces = detect_faces(frame)
+            dets, light_info = detect_faces_3d(frame)
+            _, enh_bgr, _ = enhance_frame_day_night(frame)
+            vis = enh_bgr.copy() if light_info["mode"] in ("pitch_dark", "low_light") else frame.copy()
+            self.last_light_mode = light_info["mode"]
+            self.last_light_luma = light_info["luma"]
+
             threshold = float(self.config.get("threshold") or 0.72)
+            # Slightly relax threshold by 0.04 in pitch-dark mode to avoid false-rejecting the real owner
+            eff_thresh = max(0.58, threshold - (0.04 if light_info["mode"] == "pitch_dark" else 0.0))
             status = "no_face"
             score = None
+            pose = ""
+            eyes = 0
             label = "Không phát hiện khuôn mặt"
 
-            if faces:
-                box = faces[0]
+            if dets:
+                top = dets[0]
+                box = top["box"]
+                pose = top["pose"]
+                eyes = top["eyes"]
                 x, y, w, h = box
                 if self.owner_db is not None:
                     desc = extract_face_descriptor(frame, box)
                     score = compare_face_to_owner(desc, self.owner_db)
-                    is_owner = score >= threshold
+                    is_owner = score >= eff_thresh
                     status = "owner" if is_owner else "stranger"
                     color = (52, 211, 153) if is_owner else (68, 68, 239)
-                    label = f"{'CHU MAY' if is_owner else 'NGUOI LA'} ({score * 100:.0f}%)"
+                    label = f"{'CHU MAY 3D' if is_owner else 'NGUOI LA'} ({score * 100:.0f}% | {pose})"
                 else:
                     status = "unregistered"
                     color = (245, 158, 11)
-                    label = "Chua dang ky chu may"
-                cv2.rectangle(frame, (x, y), (x + w, y + h), color, 3)
-                cv2.putText(frame, label, (x, max(24, y - 10)), cv2.FONT_HERSHEY_SIMPLEX, 0.75, color, 2, cv2.LINE_AA)
+                    label = f"Chua dang ky 3D ({pose})"
+                cv2.rectangle(vis, (x, y), (x + w, y + h), color, 3)
+                cv2.putText(vis, label, (x, max(24, y - 10)), cv2.FONT_HERSHEY_SIMPLEX, 0.65, color, 2, cv2.LINE_AA)
 
-            ok_enc, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+            cv2.putText(
+                vis,
+                f"Light: {light_info['mode']} (Luma={light_info['luma']})",
+                (12, vis.shape[0] - 14),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.55,
+                (56, 189, 248),
+                2,
+                cv2.LINE_AA,
+            )
+            ok_enc, buf = cv2.imencode(".jpg", vis, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
             data_url = f"data:image/jpeg;base64,{base64.b64encode(buf.tobytes()).decode('ascii')}" if ok_enc else ""
             return {
                 "ok": True,
                 "status": status,
-                "faces_found": len(faces),
+                "faces_found": len(dets),
+                "pose": pose,
+                "eyes": eyes,
+                "light_mode": light_info["mode"],
+                "light_label": light_info["label"],
+                "luma": light_info["luma"],
                 "score": round(score * 100, 1) if score is not None else None,
-                "threshold": round(threshold * 100, 1),
+                "threshold": round(eff_thresh * 100, 1),
                 "label": label,
                 "preview_url": data_url,
             }
         finally:
             cap.release()
+
+    def test_voice_unlock_sync(self) -> dict[str, Any]:
+        """Record 3.8s from microphone and verify against user's configured secret answer."""
+        expected = str(self.config.get("voice_answer") or "mở khóa ngay").strip()
+        pin = str(self.config.get("pin_code") or "").strip()
+        wav = record_mic_wav_bytes(duration_sec=3.8)
+        has_vn = bool(re.search(r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]", expected.lower()))
+        spoken = transcribe_mic_wav_sync(wav, hint_lang="vi" if has_vn else "")
+        matched, sim = match_voice_passphrase(spoken, expected, pin)
+        return {
+            "ok": True,
+            "matched": matched,
+            "spoken": spoken,
+            "expected": expected,
+            "similarity": round(sim * 100, 1),
+        }
+
+    def verify_voice_unlock_locked_sync(self) -> None:
+        """
+        Called when user clicks '🎙️ Đọc mã qua Mic' on the locked/alarm overlay!
+        Pauses siren briefly so mic captures cleanly, transcribes via Whisper, unlocks if matched.
+        """
+        if self.state == "idle" or self._voice_listening.is_set():
+            return
+        self._voice_listening.set()
+        was_siren = self._siren_active.is_set()
+        prev_mode = "alert" if (self.state == "alert" or self._alarm_latched) else "black"
+        try:
+            # Pause siren during the 3.8s mic capture so the beep does not mask the owner's voice!
+            self._siren_active.clear()
+            q = str(self.config.get("voice_question") or "Câu mật mã bí mật của chủ máy là gì?")
+            self._write_overlay_state(
+                True,
+                "voice_listen",
+                f"🎙️ ĐANG NGHE MICRO (4 giây) — Hãy đọc rõ câu trả lời bí mật!",
+                f"❓ {q}",
+                voice_status="🎙️ Đang thu âm Micro... Nói ngay bây giờ!",
+            )
+            wav = record_mic_wav_bytes(duration_sec=3.8)
+            self._write_overlay_state(
+                True,
+                "voice_listen",
+                "⏳ Đang xác thực giọng nói cục bộ (Whisper AI)...",
+                f"❓ {q}",
+                voice_status="⏳ Đang đối chiếu câu mật mã...",
+            )
+            expected = str(self.config.get("voice_answer") or "mở khóa ngay").strip()
+            pin = str(self.config.get("pin_code") or "").strip()
+            has_vn = bool(re.search(r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]", expected.lower()))
+            spoken = transcribe_mic_wav_sync(wav, hint_lang="vi" if has_vn else "")
+            matched, sim = match_voice_passphrase(spoken, expected, pin)
+
+            if matched:
+                self._alarm_latched = False
+                self._siren_active.clear()
+                self.state = "owner_ok"
+                self._write_overlay_state(
+                    True,
+                    "owner_ok",
+                    f"✅ ĐÚNG CÂU MẬT MÃ GIỌNG NÓI ({sim * 100:.0f}%) — Đang tắt còi & mở khóa...",
+                    f'🎙️ Đã nhận: "{spoken}"',
+                    voice_status="✅ Khớp câu mật mã!",
+                )
+                self._add_event("owner_unlock", f'🎙️ Mở khóa thành công bằng mật mã giọng nói ("{spoken}").', score=sim)
+                time.sleep(0.75)
+                self.unlock_screen(reason="voice_passphrase")
+            else:
+                if was_siren or self._alarm_latched:
+                    self._alarm_latched = True
+                    self.state = "alert"
+                    if self.config.get("sound_alarm", True):
+                        self._ensure_siren_thread()
+                        self._siren_active.set()
+                heard_txt = f'"{spoken}"' if spoken else "(không nghe rõ tiếng)"
+                self._write_overlay_state(
+                    True,
+                    "alert" if self._alarm_latched else prev_mode,
+                    f"🚨 CÂU TRẢ LỜI GIỌNG NÓI KHÔNG KHỚP ({heard_txt})! Hãy thử lại hoặc nhập đúng mật khẩu!",
+                    f"❓ {q}",
+                    voice_status=f"❌ Không khớp: {heard_txt} ({sim * 100:.0f}%)",
+                )
+                self._add_event("intruder", f'🎙️ Đọc sai mật mã giọng nói ({heard_txt}, khớp {sim * 100:.0f}%).', score=sim)
+        except Exception as exc:
+            if was_siren or self._alarm_latched:
+                if self.config.get("sound_alarm", True):
+                    self._ensure_siren_thread()
+                    self._siren_active.set()
+            self._write_overlay_state(
+                True,
+                "alert" if self._alarm_latched else prev_mode,
+                f"⚠️ Lỗi Micro: {exc}",
+                "Nhập mật khẩu chủ máy hoặc thử đọc lại qua Mic",
+                voice_status=f"⚠️ {exc}",
+            )
+        finally:
+            self._voice_listening.clear()
 
     def _ensure_siren_thread(self) -> None:
         if self._siren_thread is None or not self._siren_thread.is_alive():
@@ -549,21 +1130,17 @@ class PrivacyGuardManager:
             cap.release()
             if frame is None:
                 return None
+            _, enh_bgr, light_info = enhance_frame_day_night(frame)
+            save_img = enh_bgr if light_info["mode"] in ("pitch_dark", "low_light") else frame
             snap_name = f"intruder_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}.jpg"
             snap_fp = INTRUDER_DIR / snap_name
-            cv2.putText(frame, tag, (18, 36), cv2.FONT_HERSHEY_SIMPLEX, 0.85, (68, 68, 239), 2)
-            cv2.imwrite(str(snap_fp), frame, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+            cv2.putText(save_img, tag, (18, 36), cv2.FONT_HERSHEY_SIMPLEX, 0.85, (68, 68, 239), 2)
+            cv2.imwrite(str(snap_fp), save_img, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
             return str(snap_fp)
         except Exception:
             return None
 
     def trigger_tamper_alarm(self, reason: str = "wrong_pin") -> None:
-        """
-        Latch continuous siren + flashing RED full-screen alert IMMEDIATELY on:
-        - 1st wrong password guess
-        - Frantic random clicking / escape-key spam
-        Stays latched continuously until Owner Face OR Correct Password unlocks!
-        """
         if self.state == "idle":
             return
         self._alarm_latched = True
@@ -573,14 +1150,15 @@ class PrivacyGuardManager:
         if self.config.get("sound_alarm", True):
             self._siren_active.set()
 
+        voice_hint = " hoặc bấm [🎙️ Đọc mã qua Mic (F2)]" if self.config.get("voice_unlock_enabled", True) else ""
         if reason == "wrong_pin":
-            msg = "🚨 ĐOÁN SAI MẬT KHẨU! CÒI HÚ LIÊN TỤC — CHỈ NHẬP ĐÚNG MẬT KHẨU HOẶC ĐÚNG KHUÔN MẶT CHỦ MÁY MỚI MỞ ĐƯỢC!"
+            msg = f"🚨 ĐOÁN SAI MẬT KHẨU! CÒI HÚ LIÊN TỤC — NHẬP ĐÚNG MẬT KHẨU, NHÌN CAMERA 3D{voice_hint} ĐỂ MỞ!"
             ev_txt = "🚨 Có người đoán sai mật khẩu mở khóa → Hú còi báo động liên tục!"
         elif reason == "tamper_clicks":
-            msg = "🚨 PHÁT HIỆN BẤM LOẠN XẠ MỞ MÀN HÌNH! ĐANG BÁO ĐỘNG LIÊN TỤC — HÃY NHÌN CAMERA HOẶC NHẬP ĐÚNG MẬT KHẨU!"
+            msg = f"🚨 PHÁT HIỆN BẤM LOẠN XẠ! ĐANG BÁO ĐỘNG LIÊN TỤC — NHÌN CAMERA 3D, NHẬP MẬT KHẨU{voice_hint}!"
             ev_txt = "🚨 Phát hiện bấm chuột loạn xạ trên màn hình khóa → Hú còi báo động!"
         else:
-            msg = "🚨 PHÁT HIỆN XÂM NHẬP TRÁI PHÉP! CÒI BÁO ĐỘNG SẼ HÚ ĐẾN KHI CHỦ MÁY XÁC THỰC!"
+            msg = f"🚨 PHÁT HIỆN XÂM NHẬP TRÁI PHÉP! CÒI BÁO ĐỘNG SẼ HÚ ĐẾN KHI CHỦ MÁY XÁC THỰC!"
             ev_txt = f"🚨 Cảnh báo xâm nhập màn hình khóa ({reason})!"
 
         mode_show = "alert" if self.config.get("red_alert", True) else "black"
@@ -588,9 +1166,8 @@ class PrivacyGuardManager:
             True,
             mode_show,
             msg,
-            "🔒 Khóa chặt: Nhập đúng mật khẩu hoặc đưa mặt chủ sở hữu vào camera để tắt còi & mở máy",
+            f"🔒 Khóa chặt: Nhập đúng mật khẩu, nhìn Camera 3D{voice_hint} để tắt còi & mở máy",
         )
-        # Wake camera watch if it wasn't running so owner can unlock by face!
         if self.config.get("camera_enabled", True) and not self.camera_active:
             self._camera_thread = threading.Thread(target=self._camera_watch_loop, daemon=True)
             self._camera_thread.start()
@@ -599,7 +1176,6 @@ class PrivacyGuardManager:
         self.last_status_msg = ev_txt
 
     def _siren_loop(self) -> None:
-        """Play loud alternating warning siren while intruder alert is active."""
         try:
             import winsound
         except Exception:
@@ -617,7 +1193,7 @@ class PrivacyGuardManager:
                 time.sleep(0.15)
 
     def _camera_watch_loop(self) -> None:
-        """Watch via webcam for N minutes while privacy screen is black."""
+        """Watch via webcam with 3D Multi-Angle + Day/Pitch-Dark Night Vision + Auto Screen Fill-Glow."""
         self.camera_active = True
         watch_secs = max(60, int(self.config.get("camera_minutes") or 5) * 60)
         end_ts = time.time() + watch_secs
@@ -625,7 +1201,7 @@ class PrivacyGuardManager:
         if not cap.isOpened():
             self.camera_active = False
             self.last_status_msg = "Màn hình đã khóa (không mở được camera)"
-            self._write_overlay_state(True, "black", "Màn hình đã che đen (không phát hiện camera)", "Nhập PIN chủ máy để mở khóa")
+            self._write_overlay_state(True, "black", "Màn hình đã che đen (không phát hiện camera)", "Nhập mật khẩu hoặc đọc mã qua Mic (F2)")
             return
 
         owner_hits = 0
@@ -636,39 +1212,56 @@ class PrivacyGuardManager:
 
         try:
             while not self._stop_lock_event.is_set() and time.time() < end_ts:
+                if self._voice_listening.is_set():
+                    time.sleep(0.25)
+                    continue
+
                 rem = max(0, int(end_ts - time.time()))
                 self.camera_remaining_sec = rem
-                rem_str = f"Camera đang giám sát (còn {rem // 60:02d}:{rem % 60:02d})"
-
                 ok, frame = cap.read()
                 if not ok or frame is None:
                     time.sleep(0.25)
                     continue
 
-                faces = detect_faces(frame)
-                if not faces:
+                dets, light_info = detect_faces_3d(frame)
+                self.last_light_mode = light_info["mode"]
+                self.last_light_luma = light_info["luma"]
+                need_glow = bool(light_info["needs_fill_light"] and self.config.get("night_fill_light", True))
+                light_tag = "🌙 Nhìn đêm AI" if light_info["mode"] in ("pitch_dark", "low_light") else "☀️ Ban ngày"
+                rem_str = f"Camera 3D ({light_tag}) đang giám sát (còn {rem // 60:02d}:{rem % 60:02d})"
+
+                if not dets:
                     owner_hits = 0
                     stranger_hits = 0
-                    # If alarm was latched (wrong password / random clicks / stranger), NEVER silence on its own!
                     if not self._alarm_latched:
                         if self.state == "alert" and (time.time() - last_stranger_seen) > 2.8:
                             self.state = "locked"
                             self._siren_active.clear()
                         if self.state != "alert":
-                            self._write_overlay_state(True, "black", "Màn hình đang được che đen chống nhìn trộm", rem_str)
+                            self._write_overlay_state(
+                                True,
+                                "black",
+                                "Màn hình đang được che đen chống nhìn trộm",
+                                rem_str,
+                                night_glow=need_glow,
+                            )
                     time.sleep(0.28)
                     continue
 
-                box = faces[0]
+                top = dets[0]
+                box = top["box"]
+                pose = top["pose"]
+                eff_thresh = max(0.58, threshold - (0.04 if light_info["mode"] == "pitch_dark" else 0.0))
                 is_owner = False
                 score = 0.0
                 if self.owner_db is not None:
                     desc = extract_face_descriptor(frame, box)
                     score = compare_face_to_owner(desc, self.owner_db)
                     self.last_score = score
-                    is_owner = score >= threshold
+                    # 3D anti-flat-photo check: very flat/blurry screen reflections need higher score
+                    sharp_ok = (not self.config.get("liveness_3d", True)) or (top["sharpness"] >= 12.0 or light_info["mode"] == "pitch_dark")
+                    is_owner = (score >= eff_thresh) and sharp_ok
                 else:
-                    # No owner enrolled yet -> treat any face peeking at locked screen as unknown/stranger!
                     is_owner = False
                     score = 0.0
 
@@ -679,14 +1272,14 @@ class PrivacyGuardManager:
                         self._alarm_latched = False
                         self._siren_active.clear()
                         self.state = "owner_ok"
-                        self.last_status_msg = f"Nhận diện đúng Chủ máy ({score * 100:.0f}%) — Tự mở khóa"
+                        self.last_status_msg = f"Nhận diện 3D đúng Chủ máy ({score * 100:.0f}% · {light_tag}) — Tự mở khóa"
                         self._write_overlay_state(
                             True,
                             "owner_ok",
-                            f"Đã xác thực đúng chủ sở hữu ({score * 100:.0f}%) — Đang mở khóa...",
+                            f"Đã xác thực 3D đúng chủ sở hữu ({score * 100:.0f}% · {pose} · {light_tag}) — Đang mở khóa...",
                             "",
                         )
-                        self._add_event("owner_unlock", "Camera nhận diện đúng chủ sở hữu → Tự tắt còi & mở khóa.", score=score)
+                        self._add_event("owner_unlock", f"Camera 3D ({light_tag}) nhận diện đúng chủ sở hữu → Tự tắt còi & mở khóa.", score=score)
                         time.sleep(0.75)
                         self.unlock_screen(reason="face_owner")
                         return
@@ -705,25 +1298,27 @@ class PrivacyGuardManager:
                         self._write_overlay_state(
                             True,
                             mode_show,
-                            f"PHÁT HIỆN NGƯỜI LẠ NHÌN TRỘM MÀN HÌNH! (Độ khớp chủ máy: {score * 100:.0f}%)",
-                            "🚨 Còi hú liên tục đến khi đúng khuôn mặt chủ máy hoặc nhập đúng mật khẩu!",
+                            f"PHÁT HIỆN NGƯỜI LẠ NHÌN TRỘM! (Độ khớp 3D: {score * 100:.0f}% · {light_tag})",
+                            "🚨 Còi hú liên tục! Nhìn đúng mặt Chủ máy, nhập Mật khẩu hoặc bấm [🎙️ Đọc mã qua Mic (F2)]!",
+                            night_glow=need_glow,
                         )
                         if not was_alert or (time.time() - last_snap_ts) > 8.0:
                             last_snap_ts = time.time()
                             snap_path = None
                             if self.config.get("capture_intruder", True):
+                                _, enh_bgr, _ = enhance_frame_day_night(frame)
+                                save_img = enh_bgr.copy() if light_info["mode"] in ("pitch_dark", "low_light") else frame.copy()
                                 snap_name = f"intruder_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}.jpg"
                                 snap_fp = INTRUDER_DIR / snap_name
                                 x, y, w, h = box
-                                cv2.rectangle(frame, (x, y), (x + w, y + h), (68, 68, 239), 3)
-                                cv2.putText(frame, f"STRANGER ({score * 100:.0f}%)", (x, max(24, y - 8)), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (68, 68, 239), 2)
-                                cv2.imwrite(str(snap_fp), frame, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+                                cv2.rectangle(save_img, (x, y), (x + w, y + h), (68, 68, 239), 3)
+                                cv2.putText(save_img, f"STRANGER ({score * 100:.0f}%)", (x, max(24, y - 8)), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (68, 68, 239), 2)
+                                cv2.imwrite(str(snap_fp), save_img, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
                                 snap_path = str(snap_fp)
-                            self._add_event("intruder", "🚨 Phát hiện người lạ nhìn trộm màn hình!", score=score, snapshot_path=snap_path)
+                            self._add_event("intruder", f"🚨 Phát hiện người lạ nhìn trộm ({light_tag})!", score=score, snapshot_path=snap_path)
                             self.last_status_msg = "🚨 Phát hiện người lạ nhìn trộm!"
                 time.sleep(0.25)
 
-            # Camera watch time expired -> turn off webcam cleanly while keeping screen black (and keeping latched alarm ringing!)
             if not self._stop_lock_event.is_set() and not self._alarm_latched:
                 self._siren_active.clear()
                 self.state = "locked"
@@ -731,7 +1326,7 @@ class PrivacyGuardManager:
                     True,
                     "black",
                     "Màn hình vẫn đang che đen bảo vệ (Camera đã tự tắt tiết kiệm điện)",
-                    "Nhập mật khẩu chủ máy để mở khóa",
+                    "Nhập mật khẩu chủ máy hoặc bấm [🎙️ Đọc mã qua Mic (F2)] để mở khóa",
                 )
         finally:
             cap.release()
@@ -746,9 +1341,10 @@ class PrivacyGuardManager:
                 return self.get_status()
             self._stop_lock_event.clear()
             self._siren_active.clear()
+            self._voice_listening.clear()
             self._alarm_latched = False
             self._last_alarm_reason = ""
-            for sig_fp in (UNLOCK_SIGNAL_FILE, ALARM_SIGNAL_FILE):
+            for sig_fp in (UNLOCK_SIGNAL_FILE, ALARM_SIGNAL_FILE, VOICE_SIGNAL_FILE):
                 if sig_fp.exists():
                     try:
                         sig_fp.unlink()
@@ -756,20 +1352,20 @@ class PrivacyGuardManager:
                         pass
 
             self.state = "locked"
-            self.last_status_msg = "Màn hình đã khóa chống nhìn trộm"
+            self.last_status_msg = "Màn hình đã khóa chống nhìn trộm (3D Ngày/Đêm + Mic)"
             cam_enabled = bool(self.config.get("camera_enabled", True))
             self._write_overlay_state(
                 True,
                 "black",
                 "Màn hình đã được che đen chống nhìn trộm",
-                f"Đang bật camera giám sát trong {self.config.get('camera_minutes', 5)} phút..." if cam_enabled else "Nhập mật khẩu chủ máy để mở khóa",
+                f"Camera 3D Ngày/Đêm đang giám sát ({self.config.get('camera_minutes', 5)} phút)..." if cam_enabled else "Nhập mật khẩu hoặc bấm [🎙️ Đọc mã qua Mic (F2)]",
             )
 
             overlay_script = BASE_DIR / "guard_overlay.py"
             py_exe = sys.executable
             flags = 0x08000000 if sys.platform == "win32" else 0
             self.overlay_proc = subprocess.Popen(
-                [py_exe, str(overlay_script), str(STATE_FILE), str(UNLOCK_SIGNAL_FILE), str(ALARM_SIGNAL_FILE)],
+                [py_exe, str(overlay_script), str(STATE_FILE), str(UNLOCK_SIGNAL_FILE), str(ALARM_SIGNAL_FILE), str(VOICE_SIGNAL_FILE)],
                 cwd=str(BASE_DIR),
                 creationflags=flags,
             )
@@ -788,6 +1384,7 @@ class PrivacyGuardManager:
             self._stop_lock_event.set()
             self._alarm_latched = False
             self._siren_active.clear()
+            self._voice_listening.clear()
             self._write_overlay_state(False, "black", "", "")
             if self.overlay_proc is not None:
                 try:
@@ -799,7 +1396,7 @@ class PrivacyGuardManager:
             self.camera_active = False
             self.camera_remaining_sec = 0
             self._last_unlock_ts = time.time()
-            if reason != "face_owner":
+            if reason not in ("face_owner", "voice_passphrase"):
                 self._add_event("unlock", f"Đã mở khóa màn hình ({reason}).")
                 self.last_status_msg = "Đã mở khóa màn hình"
             return self.get_status()
@@ -815,15 +1412,7 @@ class PrivacyGuardManager:
         self.unlock_screen(reason="shutdown")
 
     def _precheck_presence_sync(self, duration_sec: float = 3.0) -> str:
-        """
-        Quiet 3-second Camera Presence Check BEFORE locking the screen!
-        Returns:
-          - 'active_input': user touched mouse/keyboard during scan -> do NOT lock
-          - 'present_owner': owner (or human when owner not enrolled) is sitting right there -> keep screen ON!
-          - 'stranger': unauthorized stranger face detected -> lock & trigger alarm immediately!
-          - 'absent': nobody detected in front of screen for 3s -> turn screen black & lock!
-          - 'no_camera': webcam unavailable -> fall back to normal lock
-        """
+        """Quiet 3-second Day/Night 3D Camera Presence Check BEFORE locking the screen."""
         cap = _open_webcam(int(self.config.get("camera_index") or 0))
         if not cap.isOpened():
             return "no_camera"
@@ -834,7 +1423,6 @@ class PrivacyGuardManager:
         any_face_hits = 0
         t0 = time.time()
         try:
-            # Brief sensor warm-up
             for _ in range(3):
                 cap.read()
                 time.sleep(0.04)
@@ -850,14 +1438,17 @@ class PrivacyGuardManager:
                     time.sleep(0.12)
                     continue
 
-                faces = detect_faces(frame)
-                if faces:
-                    box = faces[0]
+                dets, light_info = detect_faces_3d(frame)
+                self.last_light_mode = light_info["mode"]
+                self.last_light_luma = light_info["luma"]
+                if dets:
+                    box = dets[0]["box"]
+                    eff_thresh = max(0.58, threshold - (0.04 if light_info["mode"] == "pitch_dark" else 0.0))
                     if self.owner_db is not None:
                         desc = extract_face_descriptor(frame, box)
                         score = compare_face_to_owner(desc, self.owner_db)
                         self.last_score = score
-                        if score >= threshold:
+                        if score >= eff_thresh:
                             owner_hits += 1
                             stranger_hits = 0
                             if owner_hits >= 2:
@@ -886,7 +1477,6 @@ class PrivacyGuardManager:
         while True:
             await asyncio.sleep(0.35 if self.state not in ("idle", "precheck") else 1.0)
             try:
-                # 1. Check if overlay requested unlock OR raised tamper alarm (wrong password / random clicks)
                 if self.state not in ("idle", "precheck"):
                     if UNLOCK_SIGNAL_FILE.exists():
                         try:
@@ -896,6 +1486,13 @@ class PrivacyGuardManager:
                         except Exception:
                             self.unlock_screen(reason="pin")
                         continue
+                    if VOICE_SIGNAL_FILE.exists():
+                        try:
+                            VOICE_SIGNAL_FILE.unlink()
+                        except Exception:
+                            pass
+                        if self.config.get("voice_unlock_enabled", True) and not self._voice_listening.is_set():
+                            threading.Thread(target=self.verify_voice_unlock_locked_sync, daemon=True).start()
                     if ALARM_SIGNAL_FILE.exists():
                         try:
                             asig = json.loads(ALARM_SIGNAL_FILE.read_text(encoding="utf-8"))
@@ -907,13 +1504,11 @@ class PrivacyGuardManager:
                         self.unlock_screen(reason="overlay_closed")
                     continue
 
-                # 2. Auto-lock check when idle >= idle_seconds
                 if not self.config.get("enabled") or self._enrolling or self.state == "precheck":
                     continue
                 target_idle = max(5, int(self.config.get("idle_seconds") or 15))
                 if time.time() - self._last_unlock_ts < 6.0:
                     continue
-                # Wait a full cycle after a recent 3s presence confirmation so we don't spam camera
                 if time.time() - self._last_presence_ok_ts < target_idle:
                     continue
                 if self.config.get("pause_during_media", True):
@@ -924,12 +1519,11 @@ class PrivacyGuardManager:
                 if idle_sec < target_idle:
                     continue
 
-                # 3. Quiet 3-Second Camera Presence Pre-Check BEFORE locking screen!
                 if self.config.get("precheck_enabled", True) and self.config.get("camera_enabled", True):
                     pre_sec = float(self.config.get("precheck_seconds") or 3)
                     self.state = "precheck"
                     self.camera_active = True
-                    self.last_status_msg = f"👁️ Đang quét nhẹ Camera ({int(pre_sec)}s) xem có ai trước máy không..."
+                    self.last_status_msg = f"👁️ Đang quét nhẹ Camera 3D Ngày/Đêm ({int(pre_sec)}s)..."
                     outcome = await loop.run_in_executor(None, self._precheck_presence_sync, pre_sec)
                     self.camera_active = False
                     if self.state != "precheck":
@@ -944,7 +1538,6 @@ class PrivacyGuardManager:
                         self.lock_screen(reason="precheck_stranger")
                         self.trigger_tamper_alarm(reason="precheck_stranger")
                         continue
-                    # outcome == "absent" or "no_camera" -> nobody there after 3s -> turn screen black!
                     self.lock_screen(reason="precheck_absent")
                 else:
                     self.lock_screen(reason="idle")

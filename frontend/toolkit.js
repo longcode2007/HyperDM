@@ -205,7 +205,7 @@
     document.querySelectorAll(".toolkit-nav-item").forEach((b) => {
       b.classList.toggle("active", b.dataset.toolkitTab === tab);
     });
-    ["remove-ai", "qr", "compress", "guard", "translate"].forEach((t) => {
+    ["remove-ai", "qr", "compress", "guard", "translate", "shortener"].forEach((t) => {
       $(`tk-pane-${t}`)?.classList.toggle("hidden", t !== tab);
     });
     if (tab === "qr") {
@@ -217,6 +217,9 @@
     }
     if (tab === "translate") {
       initTranslateLanguages();
+    }
+    if (tab === "shortener") {
+      initShortenerWorkspace();
     }
   }
 
@@ -1350,6 +1353,8 @@
       if (document.activeElement !== $("guard-pin")) $("guard-pin").value = c.pin_code ?? "1234";
       $("guard-threshold").value = String(c.threshold ?? 0.72);
       $("guard-cam-on").checked = c.camera_enabled !== false;
+      if ($("guard-night-glow")) $("guard-night-glow").checked = c.night_fill_light !== false;
+      if ($("guard-liveness-3d")) $("guard-liveness-3d").checked = c.liveness_3d !== false;
       $("guard-auto-unlock").checked = c.auto_unlock_owner !== false;
       $("guard-red-alert").checked = c.red_alert !== false;
       $("guard-sound-alarm").checked = c.sound_alarm !== false;
@@ -1358,6 +1363,34 @@
       if ($("guard-pause-media")) $("guard-pause-media").checked = c.pause_during_media !== false;
       $("guard-capture").checked = c.capture_intruder !== false;
       $("guard-unlock-input").checked = !!c.unlock_on_input;
+      if ($("guard-voice-on")) $("guard-voice-on").checked = c.voice_unlock_enabled !== false;
+      if ($("guard-voice-q") && document.activeElement !== $("guard-voice-q")) {
+        $("guard-voice-q").value = c.voice_question || "Câu mật mã bí mật của chủ máy là gì?";
+      }
+      if ($("guard-voice-a") && document.activeElement !== $("guard-voice-a")) {
+        $("guard-voice-a").value = c.voice_answer || "mở khóa ngay";
+      }
+    }
+
+    const micBadge = $("guard-mic-badge");
+    if (micBadge) {
+      if (data.mic_available) {
+        micBadge.textContent = `🎙️ Mic sẵn sàng (${data.mic_count})`;
+        micBadge.className = "tk-tag clean";
+      } else {
+        micBadge.textContent = "⚠️ Chưa thấy Mic";
+        micBadge.className = "tk-tag warn";
+      }
+    }
+
+    const stepBox = $("guard-enroll-step");
+    if (stepBox) {
+      if (data.enroll_progress?.active) {
+        stepBox.textContent = `${data.enroll_progress.instruction} • Đã thu ${data.enroll_progress.samples} mẫu 3D Ngày/Tối...`;
+        stepBox.classList.remove("hidden");
+      } else {
+        stepBox.classList.add("hidden");
+      }
     }
 
     $("guard-master-card")?.classList.toggle("active-guard", !!c.enabled);
@@ -1391,7 +1424,8 @@
     const ph = $("guard-avatar-ph");
     const clrBtn = $("guard-btn-clear-owner");
     if (data.owner_enrolled) {
-      badge.textContent = `✅ Đã đăng ký (${data.owner_samples} mẫu)`;
+      const mode3d = data.owner_is_3d ? "3D Ngày/Đêm" : "Cơ bản";
+      badge.textContent = `✅ Đã đăng ký ${mode3d} (${data.owner_samples} mẫu)`;
       badge.className = "tk-tag clean";
       clrBtn.classList.remove("hidden");
       if (data.owner_preview_url) {
@@ -1399,7 +1433,7 @@
         img.classList.remove("hidden");
         ph.classList.add("hidden");
       }
-      $("guard-owner-desc").innerHTML = `Đã lưu hồ sơ sinh trắc chủ sở hữu cục bộ (${data.owner_samples} mẫu). Khi màn hình tối đen, camera sẽ nhận diện đúng bạn để tự mở khóa và hú còi + báo đỏ nếu gặp người lạ.`;
+      $("guard-owner-desc").innerHTML = `Đã lưu hồ sơ sinh trắc <strong>${mode3d}</strong> cục bộ (${data.owner_samples} mẫu đa góc + nhân bản sáng/tối). Nhận diện chuẩn cả ban ngày lẫn bóng tối!`;
     } else {
       badge.textContent = "Chưa đăng ký";
       badge.className = "tk-tag warn";
@@ -1453,6 +1487,8 @@
       pin_code: rawPin,
       threshold: Number($("guard-threshold").value) || 0.72,
       camera_enabled: $("guard-cam-on").checked,
+      night_fill_light: $("guard-night-glow") ? $("guard-night-glow").checked : true,
+      liveness_3d: $("guard-liveness-3d") ? $("guard-liveness-3d").checked : true,
       auto_unlock_owner: $("guard-auto-unlock").checked,
       red_alert: $("guard-red-alert").checked,
       sound_alarm: $("guard-sound-alarm").checked,
@@ -1461,6 +1497,9 @@
       pause_during_media: $("guard-pause-media") ? $("guard-pause-media").checked : true,
       capture_intruder: $("guard-capture").checked,
       unlock_on_input: $("guard-unlock-input").checked,
+      voice_unlock_enabled: $("guard-voice-on") ? $("guard-voice-on").checked : true,
+      voice_question: ($("guard-voice-q")?.value || "").trim() || "Câu mật mã bí mật của chủ máy là gì?",
+      voice_answer: ($("guard-voice-a")?.value || "").trim() || "mở khóa ngay",
     };
     try {
       const r = await fetch("/api/guard/config", {
@@ -1482,9 +1521,42 @@
 
   [
     "guard-enabled", "guard-idle-sec", "guard-cam-min", "guard-threshold",
-    "guard-cam-on", "guard-auto-unlock", "guard-red-alert", "guard-sound-alarm",
-    "guard-precheck", "guard-precheck-sec", "guard-pause-media", "guard-capture", "guard-unlock-input",
+    "guard-cam-on", "guard-night-glow", "guard-liveness-3d", "guard-auto-unlock", "guard-red-alert", "guard-sound-alarm",
+    "guard-precheck", "guard-precheck-sec", "guard-pause-media", "guard-capture", "guard-unlock-input", "guard-voice-on",
   ].forEach((id) => $(id)?.addEventListener("change", () => saveGuardConfig()));
+
+  $("guard-voice-save")?.addEventListener("click", () => saveGuardConfig("✅ Đã lưu câu hỏi & mật mã giọng nói mở khóa!"));
+  $("guard-voice-a")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      saveGuardConfig("✅ Đã lưu câu hỏi & mật mã giọng nói mở khóa!");
+    }
+  });
+  $("guard-voice-test")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    const out = $("guard-voice-test-res");
+    await saveGuardConfig();
+    btn.disabled = true;
+    btn.textContent = "🎙️ Đang nghe Micro (4 giây)... Hãy đọc câu trả lời!";
+    if (out) out.textContent = "🎙️ Đang thu âm Micro 4 giây — đọc rõ câu mật mã của bạn...";
+    try {
+      const r = await fetch("/api/guard/test-voice", { method: "POST" });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.detail || "Không thu được Micro");
+      if (out) {
+        out.innerHTML = d.matched
+          ? `<span style="color:#34d399;font-weight:700">✅ KHỚP MẬT MÃ GIỌNG NÓI (${d.similarity}%)! Nghe được: "${esc(d.spoken)}"</span>`
+          : `<span style="color:#f87171;font-weight:700">❌ Chưa khớp (${d.similarity}%). Nghe được: "${esc(d.spoken || "(im lặng)")}" • Đáp án đúng: "${esc(d.expected)}"</span>`;
+      }
+      tkToast(d.matched ? "✅ Giọng nói khớp 100% — Mở khóa Mic sẵn sàng!" : `Chưa khớp (${d.similarity}%)`, d.matched ? "success" : "error");
+    } catch (err) {
+      if (out) out.textContent = `❌ ${err.message}`;
+      tkToast(err.message, "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "🎤 Thử đọc câu trả lời qua Mic (4s)";
+    }
+  });
 
   $("guard-pin-save")?.addEventListener("click", () => saveGuardConfig("✅ Đã đổi mật khẩu / PIN mở khóa riêng thành công!"));
   $("guard-pin")?.addEventListener("keydown", (e) => {
@@ -1502,46 +1574,50 @@
   $("guard-btn-enroll")?.addEventListener("click", async (e) => {
     const btn = e.currentTarget;
     btn.disabled = true;
-    btn.textContent = "⏳ Nhìn thẳng webcam (3 giây)...";
-    tkToast("📸 Đang bật camera thu thập 12 mẫu khuôn mặt chủ sở hữu...");
+    btn.textContent = "⏳ Đang quét Video 3D (4 góc · ~10 giây)...";
+    tkToast("🎥 Hãy xoay nhẹ đầu theo hướng dẫn: Thẳng → Trái → Phải → Ngẩng/Cúi!");
+    const fastPoll = setInterval(() => refreshGuardStatus(true), 450);
     try {
       const r = await fetch("/api/guard/enroll", { method: "POST" });
       const data = await r.json();
       if (!r.ok) throw new Error(data.detail || "Không đăng ký được");
       renderGuardStatus(data);
-      tkToast("✅ Đã đăng ký khuôn mặt chủ máy thành công!", "success");
+      tkToast(`✅ Đã lưu khuôn mặt 3D Ngày/Đêm (${data.owner_samples} mẫu)!`, "success");
     } catch (err) {
       tkToast(err.message, "error");
     } finally {
+      clearInterval(fastPoll);
       btn.disabled = false;
-      btn.textContent = "📸 Đăng ký khuôn mặt chủ máy";
+      btn.textContent = "🎥 Quét Video 3D (Đa góc · Ngày/Tối)";
     }
   });
 
   $("guard-btn-testcam")?.addEventListener("click", async (e) => {
     const btn = e.currentTarget;
     btn.disabled = true;
-    btn.textContent = "⏳ Đang quét...";
+    btn.textContent = "⏳ Đang quét 3D...";
     try {
       const r = await fetch("/api/guard/test-camera", { method: "POST" });
       const data = await r.json();
       if (!r.ok) throw new Error(data.detail || "Không mở được camera");
       const box = $("guard-test-result");
       $("guard-test-img").src = data.preview_url;
+      const lightInfo = data.light_label ? ` • ${data.light_label} (Luma: ${data.luma})` : "";
+      const poseInfo = data.pose ? ` • Góc 3D: ${data.pose}` : "";
       $("guard-test-msg").textContent =
-        data.status === "owner"
-          ? `✅ NHẬN DIỆN ĐÚNG CHỦ MÁY (${data.score}% ≥ ${data.threshold}%)`
+        (data.status === "owner"
+          ? `✅ NHẬN DIỆN 3D ĐÚNG CHỦ MÁY (${data.score}% ≥ ${data.threshold}%)`
           : data.status === "stranger"
           ? `🚨 PHÁT HIỆN NGƯỜI LẠ (${data.score}% < ${data.threshold}%) — Sẽ hú còi & báo đỏ khi khóa!`
           : data.status === "unregistered"
-          ? `⚠️ Đã thấy khuôn mặt nhưng bạn chưa bấm Đăng ký khuôn mặt chủ máy.`
-          : "Không phát hiện khuôn mặt trước camera.";
+          ? `⚠️ Đã thấy khuôn mặt nhưng bạn chưa bấm Quét Video 3D chủ máy.`
+          : "Không phát hiện khuôn mặt trước camera.") + poseInfo + lightInfo;
       box.classList.remove("hidden");
     } catch (err) {
       tkToast(err.message, "error");
     } finally {
       btn.disabled = false;
-      btn.textContent = "🎥 Thử nhận diện Camera";
+      btn.textContent = "📷 Thử nhận diện Ngày/Đêm";
     }
   });
 
@@ -1824,6 +1900,336 @@
       btn.disabled = false;
     }
   });
+
+  // =========================================================================
+  // WORKSPACE 6: URL SHORTENER PRO (UTM + CUSTOM ALIAS + SEEDING + QR)
+  // =========================================================================
+  const SH_UTM_KEY = "hyperdm_shortener_utm_v1";
+  let shMode = "single"; // "single" | "batch"
+  let shLastSingle = null;
+  let shLastBatch = null;
+  let shInitialized = false;
+
+  function loadSavedUtmPrefs() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(SH_UTM_KEY) || "{}");
+      if (saved.utm_source && $("sh-utm-source")) $("sh-utm-source").value = saved.utm_source;
+      if (saved.utm_medium && $("sh-utm-medium")) $("sh-utm-medium").value = saved.utm_medium;
+      if (saved.utm_campaign && $("sh-utm-campaign")) $("sh-utm-campaign").value = saved.utm_campaign;
+      if (saved.utm_term && $("sh-utm-term")) $("sh-utm-term").value = saved.utm_term;
+      syncUtmChipHighlights();
+    } catch {}
+  }
+
+  function saveUtmPrefs() {
+    try {
+      localStorage.setItem(
+        SH_UTM_KEY,
+        JSON.stringify({
+          utm_source: ($("sh-utm-source")?.value || "").trim(),
+          utm_medium: ($("sh-utm-medium")?.value || "").trim(),
+          utm_campaign: ($("sh-utm-campaign")?.value || "").trim(),
+          utm_term: ($("sh-utm-term")?.value || "").trim(),
+        })
+      );
+    } catch {}
+  }
+
+  function syncUtmChipHighlights() {
+    const src = ($("sh-utm-source")?.value || "").trim().toLowerCase();
+    const med = ($("sh-utm-medium")?.value || "").trim().toLowerCase();
+    document.querySelectorAll("#sh-src-chips [data-utm-src]").forEach((b) => {
+      b.classList.toggle("btn-primary", b.dataset.utmSrc === src);
+    });
+    document.querySelectorAll("#sh-med-chips [data-utm-med]").forEach((b) => {
+      b.classList.toggle("btn-primary", b.dataset.utmMed === med);
+    });
+  }
+
+  function updateShortenerPreview() {
+    const prev = $("sh-preview-url");
+    if (!prev) return;
+    let raw = ($("sh-url")?.value || "").trim();
+    if (!raw) {
+      prev.textContent = "Nhập link đích ở trên...";
+      return;
+    }
+    if (!/^https?:\/\//i.test(raw)) raw = "https://" + raw;
+    try {
+      const u = new URL(raw);
+      const pairs = [
+        ["utm_source", ($("sh-utm-source")?.value || "").trim()],
+        ["utm_medium", ($("sh-utm-medium")?.value || "").trim()],
+        ["utm_campaign", ($("sh-utm-campaign")?.value || "").trim()],
+        ["utm_content", shMode === "single" ? ($("sh-utm-content")?.value || "").trim() : "{dong_seeding}"],
+        ["utm_term", ($("sh-utm-term")?.value || "").trim()],
+      ];
+      pairs.forEach(([k, v]) => {
+        if (v) u.searchParams.set(k, v);
+      });
+      prev.textContent = u.toString();
+    } catch {
+      prev.textContent = raw;
+    }
+  }
+
+  function setShortenerMode(mode) {
+    shMode = mode;
+    $("sh-mode-single")?.classList.toggle("btn-primary", mode === "single");
+    $("sh-mode-batch")?.classList.toggle("btn-primary", mode === "batch");
+    $("sh-single-opts")?.classList.toggle("hidden", mode !== "single");
+    $("sh-batch-opts")?.classList.toggle("hidden", mode !== "batch");
+    $("sh-utm-content-wrap")?.classList.toggle("hidden", mode !== "single");
+    const goBtn = $("sh-btn-go");
+    if (goBtn) goBtn.textContent = mode === "batch" ? "⚡ Rút gọn hàng loạt (Seeding)" : "⚡ Rút gọn link ngay";
+    updateShortenerPreview();
+  }
+
+  async function renderShortenerHistory() {
+    try {
+      const r = await fetch("/api/shortener/history");
+      if (!r.ok) return;
+      const d = await r.json();
+      const items = d.items || [];
+      const title = $("sh-hist-title");
+      const list = $("sh-hist-list");
+      if (title) title.textContent = `Link đã tạo trên máy này (${items.length})`;
+      if (!list) return;
+      if (!items.length) {
+        list.innerHTML = `<div class="tk-queue-empty">Chưa có link rút gọn nào.</div>`;
+        return;
+      }
+      list.innerHTML = items
+        .map(
+          (it) => `
+          <div class="tk-q-item" style="grid-template-columns:1fr auto">
+            <div class="tk-q-meta">
+              <div class="tk-q-name" style="color:#38bdf8">${esc(it.short_url)} <span style="font-size:10.5px;color:#64748b;font-weight:400">(${esc(it.provider || "")} · ${esc(it.created_at || "")})</span></div>
+              <div class="tk-q-sub" title="${esc(it.target_url)}">${esc(it.target_url)}</div>
+            </div>
+            <div style="display:flex;gap:4px">
+              <button class="btn" style="padding:4px 7px;font-size:11px" data-sh-copy="${esc(it.short_url)}" title="Sao chép">📋</button>
+              <button class="btn" style="padding:4px 7px;font-size:11px" data-sh-qr="${esc(it.short_url)}" title="Tạo mã QR tùy chỉnh">📱</button>
+              <button class="btn" style="padding:4px 7px;font-size:11px" data-sh-del="${esc(it.id)}" title="Xóa">✕</button>
+            </div>
+          </div>`
+        )
+        .join("");
+
+      list.querySelectorAll("[data-sh-copy]").forEach((b) => {
+        b.addEventListener("click", async () => {
+          try {
+            await navigator.clipboard.writeText(b.dataset.shCopy);
+            tkToast(`📋 Đã sao chép: ${b.dataset.shCopy}`, "success");
+          } catch {}
+        });
+      });
+      list.querySelectorAll("[data-sh-qr]").forEach((b) => {
+        b.addEventListener("click", () => {
+          jumpShortUrlToQrStudio(b.dataset.shQr);
+        });
+      });
+      list.querySelectorAll("[data-sh-del]").forEach((b) => {
+        b.addEventListener("click", async () => {
+          await fetch(`/api/shortener/history/${encodeURIComponent(b.dataset.shDel)}`, { method: "DELETE" });
+          renderShortenerHistory();
+        });
+      });
+    } catch {}
+  }
+
+  function jumpShortUrlToQrStudio(shortUrl) {
+    tk.qrType = "url";
+    switchTab("qr");
+    document.querySelectorAll("#tk-qr-types [data-qr-type]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.qrType === "url");
+    });
+    renderQrFields();
+    const urlInp = document.querySelector('#tk-qr-fields [data-qr-field="url"]');
+    if (urlInp) {
+      urlInp.value = shortUrl;
+      scheduleQrGenerate(20);
+    }
+    tkToast("🎨 Đã nạp link ngắn sang Trình tạo mã QR — bạn có thể đổi màu, chèn logo tùy ý!", "success");
+  }
+
+  function initShortenerWorkspace() {
+    if (!shInitialized) {
+      shInitialized = true;
+      loadSavedUtmPrefs();
+      $("sh-mode-single")?.addEventListener("click", () => setShortenerMode("single"));
+      $("sh-mode-batch")?.addEventListener("click", () => setShortenerMode("batch"));
+
+      document.querySelectorAll("#sh-src-chips [data-utm-src]").forEach((b) => {
+        b.addEventListener("click", () => {
+          const inp = $("sh-utm-source");
+          if (!inp) return;
+          inp.value = inp.value.trim().toLowerCase() === b.dataset.utmSrc ? "" : b.dataset.utmSrc;
+          syncUtmChipHighlights();
+          saveUtmPrefs();
+          updateShortenerPreview();
+        });
+      });
+      document.querySelectorAll("#sh-med-chips [data-utm-med]").forEach((b) => {
+        b.addEventListener("click", () => {
+          const inp = $("sh-utm-medium");
+          if (!inp) return;
+          inp.value = inp.value.trim().toLowerCase() === b.dataset.utmMed ? "" : b.dataset.utmMed;
+          syncUtmChipHighlights();
+          saveUtmPrefs();
+          updateShortenerPreview();
+        });
+      });
+
+      ["sh-url", "sh-utm-source", "sh-utm-medium", "sh-utm-campaign", "sh-utm-content", "sh-utm-term"].forEach((id) => {
+        $(id)?.addEventListener("input", () => {
+          syncUtmChipHighlights();
+          saveUtmPrefs();
+          updateShortenerPreview();
+        });
+      });
+
+      $("sh-btn-reset")?.addEventListener("click", () => {
+        ["sh-url", "sh-alias", "sh-utm-content", "sh-batch-lines"].forEach((id) => {
+          if ($(id)) $(id).value = "";
+        });
+        updateShortenerPreview();
+      });
+
+      $("sh-btn-go")?.addEventListener("click", async (e) => {
+        const btn = e.currentTarget;
+        const url = ($("sh-url")?.value || "").trim();
+        const provider = $("sh-provider")?.value || "auto";
+        const utm_source = ($("sh-utm-source")?.value || "").trim();
+        const utm_medium = ($("sh-utm-medium")?.value || "").trim();
+        const utm_campaign = ($("sh-utm-campaign")?.value || "").trim();
+        const utm_content = ($("sh-utm-content")?.value || "").trim();
+        const utm_term = ($("sh-utm-term")?.value || "").trim();
+        saveUtmPrefs();
+
+        btn.disabled = true;
+        btn.textContent = "⏳ Đang rút gọn link...";
+        try {
+          if (shMode === "batch") {
+            const lines = ($("sh-batch-lines")?.value || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+            if (!lines.length) throw new Error("Hãy nhập ít nhất 1 dòng nơi đăng hoặc URL!");
+            const r = await fetch("/api/shortener/batch", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ url, lines, provider, utm_source, utm_medium, utm_campaign, utm_term }),
+            });
+            const d = await r.json();
+            if (!r.ok) throw new Error(d.detail || "Lỗi rút gọn hàng loạt");
+            shLastBatch = d;
+            $("sh-res-empty")?.classList.add("hidden");
+            $("sh-res-single")?.classList.add("hidden");
+            const bWrap = $("sh-res-batch");
+            bWrap?.classList.remove("hidden");
+            $("sh-res-prov").textContent = `${d.count}/${d.total} link OK`;
+            $("sh-batch-summary").textContent = `✅ Đã tạo xong ${d.count}/${d.total} link seeding!`;
+            $("sh-batch-list").innerHTML = (d.items || [])
+              .map((it) =>
+                it.ok
+                  ? `<div class="tk-q-item" style="grid-template-columns:1fr auto">
+                      <div class="tk-q-meta">
+                        <div class="tk-q-name" style="color:#38bdf8">${esc(it.short_url)}</div>
+                        <div class="tk-q-sub">📌 ${esc(it.label)}</div>
+                      </div>
+                      <button class="btn" style="padding:4px 7px;font-size:11px" data-bcopy="${esc(it.short_url)}">📋</button>
+                    </div>`
+                  : `<div class="tk-q-item" style="grid-template-columns:1fr"><div class="tk-q-sub" style="color:#f87171">❌ ${esc(it.label)}: ${esc(it.error)}</div></div>`
+              )
+              .join("");
+            $("sh-batch-list").querySelectorAll("[data-bcopy]").forEach((b) => {
+              b.addEventListener("click", async () => {
+                await navigator.clipboard.writeText(b.dataset.bcopy).catch(() => {});
+                tkToast(`📋 Đã sao chép: ${b.dataset.bcopy}`, "success");
+              });
+            });
+            tkToast(`✅ Đã rút gọn xong ${d.count} link seeding!`, "success");
+          } else {
+            if (!url) throw new Error("Vui lòng nhập Link đích cần rút gọn!");
+            const r = await fetch("/api/shortener/shorten", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                url,
+                custom_alias: ($("sh-alias")?.value || "").trim(),
+                provider,
+                utm_source,
+                utm_medium,
+                utm_campaign,
+                utm_content,
+                utm_term,
+                include_qr: true,
+              }),
+            });
+            const d = await r.json();
+            if (!r.ok) throw new Error(d.detail || "Không thể rút gọn link");
+            shLastSingle = d;
+            $("sh-res-empty")?.classList.add("hidden");
+            $("sh-res-batch")?.classList.add("hidden");
+            $("sh-res-single")?.classList.remove("hidden");
+            $("sh-res-prov").textContent = d.provider || "OK";
+            const a = $("sh-res-link");
+            a.textContent = d.short_url;
+            a.href = d.short_url;
+            $("sh-res-target").textContent = `→ ${d.target_url}`;
+            if (d.qr_data_url) {
+              $("sh-res-qr-img").src = d.qr_data_url;
+              $("sh-res-qr-img").style.display = "block";
+            } else {
+              $("sh-res-qr-img").style.display = "none";
+            }
+            try { await navigator.clipboard.writeText(d.short_url); } catch {}
+            tkToast(`🔗 Đã rút gọn & tự sao chép: ${d.short_url}`, "success");
+          }
+          renderShortenerHistory();
+        } catch (err) {
+          tkToast(err.message, "error");
+        } finally {
+          btn.disabled = false;
+          setShortenerMode(shMode);
+        }
+      });
+
+      $("sh-res-copy")?.addEventListener("click", async () => {
+        if (!shLastSingle?.short_url) return;
+        await navigator.clipboard.writeText(shLastSingle.short_url).catch(() => {});
+        tkToast(`📋 Đã sao chép: ${shLastSingle.short_url}`, "success");
+      });
+      $("sh-res-qr-dl")?.addEventListener("click", () => {
+        if (shLastSingle?.qr_data_url) triggerDownload(shLastSingle.qr_data_url, `QR_${shLastSingle.id || "shortlink"}.png`);
+      });
+      $("sh-res-qr-custom")?.addEventListener("click", () => {
+        if (shLastSingle?.short_url) jumpShortUrlToQrStudio(shLastSingle.short_url);
+      });
+      $("sh-batch-copy-all")?.addEventListener("click", async () => {
+        if (!shLastBatch?.items) return;
+        const txt = shLastBatch.items.filter((x) => x.ok).map((x) => `${x.label}\t${x.short_url}`).join("\n");
+        await navigator.clipboard.writeText(txt).catch(() => {});
+        tkToast("📋 Đã sao chép toàn bộ bảng link seeding (dán thẳng vào Google Sheets)!", "success");
+      });
+      $("sh-batch-csv")?.addEventListener("click", () => {
+        if (!shLastBatch?.csv) return;
+        const blob = new Blob([shLastBatch.csv], { type: "text/csv;charset=utf-8" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "HyperDM-Seeding-Links.csv";
+        a.click();
+      });
+      $("sh-hist-csv")?.addEventListener("click", () => {
+        window.open("/api/shortener/export-csv", "_blank");
+      });
+      $("sh-hist-clear")?.addEventListener("click", async () => {
+        await fetch("/api/shortener/clear", { method: "POST" });
+        renderShortenerHistory();
+        tkToast("Đã xóa lịch sử link rút gọn.", "info");
+      });
+    }
+    updateShortenerPreview();
+    renderShortenerHistory();
+  }
 
   // Init default QR fields
   renderQrFields();

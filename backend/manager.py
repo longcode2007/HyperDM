@@ -51,6 +51,8 @@ class DownloadManager:
         self._cancel_flags: dict[str, bool] = {}
         self._transient_cookies: dict[str, list[dict]] = {}
         self._transient_uas: dict[str, str] = {}
+        self._last_disk_save: dict[str, float] = {}
+        self._last_status_saved: dict[str, str] = {}
         self._listeners: set[Callable[[dict], None]] = set()
         self._load_existing()
 
@@ -348,7 +350,12 @@ class DownloadManager:
 
     async def _on_task_progress(self, task: DownloadTask) -> None:
         self.tasks[task.id] = task
-        self.storage.save_task(task)
+        now = time.monotonic()
+        status_changed = self._last_status_saved.get(task.id) != task.status
+        if status_changed or (now - self._last_disk_save.get(task.id, 0.0)) >= 1.5:
+            self.storage.save_task(task)
+            self._last_disk_save[task.id] = now
+            self._last_status_saved[task.id] = task.status
         self._emit("task_updated", task.model_dump())
 
     async def _run_post_process_if_enabled(self, task: DownloadTask) -> None:
@@ -618,8 +625,10 @@ class DownloadManager:
             self._running.pop(task_id, None)
             self._pause_flags.pop(task_id, None)
             self._cancel_flags.pop(task_id, None)
-            self._transient_cookies.pop(task_id, None)
-            self._transient_uas.pop(task_id, None)
+            # Keep transient browser cookies/UA when paused or errored so Resume keeps working seamlessly!
+            if task.status in ("completed", "canceled"):
+                self._transient_cookies.pop(task_id, None)
+                self._transient_uas.pop(task_id, None)
             await self._schedule()
 
     async def _schedule(self) -> None:

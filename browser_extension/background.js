@@ -502,11 +502,37 @@ async function collectLocalCookies(targetUrl, cfg) {
   }
 }
 
+function sanitizeDownloadUrl(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    // Strip ephemeral partial-byte CDN query parameters (fbcdn/tiktok/range) that cause mid-video stalls!
+    if (/fbcdn\.net|tiktokcdn|cdninstagram/i.test(u.hostname)) {
+      u.searchParams.delete("bytestart");
+      u.searchParams.delete("byteend");
+      u.searchParams.delete("range");
+    }
+    return u.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
+  const ac = new AbortController();
+  const tid = setTimeout(() => ac.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: ac.signal });
+  } finally {
+    clearTimeout(tid);
+  }
+}
+
 async function sendToHyperDM(url, opts = {}) {
   const cfg = await getConfig();
-  const cookieEntries = await collectLocalCookies(url, cfg);
+  const cleanUrl = sanitizeDownloadUrl(url);
+  const cookieEntries = await collectLocalCookies(cleanUrl, cfg);
   const payload = {
-    url,
+    url: cleanUrl,
     filename: opts.filename || null,
     task_type: opts.task_type || null,
     download_profile: opts.download_profile || "auto",
@@ -524,26 +550,39 @@ async function sendToHyperDM(url, opts = {}) {
     auto_start: true,
   };
 
-  const res = await fetch(`${baseUrl(cfg.port)}/api/downloads`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || `HTTP ${res.status}`);
+  let lastErr = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetchWithTimeout(
+        `${baseUrl(cfg.port)}/api/downloads`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        },
+        15000
+      );
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || `HTTP ${res.status}`);
+      }
+      return { task: await res.json(), port: cfg.port };
+    } catch (e) {
+      lastErr = e;
+      if (attempt === 0) await new Promise((r) => setTimeout(r, 700));
+    }
   }
-  return { task: await res.json(), port: cfg.port };
+  throw lastErr || new Error("Không kết nối được máy chủ HyperDM.");
 }
 
 function watchTaskCompletion(taskId, port, tabId) {
   if (!taskId || !tabId) return;
   let tries = 0;
-  const maxTries = 75; // ~90s
+  const maxTries = 180; // ~4.5 minutes for long HD/4K videos
   const poll = async () => {
     tries++;
     try {
-      const r = await fetch(`${baseUrl(port)}/api/downloads/${encodeURIComponent(taskId)}`);
+      const r = await fetchWithTimeout(`${baseUrl(port)}/api/downloads/${encodeURIComponent(taskId)}`, {}, 6000);
       if (!r.ok) return;
       const t = await r.json();
       if (t.status === "completed") {
@@ -557,10 +596,10 @@ function watchTaskCompletion(taskId, port, tabId) {
       }
       if (t.status === "canceled" || t.status === "paused") return;
     } catch {
-      return;
+      // Transient hiccup while app is busy — keep watching instead of giving up!
     }
     if (tries < maxTries) {
-      setTimeout(poll, 1200);
+      setTimeout(poll, 1500);
     }
   };
   setTimeout(poll, 1500);
@@ -1185,6 +1224,26 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     const list = tid ? tabSniffedMedia.get(tid) || [] : [];
     sendResponse({ ok: true, items: list });
     return false;
+  }
+
+  if (msg.type === "HYPERDM_SHORTEN_URL") {
+    getConfig()
+      .then(async (cfg) => {
+        const r = await fetchWithTimeout(
+          `${baseUrl(cfg.port)}/api/shortener/shorten`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ url: msg.url || "", provider: "auto", include_qr: false }),
+          },
+          15000
+        );
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.detail || `HTTP ${r.status}`);
+        sendResponse({ ok: true, data: d });
+      })
+      .catch((e) => sendResponse({ ok: false, error: e.message }));
+    return true;
   }
 
   if (msg.type === "HYPERSHIELD_BLOCKED_DELTA") {

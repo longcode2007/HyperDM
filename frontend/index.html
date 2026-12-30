@@ -117,6 +117,10 @@
           <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z"/></svg></span>
           <span>Dịch &amp; Lồng tiếng AI</span>
         </button>
+        <button class="nav-item toolkit-nav-item" data-toolkit-tab="shortener">
+          <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71"/></svg></span>
+          <span>Rút gọn link + UTM</span>
+        </button>
       </nav>
 
       <div class="sidebar-footer">
@@ -248,6 +252,10 @@
               <button class="tk-seg-tab" data-tk-tab="translate">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z"/></svg>
                 <span>Dịch &amp; Lồng tiếng</span>
+              </button>
+              <button class="tk-seg-tab" data-tk-tab="shortener">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71"/></svg>
+                <span>Rút gọn link</span>
               </button>
             </div>
           </div>
@@ -954,7 +962,17 @@
                 <label class="tk-switch">
                   <input type="checkbox" id="guard-cam-on" checked />
                   <span class="tk-switch-track"></span>
-                  <span class="tk-switch-text">Bật Camera nhận diện chủ máy &amp; người lạ</span>
+                  <span class="tk-switch-text">Bật Camera 3D nhận diện chủ máy &amp; người lạ</span>
+                </label>
+                <label class="tk-switch">
+                  <input type="checkbox" id="guard-night-glow" checked />
+                  <span class="tk-switch-track"></span>
+                  <span class="tk-switch-text"><strong>🌙 Chế độ Ngày &amp; Bóng tối:</strong> tự tăng sáng AI + viền bù sáng nhẹ khi tắt đèn tối đen</span>
+                </label>
+                <label class="tk-switch">
+                  <input type="checkbox" id="guard-liveness-3d" checked />
+                  <span class="tk-switch-track"></span>
+                  <span class="tk-switch-text"><strong>🧊 Định hình 3D đa góc:</strong> nhận diện chính diện + nghiêng trái/phải, chống ảnh phẳng</span>
                 </label>
                 <label class="tk-switch">
                   <input type="checkbox" id="guard-auto-unlock" checked />
@@ -991,15 +1009,42 @@
                   <span class="tk-switch-track"></span>
                   <span class="tk-switch-text">Cho phép chạm chuột/phím để mở nhanh (không cần mật khẩu)</span>
                 </label>
-                <div class="tk-hint">🚨 <strong>Khóa chặt chống dòm:</strong> Đoán sai mật khẩu <strong>1 lần</strong> hoặc bấm chuột loạn xạ sẽ <strong>hú còi + nhấp nháy ĐỎ liên tục</strong> cho tới khi nhập đúng mật khẩu hoặc đúng khuôn mặt chủ máy! (Phím khẩn cấp: <code>Ctrl+Alt+Shift+Q</code>)</div>
+                <div class="tk-hint">🚨 <strong>Khóa chặt chống dòm:</strong> Đoán sai mật khẩu <strong>1 lần</strong> hoặc bấm chuột loạn xạ sẽ <strong>hú còi + nhấp nháy ĐỎ liên tục</strong> cho tới khi nhập đúng mật khẩu, đúng mặt 3D hoặc <strong>đọc đúng câu trả lời bí mật qua Micro (F2)</strong>! (Khẩn cấp: <code>Ctrl+Alt+Shift+Q</code>)</div>
+              </div>
+
+              <div class="tk-card">
+                <div class="tk-card-head">
+                  <span class="tk-card-title">🎙️ Mở khóa bằng Giọng nói (khi nhập sai)</span>
+                  <span class="tk-tag" id="guard-mic-badge">Kiểm tra Mic...</span>
+                </div>
+                <label class="tk-switch">
+                  <input type="checkbox" id="guard-voice-on" checked />
+                  <span class="tk-switch-track"></span>
+                  <span class="tk-switch-text">Cho phép bấm <strong>🎙️ Đọc mã qua Mic (F2)</strong> để trả lời câu hỏi bí mật &amp; tắt còi</span>
+                </label>
+                <label class="field">
+                  <span>Câu hỏi nhắc (hiện trên màn hình khóa)</span>
+                  <input type="text" id="guard-voice-q" value="Câu mật mã bí mật của chủ máy là gì?" maxlength="140" />
+                </label>
+                <label class="field">
+                  <span>Câu trả lời / Mã đọc bí mật (Tiếng Việt hoặc Anh)</span>
+                  <div style="display:flex;gap:5px">
+                    <input type="text" id="guard-voice-a" value="mở khóa ngay" maxlength="80" placeholder="Vd: mở khóa ngay, xin chào chủ nhân..." style="flex:1;min-width:0" />
+                    <button class="btn btn-primary" id="guard-voice-save" type="button" style="padding:6px 10px">Lưu</button>
+                  </div>
+                </label>
+                <div style="display:flex;gap:8px;align-items:center">
+                  <button class="btn" id="guard-voice-test" type="button" style="flex:1;justify-content:center">🎤 Thử đọc câu trả lời qua Mic (4s)</button>
+                </div>
+                <div class="tk-hint" id="guard-voice-test-res"></div>
               </div>
             </div>
 
-            <!-- Right Stage: Owner Face Enrollment + Live Test + Intruder Log -->
+            <!-- Right Stage: Owner 3D Multi-Angle Face Enrollment + Day/Night Live Test + Intruder Log -->
             <div class="tk-stage-col">
               <div class="tk-card guard-face-card">
                 <div class="tk-card-head">
-                  <span class="tk-card-title">Nhận diện Khuôn mặt Chủ sở hữu (100% cục bộ trên máy)</span>
+                  <span class="tk-card-title">🧊 Nhận diện Khuôn mặt 3D Đa góc • Ngày &amp; Bóng tối (100% cục bộ)</span>
                   <span class="tk-tag" id="guard-owner-badge">Chưa đăng ký</span>
                 </div>
                 <div class="guard-face-row">
@@ -1009,12 +1054,13 @@
                   </div>
                   <div class="guard-face-body">
                     <div class="guard-face-desc" id="guard-owner-desc">
-                      Hãy nhìn thẳng vào webcam đủ ánh sáng và bấm <strong>Đăng ký khuôn mặt chủ máy</strong> (chụp 12 mẫu trong 3 giây). Dữ liệu lưu hoàn toàn cục bộ trên máy bạn.
+                      Quét <strong>Video 3 chiều 4 góc</strong> (Thẳng → Nghiêng trái → Nghiêng phải → Ngẩng/Cúi) tự động nhân bản thêm mẫu <strong>Ban ngày &amp; Bóng tối</strong> giúp nhận diện chuẩn xác ngay cả khi tắt đèn.
                     </div>
+                    <div id="guard-enroll-step" class="hidden" style="margin:6px 0;padding:8px 10px;border-radius:8px;background:rgba(14,165,233,0.16);border:1px solid rgba(56,189,248,0.45);color:#7dd3fc;font-weight:700;font-size:12.5px"></div>
                     <div class="guard-face-actions">
-                      <button class="btn btn-primary" id="guard-btn-enroll">📸 Đăng ký khuôn mặt chủ máy</button>
-                      <button class="btn" id="guard-btn-testcam">🎥 Thử nhận diện Camera</button>
-                      <button class="btn hidden" id="guard-btn-clear-owner">Xóa mẫu mặt</button>
+                      <button class="btn btn-primary" id="guard-btn-enroll">🎥 Quét Video 3D (Đa góc · Ngày/Tối)</button>
+                      <button class="btn" id="guard-btn-testcam">📷 Thử nhận diện Ngày/Đêm</button>
+                      <button class="btn hidden" id="guard-btn-clear-owner">Xóa mẫu 3D</button>
                     </div>
                     <div class="guard-test-result hidden" id="guard-test-result">
                       <img id="guard-test-img" alt="Camera test" />
@@ -1172,6 +1218,159 @@
                 </div>
                 <div class="tk-queue-list" id="tr-cues-list" style="max-height:360px">
                   <div class="tk-queue-empty">Trích phụ đề video để xem song ngữ &amp; bấm 🔊 nghe từng câu bằng giọng bản xứ.</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ================================================================
+             WORKSPACE 6: URL SHORTENER PRO (UTM + CUSTOM ALIAS + SEEDING + QR)
+             ================================================================ -->
+        <div class="tk-ws-pane hidden" id="tk-pane-shortener">
+          <div class="tk-studio-grid" style="grid-template-columns:1.08fr 1fr">
+            <!-- Left: Single / Batch Seeding Shortener + UTM Builder -->
+            <div class="tk-rail">
+              <div class="tk-card">
+                <div class="tk-card-head">
+                  <span class="tk-card-title">🔗 Rút gọn link miễn phí • Không quảng cáo • Gắn UTM</span>
+                  <div style="display:flex;gap:5px">
+                    <button class="btn btn-primary" id="sh-mode-single" style="padding:4px 10px;font-size:11.5px">1 link</button>
+                    <button class="btn" id="sh-mode-batch" style="padding:4px 10px;font-size:11.5px">Nhiều link seeding</button>
+                  </div>
+                </div>
+
+                <label class="field">
+                  <span>Link đích (tự thêm https:// nếu thiếu)</span>
+                  <input type="url" id="sh-url" placeholder="https://example.com/san-pham-cua-ban" autocomplete="off" />
+                </label>
+
+                <div style="font-size:11.5px;color:#94a3b8;background:#0b101a;border:1px solid #1f2b3f;border-radius:7px;padding:6px 9px;word-break:break-all">
+                  <span style="color:#38bdf8;font-weight:600">Link đích đầy đủ:</span>
+                  <span id="sh-preview-url" style="color:#cbd5e1">Nhập link đích ở trên...</span>
+                </div>
+
+                <!-- Collapsible UTM Tracking Builder (DigiAgent-style with local memory!) -->
+                <details id="sh-utm-details" style="border:1px solid var(--border);border-radius:9px;padding:8px 10px;background:rgba(15,23,42,0.45)">
+                  <summary style="cursor:pointer;font-size:12px;font-weight:600;color:#38bdf8">📊 Gắn UTM tracking (tùy chọn — tự nhớ cấu hình lần trước)</summary>
+                  <div style="display:flex;flex-direction:column;gap:8px;margin-top:9px">
+                    <div>
+                      <div style="font-size:11px;color:#94a3b8;margin-bottom:4px">Nguồn · <code>utm_source</code></div>
+                      <div id="sh-src-chips" style="display:flex;flex-wrap:wrap;gap:4px">
+                        <button type="button" class="btn sh-chip" data-utm-src="facebook" style="padding:3px 8px;font-size:11px">facebook</button>
+                        <button type="button" class="btn sh-chip" data-utm-src="zalo" style="padding:3px 8px;font-size:11px">zalo</button>
+                        <button type="button" class="btn sh-chip" data-utm-src="tiktok" style="padding:3px 8px;font-size:11px">tiktok</button>
+                        <button type="button" class="btn sh-chip" data-utm-src="youtube" style="padding:3px 8px;font-size:11px">youtube</button>
+                        <button type="button" class="btn sh-chip" data-utm-src="google" style="padding:3px 8px;font-size:11px">google</button>
+                        <button type="button" class="btn sh-chip" data-utm-src="instagram" style="padding:3px 8px;font-size:11px">instagram</button>
+                        <button type="button" class="btn sh-chip" data-utm-src="threads" style="padding:3px 8px;font-size:11px">threads</button>
+                      </div>
+                      <input type="text" id="sh-utm-source" placeholder="Hoặc gõ nguồn tùy chỉnh..." style="margin-top:5px" />
+                    </div>
+                    <div>
+                      <div style="font-size:11px;color:#94a3b8;margin-bottom:4px">Kênh · <code>utm_medium</code></div>
+                      <div id="sh-med-chips" style="display:flex;flex-wrap:wrap;gap:4px">
+                        <button type="button" class="btn sh-chip" data-utm-med="seeding" style="padding:3px 8px;font-size:11px">seeding</button>
+                        <button type="button" class="btn sh-chip" data-utm-med="social" style="padding:3px 8px;font-size:11px">social</button>
+                        <button type="button" class="btn sh-chip" data-utm-med="cpc" style="padding:3px 8px;font-size:11px">cpc</button>
+                        <button type="button" class="btn sh-chip" data-utm-med="email" style="padding:3px 8px;font-size:11px">email</button>
+                      </div>
+                      <input type="text" id="sh-utm-medium" placeholder="Hoặc gõ kênh tùy chỉnh..." style="margin-top:5px" />
+                    </div>
+                    <div class="grid-2">
+                      <label class="field">
+                        <span>Chiến dịch · <code>utm_campaign</code></span>
+                        <input type="text" id="sh-utm-campaign" placeholder="vd: sale_thang_12" />
+                      </label>
+                      <label class="field" id="sh-utm-content-wrap">
+                        <span>Nội dung · <code>utm_content</code></span>
+                        <input type="text" id="sh-utm-content" placeholder="vd: ten_group_fb" />
+                      </label>
+                    </div>
+                    <label class="field">
+                      <span>Từ khóa · <code>utm_term</code> (tùy chọn)</span>
+                      <input type="text" id="sh-utm-term" placeholder="vd: tu_khoa_quang_cao" />
+                    </label>
+                  </div>
+                </details>
+
+                <!-- Single-link options -->
+                <div id="sh-single-opts" class="grid-2">
+                  <label class="field">
+                    <span>Đuôi link tự đặt (tùy chọn, 5–30 ký tự)</span>
+                    <input type="text" id="sh-alias" placeholder="vd: khuyen-mai-2026" maxlength="30" />
+                  </label>
+                  <label class="field">
+                    <span>Dịch vụ rút gọn (không quảng cáo)</span>
+                    <select id="sh-provider">
+                      <option value="auto" selected>⚡ Tự động (is.gd → TinyURL → v.gd)</option>
+                      <option value="isgd">is.gd (Hỗ trợ đuôi tự đặt)</option>
+                      <option value="tinyurl">TinyURL (Ổn định toàn cầu)</option>
+                      <option value="vgd">v.gd (Hỗ trợ đuôi tự đặt)</option>
+                      <option value="dagd">da.gd (Siêu ngắn)</option>
+                    </select>
+                  </label>
+                </div>
+
+                <!-- Batch Seeding options -->
+                <div id="sh-batch-opts" class="hidden">
+                  <label class="field">
+                    <span>Danh sách nơi đăng (mỗi dòng 1 nơi → thành <code>utm_content</code>; hoặc dán nhiều URL)</span>
+                    <textarea id="sh-batch-lines" rows="5" placeholder="group_review_cong_nghe&#10;page_chinh_chu&#10;zalo_khach_vip&#10;tiktok_bio"></textarea>
+                  </label>
+                </div>
+
+                <div style="display:flex;gap:8px;flex-wrap:wrap">
+                  <button class="btn btn-primary" id="sh-btn-go" style="flex:1;justify-content:center">⚡ Rút gọn link ngay</button>
+                  <button class="btn" id="sh-btn-reset" type="button">Xóa nhập</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right: Result Card + Instant QR + Persistent History -->
+            <div class="tk-stage-col">
+              <div class="tk-card" id="sh-result-card">
+                <div class="tk-card-head">
+                  <span class="tk-card-title">✨ Link ngắn vừa tạo</span>
+                  <span class="tk-tag" id="sh-res-prov">Sẵn sàng</span>
+                </div>
+                <div id="sh-res-empty" class="tk-queue-empty" style="padding:18px 8px">
+                  Dán link đích ở bên trái và bấm <strong>Rút gọn link ngay</strong> — hỗ trợ đuôi tự đặt, gắn UTM, tạo hàng loạt cho seeding và sinh mã QR 1 chạm!
+                </div>
+                <div id="sh-res-single" class="hidden" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
+                  <div style="flex:1;min-width:220px;display:flex;flex-direction:column;gap:8px">
+                    <a id="sh-res-link" href="#" target="_blank" style="font-size:19px;font-weight:800;color:#38bdf8;text-decoration:none;word-break:break-all"></a>
+                    <div id="sh-res-target" style="font-size:11.5px;color:#94a3b8;word-break:break-all"></div>
+                    <div style="display:flex;gap:6px;flex-wrap:wrap">
+                      <button class="btn btn-primary" id="sh-res-copy">📋 Sao chép link</button>
+                      <button class="btn" id="sh-res-qr-dl">⬇️ Tải mã QR (.PNG)</button>
+                      <button class="btn" id="sh-res-qr-custom">🎨 Tùy chỉnh màu &amp; logo QR</button>
+                    </div>
+                  </div>
+                  <img id="sh-res-qr-img" alt="QR Link ngắn" style="width:128px;height:128px;border-radius:10px;background:#fff;padding:6px;border:1px solid #334155" />
+                </div>
+                <div id="sh-res-batch" class="hidden" style="display:flex;flex-direction:column;gap:8px">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+                    <strong id="sh-batch-summary" style="color:#34d399;font-size:12.5px"></strong>
+                    <div style="display:flex;gap:6px">
+                      <button class="btn btn-primary" id="sh-batch-copy-all" style="padding:4px 9px;font-size:11.5px">📋 Chép tất cả</button>
+                      <button class="btn" id="sh-batch-csv" style="padding:4px 9px;font-size:11.5px">⬇️ Tải CSV</button>
+                    </div>
+                  </div>
+                  <div id="sh-batch-list" class="tk-queue-list" style="max-height:210px"></div>
+                </div>
+              </div>
+
+              <div class="tk-card tk-queue-card" style="min-height:240px">
+                <div class="tk-card-head">
+                  <span class="tk-card-title" id="sh-hist-title">Link đã tạo trên máy này (0)</span>
+                  <div style="display:flex;gap:8px">
+                    <button class="btn-link" id="sh-hist-csv">⬇️ Tải CSV</button>
+                    <button class="btn-link" id="sh-hist-clear">Xóa hết</button>
+                  </div>
+                </div>
+                <div class="tk-queue-list" id="sh-hist-list" style="max-height:330px">
+                  <div class="tk-queue-empty">Chưa có link rút gọn nào.</div>
                 </div>
               </div>
             </div>
