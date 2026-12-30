@@ -30,6 +30,8 @@ jobs:
 
       - name: Package Extension & Build HyperDM_App All-in-One
         shell: pwsh
+        env:
+          PYTHONUTF8: "1"
         run: |
           python -c "from backend.sync_manager import SyncManager; SyncManager().refresh(repackage_if_needed=True, force_repackage=True)"
           python build_exe.py

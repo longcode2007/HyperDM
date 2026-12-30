@@ -75,6 +75,8 @@ jobs:
 
       - name: Build Slim HyperDM_App Sidecar & Extension ZIP
         shell: pwsh
+        env:
+          PYTHONUTF8: "1"
         run: |
           python -c "from backend.sync_manager import SyncManager; SyncManager().refresh(repackage_if_needed=True, force_repackage=True)"
           python build_exe.py

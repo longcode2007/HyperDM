@@ -18,7 +18,7 @@ pub struct HardwareProfile {
 pub fn detect_hardware_profile() -> HardwareProfile {
     let mut sys = System::new();
     sys.refresh_memory();
-    sys.refresh_cpu_list(sysinfo::CpuRefreshKind::nothing());
+    sys.refresh_cpu_list(sysinfo::CpuRefreshKind::new());
 
     let total_gb = (sys.total_memory() as f64) / (1024.0 * 1024.0 * 1024.0);
     let avail_gb = (sys.available_memory() as f64) / (1024.0 * 1024.0 * 1024.0);
