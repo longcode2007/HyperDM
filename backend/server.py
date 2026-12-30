@@ -1000,6 +1000,54 @@ async def cleaner_run_app_rules(payload: dict = Body(default_factory=dict)):
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+@app.post("/api/cleaner/open-path")
+async def cleaner_open_path(payload: dict = Body(...)):
+    """Open file's containing folder in Windows Explorer (highlighting exact file) OR open the file directly to inspect!"""
+    raw = str(payload.get("path") or "").strip()
+    mode = str(payload.get("mode") or "select")  # select | folder | open
+    if not raw:
+        raise HTTPException(status_code=400, detail="Thiếu đường dẫn tệp/thư mục.")
+    p = Path(raw)
+    if not p.exists():
+        raise HTTPException(status_code=404, detail=f"Không tìm thấy đường dẫn trên ổ đĩa: {raw}")
+    if sys.platform == "win32":
+        norm = os.path.normpath(str(p))
+        if mode == "open" and p.is_file():
+            os.startfile(norm)
+        elif mode == "folder":
+            target_dir = norm if p.is_dir() else os.path.normpath(str(p.parent))
+            os.startfile(target_dir)
+        else:
+            if p.is_file():
+                subprocess.Popen(["explorer", "/select,", norm])
+            else:
+                os.startfile(norm)
+    else:
+        subprocess.Popen(["xdg-open", str(p if mode == "open" or p.is_dir() else p.parent)])
+    return {"ok": True, "path": str(p), "mode": mode}
+
+
+@app.post("/api/cleaner/inspect-file")
+async def cleaner_inspect_file(payload: dict = Body(...)):
+    raw = str(payload.get("path") or "").strip()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Thiếu đường dẫn tệp.")
+    loop = asyncio.get_running_loop()
+    try:
+        return await loop.run_in_executor(None, system_cleaner.inspect_file_for_review_sync, raw)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/cleaner/stream-preview")
+async def cleaner_stream_preview(path: str = Query(...)):
+    p = Path((path or "").strip())
+    if not p.is_file():
+        raise HTTPException(status_code=404, detail="Tệp không tồn tại.")
+    mime, _ = mimetypes.guess_type(str(p))
+    return FileResponse(str(p), media_type=mime or "application/octet-stream")
+
+
 @app.post("/api/guard/clear-owner")
 async def guard_clear_owner():
     return privacy_guard.clear_owner_face()

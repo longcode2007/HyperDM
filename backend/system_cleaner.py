@@ -1582,14 +1582,27 @@ class SystemCleanerManager:
             ],
         ))
 
-        # 8. Auto-discover ALL OTHER installed apps with cleanable data in LocalAppData & RoamingAppData!
+        # 8. UNIVERSAL AUTO-DISCOVERY FOR EVERY INSTALLED APP across LocalAppData, RoamingAppData & Documents!
         already_handled = {
             "zalopc", "zalodata", "zalocallcrashdumps", "zalohelper", "telegram desktop",
             "discord", "tiktok live studio", "zoom", "google", "microsoft", "coccoc",
             "bravesoftware", "code", "antigravity", "capcut", "adobe", "xuanzhi9", "xuanzhi",
             "temp", "packages", "crashdumps", "d3dscache", "pip", "npm-cache", "npm",
+            "temporary internet files", "history", "application data", "comms", "connecteddevicesplatform",
+            "peerdistrepub", "placeholderTilelogofolder", "placeholdertilelogofolder", "publishers",
+            "virtualstore", "toastnotificationmanagercompat", "package cache", "squirreltemp",
+            "my music", "my pictures", "my videos", "windowspowershell", "custom office templates",
+            "mẫu office tùy chỉnh", "downloads",
         }
-        for base_dir in (la, ra):
+        discovered_by_key: dict[str, tuple[str, str, list[tuple[Path, Optional[str]]]]] = {}
+
+        def _register_discovered(app_label: str, kind_lbl: str, folder: Path, fixed_bucket: Optional[str]) -> None:
+            k = app_label.lower().strip()
+            if k not in discovered_by_key:
+                discovered_by_key[k] = (app_label, kind_lbl, [])
+            discovered_by_key[k][2].append((folder, fixed_bucket))
+
+        for base_dir, kind_lbl in ((la, "Ứng dụng (Local)"), (ra, "Ứng dụng (Roaming)"), (docs, "Dữ liệu App (Documents)")):
             if not base_dir.exists():
                 continue
             try:
@@ -1597,27 +1610,30 @@ class SystemCleanerManager:
                     if not sub.is_dir():
                         continue
                     low = sub.name.lower()
-                    if low in already_handled:
+                    if low in already_handled or low.startswith("."):
                         continue
-                    found_dirs: list[tuple[Path, Optional[str]]] = []
-                    for rel in ("Cache", "Cache\\Cache_Data", "Code Cache", "GPUCache", "DawnCache", "blob_storage", "httpcache"):
+                    if _is_critical_path(str(sub)):
+                        continue
+                    # First register explicit safe cache/log subfolders for accurate safety classification
+                    found_specific = False
+                    for rel in ("Cache", "Cache\\Cache_Data", "Code Cache", "GPUCache", "DawnCache", "DawnGraphiteCache", "DawnWebGPUCache", "blob_storage", "httpcache", "webcache"):
                         p = sub / rel
                         if p.exists() and p.is_dir():
-                            found_dirs.append((p, "chat_cache"))
-                    for rel in ("logs", "Logs", "temp", "Temp", "tmp", "Crashpad", "crash_dump"):
+                            _register_discovered(sub.name, kind_lbl, p, "chat_cache")
+                            found_specific = True
+                    for rel in ("logs", "Logs", "temp", "Temp", "tmp", "Crashpad", "crash_dump", "update"):
                         p = sub / rel
                         if p.exists() and p.is_dir():
-                            found_dirs.append((p, "logs_temp"))
-                    for rel in ("Downloads", "Media", "Pictures", "Videos", "Files"):
-                        p = sub / rel
-                        if p.exists() and p.is_dir():
-                            found_dirs.append((p, None))
-                    if found_dirs:
-                        already_handled.add(low)
-                        aid = "app_" + re.sub(r"[^a-z0-9]+", "_", low).strip("_")[:28]
-                        app_specs.append((aid, "📦", sub.name, "Ứng dụng trên máy", found_dirs))
+                            _register_discovered(sub.name, kind_lbl, p, "logs_temp")
+                            found_specific = True
+                    # ALSO scan the app's own data folder (smart-classified into Video/Image/Doc/Audio/Archive/Other; protected DB/login skipped!)
+                    _register_discovered(sub.name, kind_lbl, sub, None)
             except Exception:
                 continue
+
+        for k, (app_label, kind_lbl, target_list) in discovered_by_key.items():
+            aid = "app_" + re.sub(r"[^a-z0-9]+", "_", k).strip("_")[:28]
+            app_specs.append((aid, "📦", app_label, kind_lbl, target_list))
 
         all_deep_items: list[dict[str, Any]] = []
         apps_summary: list[dict[str, Any]] = []
@@ -1625,12 +1641,20 @@ class SystemCleanerManager:
 
         for app_id, icon, app_name, kind, targets in app_specs:
             app_items: list[dict[str, Any]] = []
+            existing_roots: list[str] = []
             for path_obj, fixed_b in targets:
                 if path_obj.exists():
+                    root_s = str(path_obj)
+                    if root_s not in existing_roots:
+                        existing_roots.append(root_s)
                     self._collect_app_bucket_files(
-                        path_obj, app_id, app_name, fixed_b, app_items, seen, max_files=500, max_depth=5
+                        path_obj, app_id, app_name, fixed_b, app_items, seen, max_files=360, max_depth=4
                     )
             if not app_items:
+                continue
+            total_b = sum(it["size"] for it in app_items)
+            # Keep every profiled app + any auto-discovered app >= 200 KB so the list is thorough yet clean!
+            if app_id.startswith("app_") and total_b < 200 * 1024:
                 continue
 
             buckets_agg: dict[str, dict[str, Any]] = {}
@@ -1645,19 +1669,23 @@ class SystemCleanerManager:
                         "desc": bmeta["desc"],
                         "file_count": 0,
                         "total_bytes": 0,
+                        "dirs": [],
                     }
                 buckets_agg[b]["file_count"] += 1
                 buckets_agg[b]["total_bytes"] += it["size"]
+                pdir = str(Path(it["path"]).parent)
+                if pdir not in buckets_agg[b]["dirs"] and len(buckets_agg[b]["dirs"]) < 6:
+                    buckets_agg[b]["dirs"].append(pdir)
 
             app_items.sort(key=lambda x: x["size"], reverse=True)
             all_deep_items.extend(app_items)
-            total_b = sum(it["size"] for it in app_items)
             safe_b = sum(it["size"] for it in app_items if it["safety"] == "safe")
             apps_summary.append({
                 "app_id": app_id,
                 "icon": icon,
                 "app_name": app_name,
                 "kind": kind,
+                "roots": existing_roots[:8],
                 "file_count": len(app_items),
                 "total_bytes": total_b,
                 "safe_bytes": safe_b,
@@ -1679,11 +1707,90 @@ class SystemCleanerManager:
             "total_files": len(all_deep_items),
             "total_bytes": sum(a["total_bytes"] for a in apps_summary),
             "apps": apps_summary,
-            "items": all_deep_items[:2000],
+            "items": all_deep_items[:3500],
             "bucket_meta": _APP_BUCKET_META,
         }
         self.last_deep_apps = result
         return result
+
+    def inspect_file_for_review_sync(self, file_path: str) -> dict[str, Any]:
+        """
+        Inspect any scanned file before cleaning so user can verify its exact content, location,
+        metadata, image thumbnail, text snippet, ZIP listing, or play video/audio to decide Keep vs Clean!
+        """
+        import base64
+        import mimetypes
+        import zipfile
+
+        p = Path((file_path or "").strip())
+        if not p.exists():
+            raise RuntimeError("Tệp hoặc thư mục không còn tồn tại trên ổ đĩa.")
+        st = p.stat()
+        ext = p.suffix.lower()
+        mime, _ = mimetypes.guess_type(str(p))
+        drive = os.path.splitdrive(str(p))[0].upper() or "C:"
+        info: dict[str, Any] = {
+            "ok": True,
+            "path": str(p),
+            "parent_dir": str(p.parent),
+            "name": p.name,
+            "ext": ext,
+            "drive": drive,
+            "is_dir": p.is_dir(),
+            "size": int(st.st_size),
+            "created_str": _fmt_dt(st.st_ctime),
+            "modified_str": _fmt_dt(st.st_mtime),
+            "age_days": round(max(0.0, (time.time() - st.st_mtime) / 86400.0), 1),
+            "mime": mime or "application/octet-stream",
+            "preview_kind": "meta",  # image | video | audio | text | zip | meta
+            "preview_data_url": "",
+            "preview_text": "",
+            "zip_entries": [],
+            "image_dims": "",
+        }
+        if p.is_dir():
+            return info
+
+        # 1. Image thumbnail preview
+        if ext in (".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".ico", ".tiff"):
+            try:
+                from PIL import Image
+                import io as _io
+                with Image.open(p) as im:
+                    info["image_dims"] = f"{im.width} × {im.height} px ({im.mode})"
+                    im_copy = im.convert("RGB")
+                    im_copy.thumbnail((520, 380))
+                    bio = _io.BytesIO()
+                    im_copy.save(bio, format="JPEG", quality=84)
+                    info["preview_kind"] = "image"
+                    info["preview_data_url"] = "data:image/jpeg;base64," + base64.b64encode(bio.getvalue()).decode("ascii")
+            except Exception:
+                pass
+        # 2. Video / Audio native inline preview
+        elif ext in (".mp4", ".webm", ".mov", ".m4v", ".mkv"):
+            info["preview_kind"] = "video"
+        elif ext in (".mp3", ".m4a", ".wav", ".ogg", ".aac", ".flac", ".opus"):
+            info["preview_kind"] = "audio"
+        # 3. Text / Log / Config / Code preview
+        elif ext in (".txt", ".log", ".json", ".csv", ".md", ".xml", ".ini", ".cfg", ".yml", ".yaml", ".py", ".js", ".html", ".css", ".srt", ".vtt"):
+            try:
+                raw = p.read_bytes()[:6000]
+                info["preview_kind"] = "text"
+                info["preview_text"] = raw.decode("utf-8", errors="replace")
+            except Exception:
+                pass
+        # 4. ZIP archive content listing
+        elif ext == ".zip":
+            try:
+                with zipfile.ZipFile(p, "r") as zf:
+                    info["preview_kind"] = "zip"
+                    info["zip_entries"] = [
+                        {"name": zi.filename, "size": zi.file_size}
+                        for zi in zf.infolist()[:35]
+                    ]
+            except Exception:
+                pass
+        return info
 
     def clean_deep_app_sync(
         self,
