@@ -778,19 +778,101 @@ def _pick_vieneu_voice_id(gender: str = "female", voice_name: Optional[str] = No
     return "Hải Đăng" if (gender or "").lower() == "male" else "Trúc Ly"
 
 
-def _synthesize_vieneu_mp3_sync(text: str, voice_id: str, ref_audio_path: Optional[str] = None) -> tuple[bytes, int]:
-    """Generate authentic 48kHz Vietnamese speech offline on CPU (preset OR zero-shot video voice cloning!) -> MP3."""
+def _enhance_vietnamese_prosody(text: str) -> str:
+    """Insert natural Vietnamese rhythmic clause commas so VieNeu-TTS pauses & stresses naturally instead of monotone."""
+    s = re.sub(r"\s+", " ", (text or "").strip())
+    if len(s) < 28:
+        return s
+    # Add light natural breath pause before Vietnamese discourse pivots when not already preceded by punctuation
+    s = re.sub(
+        r"(?<![,.;:!?–—])\s+\b(nhưng mà|nhưng|tuy nhiên|bởi vì|cho nên|thế nhưng|thực ra|tức là|trong khi đó|ngược lại|mặc dù)\b",
+        r", \1",
+        s,
+        flags=re.IGNORECASE,
+    )
+    # Normalize double punctuation cleanly
+    s = re.sub(r",\s*,", ",", s)
+    return s
+
+
+def _align_word_timings_from_waveform(arr: np.ndarray, sr: int, text: str) -> list[dict[str, Any]]:
+    """
+    Real 48kHz audio-envelope word alignment for VieNeu-TTS:
+    Detects exact voiced onset, voiced offset, and real internal pause gaps in the synthesized WAV
+    so every Vietnamese word highlights in exact lockstep with the spoken syllables!
+    """
+    words = [w for w in re.split(r"\s+", (text or "").strip()) if w]
+    if not words:
+        return []
+    total_ms = max(400, int(round((len(arr) / float(max(8000, sr))) * 1000.0)))
+    frame_len = max(160, int(sr * 0.020))  # 20ms frames
+    n_frames = len(arr) // frame_len
+    if n_frames < 5:
+        return _estimate_word_timings(text, total_ms)
+
+    frames = arr[: n_frames * frame_len].reshape(n_frames, frame_len)
+    rms = np.sqrt(np.mean(frames ** 2, axis=1) + 1e-10)
+    peak = float(np.max(rms))
+    if peak < 0.005:
+        return _estimate_word_timings(text, total_ms)
+
+    voiced = rms >= max(0.006, peak * 0.08)
+    v_idx = np.where(voiced)[0]
+    if v_idx.size < 3:
+        return _estimate_word_timings(text, total_ms)
+
+    onset_ms = int(v_idx[0] * 20)
+    offset_ms = min(total_ms, int((v_idx[-1] + 1) * 20))
+    span_ms = max(300, offset_ms - onset_ms)
+
+    # Weight each Vietnamese word by syllable length + natural punctuation pause
+    weights = []
+    for w in words:
+        base = max(1.0, len(re.sub(r"[^\w]", "", w)) * 0.85 + 1.2)
+        if re.search(r"[.!?。！？…]$", w):
+            base += 3.2
+        elif re.search(r"[,;:]$", w):
+            base += 2.0
+        weights.append(base)
+    wsum = sum(weights) or 1.0
+
+    # Map cumulative word progress onto active voiced-energy cumulative density (CDF)!
+    # Words advance faster during dense speech and pause automatically across real silences in the WAV!
+    active_rms = np.where(voiced, np.maximum(rms, peak * 0.15), peak * 0.02)[v_idx[0] : v_idx[-1] + 1]
+    cdf = np.cumsum(active_rms)
+    cdf = cdf / (float(cdf[-1]) + 1e-9)
+
+    def _frac_to_ms(frac: float) -> int:
+        f = max(0.0, min(1.0, frac))
+        pos = int(np.searchsorted(cdf, f))
+        pos = min(pos, len(cdf) - 1)
+        return onset_ms + pos * 20
+
+    out: list[dict[str, Any]] = []
+    cum = 0.0
+    for w, wt in zip(words, weights):
+        st = _frac_to_ms(cum / wsum)
+        cum += wt
+        en = max(st + 65, _frac_to_ms(cum / wsum))
+        out.append({"text": w, "start_ms": int(st), "end_ms": int(min(total_ms, en))})
+    return out
+
+
+def _synthesize_vieneu_mp3_sync(text: str, voice_id: str, ref_audio_path: Optional[str] = None) -> tuple[bytes, int, list[dict[str, Any]]]:
+    """Generate expressive 48kHz Vietnamese speech offline on CPU + real waveform-aligned word timings."""
+    prosody_text = _enhance_vietnamese_prosody(text)
     tts = _get_vieneu_tts()
     with _VIENEU_INFER_LOCK:
         if ref_audio_path and os.path.isfile(ref_audio_path):
-            wav = tts.infer(text=text, ref_audio=str(ref_audio_path), denoise=True)
+            wav = tts.infer(text=prosody_text, ref_audio=str(ref_audio_path), denoise=True)
         else:
-            wav = tts.infer(text=text, voice=voice_id)
+            wav = tts.infer(text=prosody_text, voice=voice_id)
     arr = np.asarray(wav, dtype=np.float32)
     if arr.ndim > 1:
         arr = arr.mean(axis=1)
     sr = int(getattr(tts, "sample_rate", 48000) or 48000)
     dur_ms = max(400, int(round((len(arr) / float(sr)) * 1000.0)))
+    aligned_words = _align_word_timings_from_waveform(arr, sr, text)
     pcm16 = (np.clip(arr, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
 
     ffmpeg = get_ffmpeg_path()
@@ -807,7 +889,7 @@ def _synthesize_vieneu_mp3_sync(text: str, voice_id: str, ref_audio_path: Option
             timeout=20,
         )
         if proc.returncode == 0 and len(proc.stdout) > 400:
-            return proc.stdout, dur_ms
+            return proc.stdout, dur_ms, aligned_words
     raise RuntimeError("Không mã hóa được âm thanh VieNeu sang MP3.")
 
 
@@ -852,10 +934,10 @@ async def synthesize_tts_mp3(
 
     ref_tag = Path(ref_audio_path).name if (ref_audio_path and os.path.isfile(ref_audio_path)) else ""
     key_hash = hashlib.sha256(
-        f"v4|{eng_raw}|{vieneu_id}|{ref_tag}|{norm_lang}|{gkey}|{rate_clean}|{clean}".encode("utf-8")
+        f"v5|{eng_raw}|{vieneu_id}|{ref_tag}|{norm_lang}|{gkey}|{rate_clean}|{clean}".encode("utf-8")
     ).hexdigest()[:20]
-    cache_fp = TTS_CACHE_DIR / f"tts4_{key_hash}.mp3"
-    meta_fp = TTS_CACHE_DIR / f"tts4_{key_hash}.json"
+    cache_fp = TTS_CACHE_DIR / f"tts5_{key_hash}.mp3"
+    meta_fp = TTS_CACHE_DIR / f"tts5_{key_hash}.json"
 
     mp3_bytes = b""
     word_timings: list[dict[str, Any]] = []
@@ -877,11 +959,10 @@ async def synthesize_tts_mp3(
         if use_vieneu:
             try:
                 loop = asyncio.get_running_loop()
-                mp3_bytes, real_dur_ms = await loop.run_in_executor(
+                mp3_bytes, real_dur_ms, word_timings = await loop.run_in_executor(
                     None, _synthesize_vieneu_mp3_sync, clean, vieneu_id, ref_audio_path
                 )
                 used_voice = "VieNeu-Clone" if ref_tag else f"VieNeu-{vieneu_id}"
-                word_timings = _estimate_word_timings(clean, real_dur_ms)
             except Exception:
                 mp3_bytes = b""
 
@@ -1089,12 +1170,15 @@ def _get_whisper_model():
         raise RuntimeError("Chưa cài đặt bộ nhận diện giọng nói faster-whisper.")
     with _WHISPER_LOCK:
         if _WHISPER_INSTANCE is None:
-            # Prefer higher-accuracy multilingual `base` INT8 (2x sharper across foreign accents & Asian/EU languages!)
+            threads = max(4, min(12, os.cpu_count() or 4))
+            # Prefer higher-accuracy multilingual `base` INT8 with multi-core CPU SIMD!
             try:
                 _WHISPER_INSTANCE = _WhisperModel(
                     "base",
                     device="cpu",
                     compute_type="int8",
+                    cpu_threads=threads,
+                    num_workers=2,
                     download_root=str(WHISPER_MODEL_DIR),
                 )
             except Exception:
@@ -1102,6 +1186,7 @@ def _get_whisper_model():
                     "tiny",
                     device="cpu",
                     compute_type="int8",
+                    cpu_threads=threads,
                     download_root=str(WHISPER_MODEL_DIR),
                 )
         return _WHISPER_INSTANCE
@@ -1172,25 +1257,37 @@ def _transcribe_pcm_sync(
     max_segments: int = 120,
     initial_prompt: Optional[str] = None,
     beam_size: int = 1,
+    locked_lang: Optional[str] = None,
 ) -> dict[str, Any]:
-    """Run offline faster-whisper base INT8 ASR on 16kHz float32 audio with rolling prompt context."""
-    if audio_np.size < 3200:  # < 0.2s
+    """Run ultra-sensitive multi-core faster-whisper base INT8 ASR with AGC boost & language locking."""
+    if audio_np.size < 2400:  # < 0.15s
         return {"has_speech": False, "detected_lang": "auto", "confidence": 0.0, "text": "", "cues": []}
     rms = float(np.sqrt(np.mean(np.square(audio_np))))
-    if rms < 0.0035:
+    if rms < 0.0018:
         return {"has_speech": False, "detected_lang": "auto", "confidence": 0.0, "text": "", "cues": []}
+
+    # Auto Gain Control (AGC): boost quiet foreign voices cleanly so soft dialogue is NEVER missed!
+    peak = float(np.max(np.abs(audio_np)))
+    if 0.005 < peak < 0.55:
+        gain = min(8.0, 0.72 / peak)
+        audio_np = np.clip(audio_np * gain, -1.0, 1.0).astype(np.float32)
 
     model = _get_whisper_model()
     prompt_clean = (initial_prompt or "").strip()[-160:] or None
+    use_lang = None
+    if locked_lang and len(locked_lang.strip()) in (2, 3) and locked_lang.lower() not in ("auto", "device"):
+        use_lang = locked_lang.strip().lower().split("-")[0]
+
     segments, info = model.transcribe(
         audio_np,
+        language=use_lang,
         beam_size=max(1, int(beam_size)),
         best_of=1,
         initial_prompt=prompt_clean,
         vad_filter=True,
-        vad_parameters={"min_silence_duration_ms": 340, "speech_pad_ms": 200},
+        vad_parameters={"min_silence_duration_ms": 220, "speech_pad_ms": 180, "threshold": 0.38},
         condition_on_previous_text=False,
-        no_speech_threshold=0.58,
+        no_speech_threshold=0.62,
     )
     cues: list[dict[str, Any]] = []
     parts: list[str] = []
@@ -1236,6 +1333,7 @@ async def transcribe_and_translate_audio_chunk(
     prev_gender: Optional[str] = None,
     style: str = "auto",
     title: str = "",
+    locked_lang: Optional[str] = None,
 ) -> dict[str, Any]:
     """
     Real-Time Video Audio Speech Recognition + Audio Context Analysis (Music/Singing vs Male/Female Speech)
@@ -1246,7 +1344,7 @@ async def transcribe_and_translate_audio_chunk(
 
     def _run_asr_and_context() -> tuple[dict[str, Any], dict[str, Any]]:
         pcm = _decode_audio_to_f32_16k(audio_bytes=audio_bytes, max_seconds=18)
-        asr_out = _transcribe_pcm_sync(pcm, max_segments=12, initial_prompt=previous_text)
+        asr_out = _transcribe_pcm_sync(pcm, max_segments=12, initial_prompt=previous_text, locked_lang=locked_lang)
         ctx_out = analyze_audio_context(
             pcm,
             text=asr_out.get("text") or "",

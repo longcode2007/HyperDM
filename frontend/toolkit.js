@@ -1364,11 +1364,30 @@
       $("guard-capture").checked = c.capture_intruder !== false;
       $("guard-unlock-input").checked = !!c.unlock_on_input;
       if ($("guard-voice-on")) $("guard-voice-on").checked = c.voice_unlock_enabled !== false;
+      if ($("guard-voice-strict")) $("guard-voice-strict").checked = c.voice_require_speaker !== false;
       if ($("guard-voice-q") && document.activeElement !== $("guard-voice-q")) {
-        $("guard-voice-q").value = c.voice_question || "Câu mật mã bí mật của chủ máy là gì?";
+        $("guard-voice-q").value = c.voice_question || "Hãy đọc câu mật mã bí mật bằng giọng của bạn";
       }
-      if ($("guard-voice-a") && document.activeElement !== $("guard-voice-a")) {
-        $("guard-voice-a").value = c.voice_answer || "mở khóa ngay";
+    }
+
+    const vStat = $("guard-voice-status-lbl");
+    const vPhrase = $("guard-voice-phrase-lbl");
+    if (vStat && vPhrase) {
+      if (data.voice_enrolled) {
+        const f0Str = data.voice_f0_hz ? ` · Cao độ F0≈${data.voice_f0_hz}Hz` : "";
+        vStat.textContent = `✅ Đã thu sinh trắc giọng chủ máy (${data.voice_samples} mẫu${f0Str})`;
+        vStat.style.color = "#34d399";
+        vPhrase.innerHTML = `Câu đọc đã nhận từ giọng bạn: <strong style="color:#f8fafc">"${esc(c.voice_answer || "")}"</strong>`;
+        $("guard-voice-append")?.classList.remove("hidden");
+        $("guard-voice-clear")?.classList.remove("hidden");
+        if (data.voice_has_audio) $("guard-voice-play")?.classList.remove("hidden");
+      } else {
+        vStat.textContent = "⚠️ Chưa thu âm giọng mẫu chủ máy";
+        vStat.style.color = "#fbbf24";
+        vPhrase.innerHTML = `Bấm <strong>Thu âm Giọng mẫu (4s)</strong> rồi đọc câu mật mã của bạn vào Micro — hệ thống sẽ nhận diện cả <strong>chất giọng chủ máy</strong> lẫn <strong>câu đọc</strong>.`;
+        $("guard-voice-append")?.classList.add("hidden");
+        $("guard-voice-clear")?.classList.add("hidden");
+        $("guard-voice-play")?.classList.add("hidden");
       }
     }
 
@@ -1498,8 +1517,8 @@
       capture_intruder: $("guard-capture").checked,
       unlock_on_input: $("guard-unlock-input").checked,
       voice_unlock_enabled: $("guard-voice-on") ? $("guard-voice-on").checked : true,
-      voice_question: ($("guard-voice-q")?.value || "").trim() || "Câu mật mã bí mật của chủ máy là gì?",
-      voice_answer: ($("guard-voice-a")?.value || "").trim() || "mở khóa ngay",
+      voice_require_speaker: $("guard-voice-strict") ? $("guard-voice-strict").checked : true,
+      voice_question: ($("guard-voice-q")?.value || "").trim() || "Hãy đọc câu mật mã bí mật bằng giọng của bạn",
     };
     try {
       const r = await fetch("/api/guard/config", {
@@ -1522,39 +1541,90 @@
   [
     "guard-enabled", "guard-idle-sec", "guard-cam-min", "guard-threshold",
     "guard-cam-on", "guard-night-glow", "guard-liveness-3d", "guard-auto-unlock", "guard-red-alert", "guard-sound-alarm",
-    "guard-precheck", "guard-precheck-sec", "guard-pause-media", "guard-capture", "guard-unlock-input", "guard-voice-on",
+    "guard-precheck", "guard-precheck-sec", "guard-pause-media", "guard-capture", "guard-unlock-input",
+    "guard-voice-on", "guard-voice-strict",
   ].forEach((id) => $(id)?.addEventListener("change", () => saveGuardConfig()));
 
-  $("guard-voice-save")?.addEventListener("click", () => saveGuardConfig("✅ Đã lưu câu hỏi & mật mã giọng nói mở khóa!"));
-  $("guard-voice-a")?.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      saveGuardConfig("✅ Đã lưu câu hỏi & mật mã giọng nói mở khóa!");
+  $("guard-voice-save")?.addEventListener("click", () => saveGuardConfig("✅ Đã lưu câu hỏi nhắc mở khóa giọng nói!"));
+  async function runEnrollVoice(append = false) {
+    const btn = append ? $("guard-voice-append") : $("guard-voice-enroll");
+    const out = $("guard-voice-test-res");
+    const origTxt = btn?.textContent || "";
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "🔴 Đang thu Micro (4s)... NÓI NGAY!";
     }
+    if (out) out.innerHTML = `<span style="color:#38bdf8;font-weight:700">🎙️ Đang thu âm Micro 4 giây — Hãy đọc to, rõ câu mật mã bằng giọng của bạn...</span>`;
+    tkToast("🔴 Đang thu âm Micro 4 giây — đọc câu mật mã ngay!", "info");
+    try {
+      const r = await fetch("/api/guard/enroll-voice", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ append }),
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.detail || "Không thu âm được giọng mẫu");
+      if (d.status) renderGuardStatus(d.status, false);
+      if (out) {
+        out.innerHTML = `<span style="color:#34d399;font-weight:700">✅ Đã lưu sinh trắc giọng chủ máy (${d.samples} mẫu · F0≈${d.f0_hz}Hz) • Câu đã nhận: "${esc(d.saved_phrase)}"</span>`;
+      }
+      tkToast(`✅ Đã thu mẫu giọng chủ máy ("${d.saved_phrase}")!`, "success");
+    } catch (err) {
+      if (out) out.innerHTML = `<span style="color:#f87171">❌ ${esc(err.message)}</span>`;
+      tkToast(err.message, "error");
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = origTxt;
+      }
+    }
+  }
+  $("guard-voice-enroll")?.addEventListener("click", () => runEnrollVoice(false));
+  $("guard-voice-append")?.addEventListener("click", () => runEnrollVoice(true));
+  $("guard-voice-clear")?.addEventListener("click", async () => {
+    const r = await fetch("/api/guard/clear-voice", { method: "POST" });
+    if (r.ok) {
+      renderGuardStatus(await r.json(), false);
+      $("guard-voice-audio")?.classList.add("hidden");
+      tkToast("Đã xóa mẫu sinh trắc giọng nói.", "info");
+    }
+  });
+  $("guard-voice-play")?.addEventListener("click", () => {
+    const ap = $("guard-voice-audio");
+    if (!ap) return;
+    ap.src = `/api/guard/voice-sample?t=${Date.now()}`;
+    ap.classList.remove("hidden");
+    ap.play().catch(() => {});
   });
   $("guard-voice-test")?.addEventListener("click", async (e) => {
     const btn = e.currentTarget;
     const out = $("guard-voice-test-res");
-    await saveGuardConfig();
     btn.disabled = true;
-    btn.textContent = "🎙️ Đang nghe Micro (4 giây)... Hãy đọc câu trả lời!";
-    if (out) out.textContent = "🎙️ Đang thu âm Micro 4 giây — đọc rõ câu mật mã của bạn...";
+    btn.textContent = "🎙️ Đang nghe Micro (4s)... Hãy đọc câu mật mã!";
+    if (out) out.innerHTML = `<span style="color:#38bdf8">🎙️ Đang thu âm 4 giây để kiểm tra CHẤT GIỌNG + CÂU ĐỌC...</span>`;
     try {
       const r = await fetch("/api/guard/test-voice", { method: "POST" });
       const d = await r.json();
       if (!r.ok) throw new Error(d.detail || "Không thu được Micro");
+      const vTxt = d.voice_similarity !== null && d.voice_similarity !== undefined
+        ? ` • Chất giọng chủ máy: <strong>${d.voice_similarity}%</strong> (ngưỡng ${d.voice_threshold}%)`
+        : "";
       if (out) {
-        out.innerHTML = d.matched
-          ? `<span style="color:#34d399;font-weight:700">✅ KHỚP MẬT MÃ GIỌNG NÓI (${d.similarity}%)! Nghe được: "${esc(d.spoken)}"</span>`
-          : `<span style="color:#f87171;font-weight:700">❌ Chưa khớp (${d.similarity}%). Nghe được: "${esc(d.spoken || "(im lặng)")}" • Đáp án đúng: "${esc(d.expected)}"</span>`;
+        if (d.matched) {
+          out.innerHTML = `<span style="color:#34d399;font-weight:700">✅ XÁC THỰC THÀNH CÔNG! Câu đọc: ${d.similarity}% ("${esc(d.spoken)}")${vTxt}</span>`;
+        } else if (d.reason === "wrong_speaker") {
+          out.innerHTML = `<span style="color:#f87171;font-weight:700">🚨 TỪ CHỐI: Đúng câu đọc ("${esc(d.spoken)}") nhưng KHÔNG PHẢI GIỌNG CHỦ MÁY${vTxt}!</span>`;
+        } else {
+          out.innerHTML = `<span style="color:#f87171;font-weight:700">❌ Chưa khớp! Nghe được: "${esc(d.spoken || "(im lặng)")}" (Câu: ${d.similarity}%)${vTxt}</span>`;
+        }
       }
-      tkToast(d.matched ? "✅ Giọng nói khớp 100% — Mở khóa Mic sẵn sàng!" : `Chưa khớp (${d.similarity}%)`, d.matched ? "success" : "error");
+      tkToast(d.matched ? "✅ Khớp cả Chất giọng & Câu đọc!" : "Chưa khớp sinh trắc giọng nói", d.matched ? "success" : "error");
     } catch (err) {
       if (out) out.textContent = `❌ ${err.message}`;
       tkToast(err.message, "error");
     } finally {
       btn.disabled = false;
-      btn.textContent = "🎤 Thử đọc câu trả lời qua Mic (4s)";
+      btn.textContent = "🎤 Thử mở khóa (Kiểm tra Giọng + Câu đọc 4s)";
     }
   });
 
@@ -2109,6 +2179,7 @@
 
         btn.disabled = true;
         btn.textContent = "⏳ Đang rút gọn link...";
+        $("sh-res-err")?.classList.add("hidden");
         try {
           if (shMode === "batch") {
             const lines = ($("sh-batch-lines")?.value || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
@@ -2186,6 +2257,11 @@
           }
           renderShortenerHistory();
         } catch (err) {
+          const errEl = $("sh-res-err");
+          if (errEl) {
+            errEl.textContent = `❌ ${err.message}`;
+            errEl.classList.remove("hidden");
+          }
           tkToast(err.message, "error");
         } finally {
           btn.disabled = false;

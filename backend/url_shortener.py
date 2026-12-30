@@ -110,6 +110,15 @@ async def _shorten_tinyurl(session: aiohttp.ClientSession, url: str, alias: str 
         raise RuntimeError(f"TinyURL: {txt or f'HTTP {resp.status}'}")
 
 
+async def _shorten_clckru(session: aiohttp.ClientSession, url: str) -> str:
+    api_url = f"https://clck.ru/--?{urlencode({'url': url})}"
+    async with session.get(api_url, headers={"User-Agent": "HyperDM/2.9"}) as resp:
+        txt = (await resp.text()).strip()
+        if resp.status == 200 and txt.startswith("http"):
+            return txt
+        raise RuntimeError(f"clck.ru: {txt or f'HTTP {resp.status}'}")
+
+
 async def _shorten_dagd(session: aiohttp.ClientSession, url: str, alias: str = "") -> str:
     params = {"url": url}
     if alias:
@@ -197,46 +206,64 @@ async def shorten_single_url(
     )
 
     prov = (provider or "auto").strip().lower()
-    if prov == "isgd":
-        order = ["isgd"]
-    elif prov == "tinyurl":
-        order = ["tinyurl"]
-    elif prov == "vgd":
-        order = ["vgd"]
-    elif prov == "dagd":
-        order = ["dagd"]
-    else:
-        order = ["isgd", "vgd", "tinyurl", "dagd"] if alias else ["isgd", "tinyurl", "vgd", "dagd"]
-
-    timeout = aiohttp.ClientTimeout(total=12, connect=6)
+    timeout = aiohttp.ClientTimeout(total=8, connect=4)
     connector = create_fast_aiohttp_connector(limit=16, limit_per_host=8)
     short_url = ""
     used_provider = ""
     errors: list[str] = []
 
+    async def _call_provider(session: aiohttp.ClientSession, p: str) -> tuple[str, str]:
+        if p == "tinyurl":
+            return await _shorten_tinyurl(session, target_url, ""), "tinyurl.com"
+        if p == "vgd":
+            return await _shorten_isgd(session, target_url, alias, host="v.gd"), "v.gd"
+        if p == "clckru":
+            return await _shorten_clckru(session, target_url), "clck.ru"
+        if p == "isgd":
+            return await _shorten_isgd(session, target_url, alias, host="is.gd"), "is.gd"
+        if p == "dagd":
+            return await _shorten_dagd(session, target_url, alias), "da.gd"
+        raise RuntimeError(f"Unknown provider: {p}")
+
     async with aiohttp.ClientSession(timeout=timeout, connector=connector) as session:
-        for p in order:
+        if prov in ("tinyurl", "vgd", "clckru", "isgd", "dagd"):
             try:
-                if p == "isgd":
-                    short_url = await _shorten_isgd(session, target_url, alias, host="is.gd")
-                    used_provider = "is.gd"
-                elif p == "vgd":
-                    short_url = await _shorten_isgd(session, target_url, alias, host="v.gd")
-                    used_provider = "v.gd"
-                elif p == "tinyurl":
-                    short_url = await _shorten_tinyurl(session, target_url, alias)
-                    used_provider = "tinyurl.com"
-                elif p == "dagd":
-                    short_url = await _shorten_dagd(session, target_url, alias)
-                    used_provider = "da.gd"
-                if short_url:
-                    break
+                short_url, used_provider = await _call_provider(session, prov)
             except Exception as exc:
                 errors.append(str(exc))
-                continue
+        else:
+            # PARALLEL RACE: First fast provider wins (~0.5s via TinyURL / ~1.3s via v.gd)!
+            race_list = ["vgd", "isgd"] if alias else ["tinyurl", "vgd", "clckru"]
+            tasks = [asyncio.create_task(_call_provider(session, p)) for p in race_list]
+            try:
+                for fut in asyncio.as_completed(tasks):
+                    try:
+                        su, up = await fut
+                        if su and su.startswith("http"):
+                            short_url, used_provider = su, up
+                            break
+                    except Exception as exc:
+                        errors.append(str(exc))
+            finally:
+                for t in tasks:
+                    if not t.done():
+                        t.cancel()
+
+            # Secondary fallback if race failed
+            if not short_url:
+                fallback_list = ["dagd"] if alias else ["isgd", "dagd"]
+                for p in fallback_list:
+                    try:
+                        short_url, used_provider = await _call_provider(session, p)
+                        if short_url:
+                            break
+                    except Exception as exc:
+                        errors.append(str(exc))
 
     if not short_url:
         detail = " | ".join(errors[-2:]) if errors else "Không kết nối được dịch vụ rút gọn link."
+        if alias and ("already exists" in detail.lower() or "chosen" in detail.lower()):
+            raise RuntimeError(f"Đuôi link '{alias}' đã có người sử dụng — hãy thử đuôi khác!")
         raise RuntimeError(f"Không thể rút gọn link: {detail}")
 
     qr_data_url = ""

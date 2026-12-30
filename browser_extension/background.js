@@ -904,6 +904,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             auto_match_gender: msg.auto_match_gender !== false,
             mute_during_music: msg.mute_during_music !== false,
             prev_gender: msg.prev_gender || "",
+            locked_lang: msg.locked_lang || "",
             style: msg.style || "auto",
             title: msg.title || "",
             include_tts: msg.include_tts !== false,

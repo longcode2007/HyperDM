@@ -42,6 +42,8 @@ INTRUDER_DIR = GUARD_DIR / "intruders"
 CONFIG_FILE = GUARD_DIR / "config.json"
 OWNER_EMB_FILE = GUARD_DIR / "owner_embeddings.npz"
 OWNER_PREVIEW_FILE = GUARD_DIR / "owner_preview.jpg"
+OWNER_VOICE_EMB_FILE = GUARD_DIR / "owner_voiceprint.npz"
+OWNER_VOICE_WAV_FILE = GUARD_DIR / "owner_voice_sample.wav"
 STATE_FILE = GUARD_DIR / "overlay_state.json"
 UNLOCK_SIGNAL_FILE = GUARD_DIR / "unlock_signal.json"
 ALARM_SIGNAL_FILE = GUARD_DIR / "alarm_signal.json"
@@ -68,8 +70,10 @@ DEFAULT_GUARD_CONFIG: dict[str, Any] = {
     "capture_intruder": True,
     "pin_code": "1234",
     "voice_unlock_enabled": True,
-    "voice_question": "Câu mật mã bí mật của chủ máy là gì?",
-    "voice_answer": "mở khóa ngay",
+    "voice_question": "Hãy đọc câu mật mã bí mật bằng giọng của bạn",
+    "voice_answer": "",
+    "voice_require_speaker": True,
+    "voice_threshold": 0.74,
     "threshold": 0.72,
     "camera_index": 0,
 }
@@ -594,7 +598,7 @@ def transcribe_mic_wav_sync(wav_bytes: bytes, hint_lang: str = "vi") -> str:
             language=hint_lang if hint_lang else None,
             beam_size=2,
             vad_filter=True,
-            vad_parameters={"min_silence_duration_ms": 300},
+            vad_parameters={"min_silence_duration_ms": 260},
         )
         text = " ".join((s.text or "").strip() for s in segs).strip()
         return text
@@ -603,6 +607,134 @@ def transcribe_mic_wav_sync(wav_bytes: bytes, hint_lang: str = "vi") -> str:
             os.remove(tmp_wav)
         except Exception:
             pass
+
+
+# =========================================================================
+# OFFLINE SPEAKER VOICEPRINT BIOMETRICS (MFCC + DELTA + PITCH F0 + FORMANT)
+# =========================================================================
+def _build_mel_filterbank(n_fft: int, sr: int, n_mels: int = 26, fmin: float = 80.0, fmax: float = 7600.0) -> np.ndarray:
+    def hz_to_mel(hz: float) -> float:
+        return 2595.0 * np.log10(1.0 + hz / 700.0)
+
+    def mel_to_hz(mel: np.ndarray) -> np.ndarray:
+        return 700.0 * (10.0 ** (mel / 2595.0) - 1.0)
+
+    mels = np.linspace(hz_to_mel(fmin), hz_to_mel(min(fmax, sr / 2.0 - 50.0)), n_mels + 2)
+    hz = mel_to_hz(mels)
+    bins = np.floor((n_fft + 1) * hz / sr).astype(int)
+    fb = np.zeros((n_mels, n_fft // 2 + 1), dtype=np.float32)
+    for m in range(1, n_mels + 1):
+        left, center, right = bins[m - 1], bins[m], bins[m + 1]
+        if center > left:
+            fb[m - 1, left:center] = (np.arange(left, center) - left) / float(center - left)
+        if right > center:
+            fb[m - 1, center:right] = (right - np.arange(center, right)) / float(right - center)
+    return fb
+
+
+def extract_speaker_voiceprint(wav_bytes: bytes) -> dict[str, Any]:
+    """
+    Extract speaker biometric voiceprint from 16kHz PCM WAV (100% offline NumPy/SciPy):
+    - Active-speech VAD frame selection (ignores room silence)
+    - 57-dim MFCC + Std + Delta-MFCC timbre vector
+    - 16-band spectral formant envelope vector
+    - Median Pitch F0 (Hz) vocal-cord range signature
+    """
+    from scipy.fft import dct
+
+    with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
+        sr = wf.getframerate() or 16000
+        raw = wf.readframes(wf.getnframes())
+    pcm = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+    if pcm.size < int(sr * 0.35):
+        raise RuntimeError("Đoạn ghi âm quá ngắn — hãy nói rõ trong 2–4 giây!")
+
+    # Pre-emphasis filter boosts vocal tract formants
+    y = np.append(pcm[0], pcm[1:] - 0.97 * pcm[:-1])
+    win_len = int(sr * 0.025)  # 25ms (400 samples)
+    hop_len = int(sr * 0.010)  # 10ms (160 samples)
+    n_fft = 512
+
+    n_frames = 1 + max(0, (len(y) - win_len) // hop_len)
+    idx = np.arange(win_len)[None, :] + np.arange(n_frames)[:, None] * hop_len
+    frames = y[idx]
+    raw_frames = pcm[idx]
+
+    frame_rms = np.sqrt(np.mean(raw_frames ** 2, axis=1) + 1e-10)
+    peak_rms = float(np.max(frame_rms))
+    if peak_rms < 0.012:
+        raise RuntimeError("Không nghe thấy giọng nói từ Micro — hãy nói to và gần Micro hơn!")
+
+    vad_mask = frame_rms >= max(0.010, peak_rms * 0.16)
+    active_idx = np.where(vad_mask)[0]
+    if active_idx.size < 14:
+        raise RuntimeError("Giọng nói thu được quá ngắn — hãy đọc rõ trọn câu vào Micro!")
+
+    hamming = np.hamming(win_len).astype(np.float32)
+    spec = np.abs(np.fft.rfft(frames[active_idx] * hamming[None, :], n=n_fft)) ** 2
+    fb = _build_mel_filterbank(n_fft, sr, n_mels=26)
+    mel_e = np.log(np.maximum(spec @ fb.T, 1e-9))
+
+    # 20 MFCCs (skip C0 loudness for volume invariance -> 19 dims)
+    mfcc = dct(mel_e, type=2, axis=1, norm="ortho")[:, 1:20]
+    # Cepstral Mean Variance Normalization helper & delta
+    delta = np.diff(mfcc, axis=0, prepend=mfcc[:1])
+    timbre_vec = np.concatenate([
+        np.mean(mfcc, axis=0),
+        np.std(mfcc, axis=0) * 0.65,
+        np.mean(np.abs(delta), axis=0) * 0.50,
+    ]).astype(np.float32)
+    timbre_vec /= float(np.linalg.norm(timbre_vec)) + 1e-6
+
+    # 16-band log spectral envelope shape (subtract per-frame mean for gain invariance)
+    log_pow = np.log(np.maximum(spec[:, 2:162], 1e-9))
+    bands = log_pow.reshape(log_pow.shape[0], 16, 10).mean(axis=2)
+    bands = bands - np.mean(bands, axis=1, keepdims=True)
+    spec_vec = np.mean(bands, axis=0).astype(np.float32)
+    spec_vec /= float(np.linalg.norm(spec_vec)) + 1e-6
+
+    # Vectorized Pitch F0 (Hz) estimation on active frames (70 Hz .. 380 Hz)
+    f0_vals: list[float] = []
+    min_lag = max(16, int(sr / 380))
+    max_lag = min(win_len - 10, int(sr / 70))
+    for fi in active_idx[::2]:
+        fr = raw_frames[fi]
+        fr = fr - float(np.mean(fr))
+        e0 = float(np.dot(fr, fr))
+        if e0 < 1e-6:
+            continue
+        ac = np.correlate(fr, fr, mode="full")[len(fr) - 1 :]
+        seg = ac[min_lag:max_lag]
+        if seg.size == 0:
+            continue
+        best_i = int(np.argmax(seg))
+        corr = float(seg[best_i]) / (e0 + 1e-9)
+        if corr >= 0.42:
+            f0_vals.append(float(sr) / float(min_lag + best_i))
+
+    median_f0 = float(np.median(f0_vals)) if len(f0_vals) >= 3 else 160.0
+    return {
+        "timbre": timbre_vec,
+        "spec": spec_vec,
+        "f0": np.float32(median_f0),
+        "active_sec": round(active_idx.size * 0.01, 2),
+    }
+
+
+def compare_voiceprint_to_owner(vp: dict[str, Any], owner_vp_db: dict[str, np.ndarray]) -> float:
+    """Return speaker identity similarity in [0.0, 1.0] combining MFCC timbre, spectral shape & F0 pitch."""
+    timbre = vp["timbre"]
+    spec = vp["spec"]
+    f0 = float(vp["f0"])
+
+    t_sims = np.clip((owner_vp_db["timbre"] @ timbre + 1.0) * 0.5, 0.0, 1.0)
+    s_sims = np.clip((owner_vp_db["spec"] @ spec + 1.0) * 0.5, 0.0, 1.0)
+    f0_arr = owner_vp_db["f0"].astype(np.float32)
+    f0_ratios = np.abs(np.log2(np.maximum(f0, 50.0) / np.maximum(f0_arr, 50.0)))
+    f0_sims = np.exp(-f0_ratios * 2.5)
+
+    combined = 0.54 * t_sims + 0.22 * s_sims + 0.24 * f0_sims
+    return float(np.max(combined))
 
 
 def _open_webcam(camera_index: int = 0) -> cv2.VideoCapture:
@@ -618,6 +750,7 @@ class PrivacyGuardManager:
     def __init__(self) -> None:
         self.config: dict[str, Any] = self._load_config()
         self.owner_db: Optional[dict[str, np.ndarray]] = self._load_owner_db()
+        self.owner_voice_db: Optional[dict[str, np.ndarray]] = self._load_owner_voice_db()
         self.events: list[dict[str, Any]] = self._load_events()
         self.state: str = "idle"  # idle | precheck | locked | alert | owner_ok
         self.camera_active: bool = False
@@ -675,6 +808,19 @@ class PrivacyGuardManager:
                 "hog": npz["hog"],
                 "patch": npz["patch"],
                 "is_3d": bool(npz["is_3d"]) if "is_3d" in npz.files else False,
+            }
+        except Exception:
+            return None
+
+    def _load_owner_voice_db(self) -> Optional[dict[str, np.ndarray]]:
+        if not OWNER_VOICE_EMB_FILE.exists():
+            return None
+        try:
+            npz = np.load(str(OWNER_VOICE_EMB_FILE))
+            return {
+                "timbre": npz["timbre"],
+                "spec": npz["spec"],
+                "f0": npz["f0"],
             }
         except Exception:
             return None
@@ -748,6 +894,8 @@ class PrivacyGuardManager:
                 mic_count = int(ctypes.windll.winmm.waveInGetNumDevs())
             except Exception:
                 mic_count = 0
+        voice_samples = int(self.owner_voice_db["timbre"].shape[0]) if self.owner_voice_db is not None else 0
+        voice_f0 = round(float(np.median(self.owner_voice_db["f0"])), 1) if (self.owner_voice_db is not None and voice_samples > 0) else None
         return {
             "config": self.config,
             "state": self.state,
@@ -757,6 +905,10 @@ class PrivacyGuardManager:
             "owner_is_3d": is_3d_profile,
             "owner_samples": sample_count,
             "owner_preview_url": owner_preview_url,
+            "voice_enrolled": voice_samples > 0 and bool((self.config.get("voice_answer") or "").strip()),
+            "voice_samples": voice_samples,
+            "voice_f0_hz": voice_f0,
+            "voice_has_audio": OWNER_VOICE_WAV_FILE.is_file(),
             "enroll_progress": self.enroll_progress,
             "mic_available": mic_count > 0,
             "mic_count": mic_count,
@@ -783,6 +935,8 @@ class PrivacyGuardManager:
                 self.config[k] = max(2, min(10, int(v)))
             elif k == "threshold":
                 self.config[k] = max(0.55, min(0.92, float(v)))
+            elif k == "voice_threshold":
+                self.config[k] = max(0.58, min(0.92, float(v)))
             elif k == "pin_code":
                 s = str(v or "").strip()
                 if s:
@@ -792,9 +946,7 @@ class PrivacyGuardManager:
                 if s:
                     self.config[k] = s[:140]
             elif k == "voice_answer":
-                s = str(v or "").strip()
-                if s:
-                    self.config[k] = s[:80]
+                self.config[k] = str(v or "").strip()[:80]
             elif k == "camera_index":
                 self.config[k] = max(0, min(5, int(v)))
             else:
@@ -1013,26 +1165,122 @@ class PrivacyGuardManager:
         finally:
             cap.release()
 
-    def test_voice_unlock_sync(self) -> dict[str, Any]:
-        """Record 3.8s from microphone and verify against user's configured secret answer."""
-        expected = str(self.config.get("voice_answer") or "mở khóa ngay").strip()
+    def enroll_owner_voice_sync(self, append: bool = False) -> dict[str, Any]:
+        """
+        Record 4.0s from Microphone to enroll BOTH:
+        1) Owner's biometric Speaker Voiceprint (MFCC timbre + spectral formants + F0 pitch)
+        2) Exact spoken passphrase transcript (via offline faster-whisper-base-int8)
+        No typing required — works directly from real voice recording!
+        """
+        if self.state != "idle":
+            raise RuntimeError("Hãy mở khóa màn hình trước khi thu âm giọng mẫu.")
+        wav = record_mic_wav_bytes(duration_sec=4.0)
+        vp = extract_speaker_voiceprint(wav)
+        spoken = transcribe_mic_wav_sync(wav, hint_lang="vi").strip()
+        if not spoken or len(spoken) < 2:
+            # Retry auto-language in case owner spoke an English secret phrase!
+            spoken = transcribe_mic_wav_sync(wav, hint_lang="").strip()
+        if not spoken or len(spoken) < 2:
+            raise RuntimeError("Không nhận diện được lời nói trong bản ghi — hãy đọc rõ câu mật mã vào Micro!")
+
+        if append and self.owner_voice_db is not None:
+            timbres = np.vstack([self.owner_voice_db["timbre"], vp["timbre"][None, :]])[-5:]
+            specs = np.vstack([self.owner_voice_db["spec"], vp["spec"][None, :]])[-5:]
+            f0s = np.concatenate([self.owner_voice_db["f0"], np.array([vp["f0"]], dtype=np.float32)])[-5:]
+        else:
+            timbres = vp["timbre"][None, :]
+            specs = vp["spec"][None, :]
+            f0s = np.array([vp["f0"]], dtype=np.float32)
+
+        np.savez(str(OWNER_VOICE_EMB_FILE), timbre=timbres, spec=specs, f0=f0s)
+        OWNER_VOICE_WAV_FILE.write_bytes(wav)
+        self.owner_voice_db = self._load_owner_voice_db()
+
+        if not append or not (self.config.get("voice_answer") or "").strip():
+            self.config["voice_answer"] = spoken[:80]
+            self.config["voice_unlock_enabled"] = True
+            self._save_config()
+
+        self._add_event(
+            "enroll",
+            f'🎙️ Đã thu âm sinh trắc giọng nói chủ máy ({timbres.shape[0]} mẫu, F0≈{float(vp["f0"]):.0f}Hz) • Câu đọc: "{self.config["voice_answer"]}".',
+        )
+        return {
+            "ok": True,
+            "spoken": spoken,
+            "saved_phrase": self.config["voice_answer"],
+            "f0_hz": round(float(vp["f0"]), 1),
+            "samples": int(timbres.shape[0]),
+            "status": self.get_status(),
+        }
+
+    def clear_owner_voice(self) -> dict[str, Any]:
+        self.owner_voice_db = None
+        for p in (OWNER_VOICE_EMB_FILE, OWNER_VOICE_WAV_FILE):
+            if p.exists():
+                try:
+                    p.unlink()
+                except Exception:
+                    pass
+        self.config["voice_answer"] = ""
+        self._save_config()
+        self._add_event("enroll", "Đã xóa mẫu sinh trắc giọng nói chủ máy.")
+        return self.get_status()
+
+    def _evaluate_voice_wav(self, wav: bytes) -> dict[str, Any]:
+        """Dual-factor voice verification: BOTH Speaker Voiceprint (timbre+F0) AND Spoken Phrase!"""
+        expected = str(self.config.get("voice_answer") or "").strip()
         pin = str(self.config.get("pin_code") or "").strip()
-        wav = record_mic_wav_bytes(duration_sec=3.8)
+        if not expected and not pin:
+            raise RuntimeError("Bạn chưa thu âm mẫu giọng nói chủ máy!")
+
+        vp = extract_speaker_voiceprint(wav)
         has_vn = bool(re.search(r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]", expected.lower()))
         spoken = transcribe_mic_wav_sync(wav, hint_lang="vi" if has_vn else "")
-        matched, sim = match_voice_passphrase(spoken, expected, pin)
+        phrase_ok, text_sim = match_voice_passphrase(spoken, expected, pin)
+
+        voice_thresh = float(self.config.get("voice_threshold") or 0.74)
+        require_speaker = bool(self.config.get("voice_require_speaker", True))
+        voice_sim: Optional[float] = None
+        speaker_ok = True
+        if self.owner_voice_db is not None and int(self.owner_voice_db["timbre"].shape[0]) > 0:
+            voice_sim = compare_voiceprint_to_owner(vp, self.owner_voice_db)
+            if require_speaker:
+                speaker_ok = voice_sim >= voice_thresh
+
+        matched = bool(phrase_ok and speaker_ok)
+        if matched:
+            reason = "ok"
+        elif phrase_ok and not speaker_ok:
+            reason = "wrong_speaker"
+        elif not phrase_ok and speaker_ok:
+            reason = "wrong_phrase"
+        else:
+            reason = "both_mismatch"
+
         return {
             "ok": True,
             "matched": matched,
+            "reason": reason,
+            "phrase_ok": phrase_ok,
+            "speaker_ok": speaker_ok,
             "spoken": spoken,
             "expected": expected,
-            "similarity": round(sim * 100, 1),
+            "similarity": round(text_sim * 100, 1),
+            "voice_similarity": round(voice_sim * 100, 1) if voice_sim is not None else None,
+            "voice_threshold": round(voice_thresh * 100, 1),
+            "f0_hz": round(float(vp["f0"]), 1),
         }
+
+    def test_voice_unlock_sync(self) -> dict[str, Any]:
+        """Record 4.0s from microphone and verify BOTH Speaker Voiceprint AND Spoken Phrase!"""
+        wav = record_mic_wav_bytes(duration_sec=4.0)
+        return self._evaluate_voice_wav(wav)
 
     def verify_voice_unlock_locked_sync(self) -> None:
         """
         Called when user clicks '🎙️ Đọc mã qua Mic' on the locked/alarm overlay!
-        Pauses siren briefly so mic captures cleanly, transcribes via Whisper, unlocks if matched.
+        Pauses siren briefly so mic captures cleanly, verifies BOTH Owner Voiceprint + Secret Phrase!
         """
         if self.state == "idle" or self._voice_listening.is_set():
             return
@@ -1040,42 +1288,41 @@ class PrivacyGuardManager:
         was_siren = self._siren_active.is_set()
         prev_mode = "alert" if (self.state == "alert" or self._alarm_latched) else "black"
         try:
-            # Pause siren during the 3.8s mic capture so the beep does not mask the owner's voice!
             self._siren_active.clear()
-            q = str(self.config.get("voice_question") or "Câu mật mã bí mật của chủ máy là gì?")
+            q = str(self.config.get("voice_question") or "Hãy đọc câu mật mã bí mật bằng giọng của bạn")
             self._write_overlay_state(
                 True,
                 "voice_listen",
-                f"🎙️ ĐANG NGHE MICRO (4 giây) — Hãy đọc rõ câu trả lời bí mật!",
+                "🎙️ ĐANG NGHE MICRO (4 giây) — Hãy đọc rõ câu mật mã bằng chính giọng của bạn!",
                 f"❓ {q}",
                 voice_status="🎙️ Đang thu âm Micro... Nói ngay bây giờ!",
             )
-            wav = record_mic_wav_bytes(duration_sec=3.8)
+            wav = record_mic_wav_bytes(duration_sec=4.0)
             self._write_overlay_state(
                 True,
                 "voice_listen",
-                "⏳ Đang xác thực giọng nói cục bộ (Whisper AI)...",
+                "⏳ Đang xác thực CHẤT GIỌNG CHỦ MÁY + CÂU ĐỌC cục bộ...",
                 f"❓ {q}",
-                voice_status="⏳ Đang đối chiếu câu mật mã...",
+                voice_status="⏳ Đang đối chiếu sinh trắc giọng nói & lời đọc...",
             )
-            expected = str(self.config.get("voice_answer") or "mở khóa ngay").strip()
-            pin = str(self.config.get("pin_code") or "").strip()
-            has_vn = bool(re.search(r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]", expected.lower()))
-            spoken = transcribe_mic_wav_sync(wav, hint_lang="vi" if has_vn else "")
-            matched, sim = match_voice_passphrase(spoken, expected, pin)
+            res = self._evaluate_voice_wav(wav)
+            spoken = res["spoken"]
+            text_pct = res["similarity"]
+            v_pct = res["voice_similarity"]
+            v_tag = f" • Giọng chủ máy: {v_pct}%" if v_pct is not None else ""
 
-            if matched:
+            if res["matched"]:
                 self._alarm_latched = False
                 self._siren_active.clear()
                 self.state = "owner_ok"
                 self._write_overlay_state(
                     True,
                     "owner_ok",
-                    f"✅ ĐÚNG CÂU MẬT MÃ GIỌNG NÓI ({sim * 100:.0f}%) — Đang tắt còi & mở khóa...",
+                    f"✅ ĐÚNG GIỌNG CHỦ MÁY & CÂU MẬT MÃ (Câu: {text_pct}%{v_tag}) — Đang tắt còi & mở khóa...",
                     f'🎙️ Đã nhận: "{spoken}"',
-                    voice_status="✅ Khớp câu mật mã!",
+                    voice_status="✅ Xác thực giọng nói thành công!",
                 )
-                self._add_event("owner_unlock", f'🎙️ Mở khóa thành công bằng mật mã giọng nói ("{spoken}").', score=sim)
+                self._add_event("owner_unlock", f'🎙️ Mở khóa thành công bằng Sinh trắc Giọng nói ("{spoken}"{v_tag}).', score=(v_pct or text_pct) / 100.0)
                 time.sleep(0.75)
                 self.unlock_screen(reason="voice_passphrase")
             else:
@@ -1086,14 +1333,18 @@ class PrivacyGuardManager:
                         self._ensure_siren_thread()
                         self._siren_active.set()
                 heard_txt = f'"{spoken}"' if spoken else "(không nghe rõ tiếng)"
+                if res["reason"] == "wrong_speaker":
+                    fail_msg = f"🚨 TỪ CHỐI: Đúng câu đọc nhưng KHÔNG PHẢI GIỌNG CHỦ MÁY (Giọng: {v_pct}% < {res['voice_threshold']}%)!"
+                else:
+                    fail_msg = f"🚨 TỪ CHỐI GIỌNG NÓI ({heard_txt} • Câu: {text_pct}%{v_tag})! Thử lại hoặc nhập mật khẩu!"
                 self._write_overlay_state(
                     True,
                     "alert" if self._alarm_latched else prev_mode,
-                    f"🚨 CÂU TRẢ LỜI GIỌNG NÓI KHÔNG KHỚP ({heard_txt})! Hãy thử lại hoặc nhập đúng mật khẩu!",
+                    fail_msg,
                     f"❓ {q}",
-                    voice_status=f"❌ Không khớp: {heard_txt} ({sim * 100:.0f}%)",
+                    voice_status=fail_msg,
                 )
-                self._add_event("intruder", f'🎙️ Đọc sai mật mã giọng nói ({heard_txt}, khớp {sim * 100:.0f}%).', score=sim)
+                self._add_event("intruder", f"🎙️ {fail_msg}", score=(v_pct or text_pct) / 100.0)
         except Exception as exc:
             if was_siren or self._alarm_latched:
                 if self.config.get("sound_alarm", True):

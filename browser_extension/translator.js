@@ -230,8 +230,10 @@
       }
       #htr-vid-sub-bar:active { cursor: grabbing; }
       .htr-sub-orig { font-size: 13px; color: #cbd5e1; margin-bottom: 4px; line-height: 1.4; }
-      .htr-orig-w { cursor: pointer; border-radius: 3px; padding: 0 1.5px; transition: background 0.12s, color 0.12s; }
+      .htr-orig-w { cursor: pointer; border-radius: 3px; padding: 0 1.5px; transition: background 0.1s, color 0.1s; color: rgba(203,213,225,0.62); }
       .htr-orig-w:hover { background: rgba(56,189,248,0.28); color: #38bdf8; }
+      .htr-orig-done { color: #e2e8f0; }
+      .htr-orig-now { color: #0f172a !important; background: #7dd3fc !important; font-weight: 700; }
       .htr-sub-tr { font-size: 18px; font-weight: 700; color: #ffffff; text-shadow: 0 1px 4px rgba(0,0,0,0.85); line-height: 1.45; }
       .htr-sub-lyric { color: #f0abfc !important; font-style: italic !important; }
       .htr-ctx-badge {
@@ -322,21 +324,45 @@
     }
   }
 
+  function syncOriginalWordsByFraction(frac) {
+    if (!vidSubBar) return;
+    const origSpans = vidSubBar.querySelectorAll("#htr-sub-orig .htr-orig-w");
+    if (!origSpans.length) return;
+    const f = Math.max(0, Math.min(1, Number(frac) || 0));
+    const activeIdx = Math.min(origSpans.length - 1, Math.floor(f * origSpans.length));
+    for (let i = 0; i < origSpans.length; i++) {
+      const sp = origSpans[i];
+      if (f >= 0.995) {
+        sp.className = "htr-orig-w htr-orig-done";
+      } else if (i === activeIdx) {
+        sp.className = "htr-orig-w htr-orig-now";
+      } else if (i < activeIdx) {
+        sp.className = "htr-orig-w htr-orig-done";
+      } else {
+        sp.className = "htr-orig-w";
+      }
+    }
+  }
+
   function updateKaraokeAtMs(currentMs) {
     if (!vidSubBar || !activeKaraokeTimings.length) return;
     const spans = vidSubBar.querySelectorAll("#htr-sub-tr .htr-w");
     if (!spans.length) return;
+    let totalEnd = 1;
     for (let i = 0; i < activeKaraokeTimings.length && i < spans.length; i++) {
       const w = activeKaraokeTimings[i];
+      if (w.end_ms > totalEnd) totalEnd = w.end_ms;
       const sp = spans[i];
-      if (currentMs >= w.start_ms && currentMs <= w.end_ms + 70) {
+      if (currentMs >= w.start_ms && currentMs <= w.end_ms + 75) {
         sp.className = "htr-w htr-w-now";
-      } else if (currentMs > w.end_ms + 70) {
+      } else if (currentMs > w.end_ms + 75) {
         sp.className = "htr-w htr-w-done";
       } else {
         sp.className = "htr-w htr-w-next";
       }
     }
+    // Sync the Original Foreign Subtitle line word-by-word in lockstep with the dubbed speaker!
+    syncOriginalWordsByFraction(currentMs / Math.max(300, totalEnd));
   }
 
   function fetchTtsCached(text, lang, gender, engine = null, voiceName = null) {
@@ -1811,7 +1837,8 @@
       return;
     }
 
-    while (videoDubQueue.length >= 2) videoDubQueue.shift();
+    // Keep dubbing tightly locked to the CURRENT speaker on screen (never pile up stale backlog cues!)
+    videoDubQueue.length = 0;
     videoDubQueue.push({
       origText,
       displayTr,
@@ -1847,7 +1874,7 @@
       const v = findMainVideo();
       if (!v) return;
 
-      // Mode A: Timed cues fetched from HyperDM backend (with 2-cue lookahead prefetch + karaoke word sync!)
+      // Mode A: Timed cues fetched from HyperDM backend (with 6-cue prefetch + dual-line lockstep karaoke!)
       if (videoCues.length > 0) {
         const t = v.currentTime;
         const idx = videoCues.findIndex((c) => t >= c.start - 0.12 && t <= c.end + 0.3);
@@ -1855,6 +1882,18 @@
           lastSpokenCueIdx = idx;
           const durMs = Math.round(Math.max(0.8, (videoCues[idx].end || 0) - (videoCues[idx].start || 0)) * 1000);
           speakVideoSubtitle(v, videoCues[idx].orig, videoCues[idx].translated, durMs, idx, videoCues[idx]);
+        } else if (idx >= 0 && !videoDubSpeaking) {
+          // Even when dubbing is muted or during songs, highlight BOTH original & translated words in sync with speaker's video timestamp!
+          const c = videoCues[idx];
+          const frac = (t - c.start) / Math.max(0.4, (c.end || c.start + 1) - c.start);
+          syncOriginalWordsByFraction(frac);
+          const trSpans = vidSubBar?.querySelectorAll("#htr-sub-tr .htr-w") || [];
+          if (trSpans.length) {
+            const activeI = Math.min(trSpans.length - 1, Math.max(0, Math.floor(frac * trSpans.length)));
+            for (let i = 0; i < trSpans.length; i++) {
+              trSpans[i].className = i === activeI ? "htr-w htr-w-now" : i < activeI ? "htr-w htr-w-done" : "htr-w htr-w-next";
+            }
+          }
         }
         return;
       }
@@ -1897,7 +1936,7 @@
           speakVideoSubtitle(v, liveTxt, res.translated);
         });
       }
-    }, 280);
+    }, 110);
   }
 
   // AUTO-ACTIVATE video translation + voice-over when a foreign video starts playing!

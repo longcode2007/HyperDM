@@ -28,7 +28,7 @@ from .editor import (
 )
 from .github_updater import apply_github_update, check_github_update, request_server_restart
 from .manager import DownloadManager
-from .privacy_guard import INTRUDER_DIR, PrivacyGuardManager
+from .privacy_guard import INTRUDER_DIR, OWNER_VOICE_WAV_FILE, PrivacyGuardManager
 from .sync_manager import SyncManager
 from .translator import (
     HAS_VIENEU_TTS,
@@ -770,6 +770,28 @@ async def guard_enroll():
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+@app.post("/api/guard/enroll-voice")
+async def guard_enroll_voice(payload: dict = Body(default_factory=dict)):
+    loop = asyncio.get_running_loop()
+    try:
+        append = bool(payload.get("append", False))
+        return await loop.run_in_executor(None, privacy_guard.enroll_owner_voice_sync, append)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/guard/clear-voice")
+async def guard_clear_voice():
+    return privacy_guard.clear_owner_voice()
+
+
+@app.get("/api/guard/voice-sample")
+async def guard_voice_sample():
+    if not OWNER_VOICE_WAV_FILE.is_file():
+        raise HTTPException(status_code=404, detail="Chưa có bản thu giọng mẫu.")
+    return FileResponse(str(OWNER_VOICE_WAV_FILE), media_type="audio/wav")
+
+
 @app.post("/api/guard/test-voice")
 async def guard_test_voice():
     loop = asyncio.get_running_loop()
@@ -947,6 +969,7 @@ async def translate_asr_chunk_api(request: Request, payload: dict = Body(...)):
             prev_gender=str(payload.get("prev_gender") or "").strip() or None,
             style=str(payload.get("style") or "auto"),
             title=str(payload.get("title") or "").strip(),
+            locked_lang=str(payload.get("locked_lang") or "").strip() or None,
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -963,6 +986,7 @@ async def translate_text_api(request: Request, payload: dict = Body(...)):
             browser_locale=bl or None,
             style=str(payload.get("style") or "auto"),
             title=str(payload.get("title") or "").strip(),
+            locked_lang=str(payload.get("locked_lang") or "").strip() or None,
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))

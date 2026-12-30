@@ -1014,27 +1014,41 @@
 
               <div class="tk-card">
                 <div class="tk-card-head">
-                  <span class="tk-card-title">🎙️ Mở khóa bằng Giọng nói (khi nhập sai)</span>
+                  <span class="tk-card-title">🎙️ Sinh trắc Giọng nói Mở khóa (Chất giọng + Câu đọc)</span>
                   <span class="tk-tag" id="guard-mic-badge">Kiểm tra Mic...</span>
                 </div>
                 <label class="tk-switch">
                   <input type="checkbox" id="guard-voice-on" checked />
                   <span class="tk-switch-track"></span>
-                  <span class="tk-switch-text">Cho phép bấm <strong>🎙️ Đọc mã qua Mic (F2)</strong> để trả lời câu hỏi bí mật &amp; tắt còi</span>
+                  <span class="tk-switch-text">Cho phép bấm <strong>🎙️ Đọc mã qua Mic (F2)</strong> khi nhập sai mật khẩu</span>
+                </label>
+                <label class="tk-switch">
+                  <input type="checkbox" id="guard-voice-strict" checked />
+                  <span class="tk-switch-track"></span>
+                  <span class="tk-switch-text"><strong>🧬 Khớp cả chất giọng chủ máy</strong> (người lạ đọc đúng câu vẫn bị từ chối!)</span>
                 </label>
                 <label class="field">
                   <span>Câu hỏi nhắc (hiện trên màn hình khóa)</span>
-                  <input type="text" id="guard-voice-q" value="Câu mật mã bí mật của chủ máy là gì?" maxlength="140" />
-                </label>
-                <label class="field">
-                  <span>Câu trả lời / Mã đọc bí mật (Tiếng Việt hoặc Anh)</span>
                   <div style="display:flex;gap:5px">
-                    <input type="text" id="guard-voice-a" value="mở khóa ngay" maxlength="80" placeholder="Vd: mở khóa ngay, xin chào chủ nhân..." style="flex:1;min-width:0" />
-                    <button class="btn btn-primary" id="guard-voice-save" type="button" style="padding:6px 10px">Lưu</button>
+                    <input type="text" id="guard-voice-q" value="Hãy đọc câu mật mã bí mật bằng giọng của bạn" maxlength="140" style="flex:1;min-width:0" />
+                    <button class="btn" id="guard-voice-save" type="button" style="padding:6px 10px">Lưu</button>
                   </div>
                 </label>
+                <div id="guard-voice-profile-box" style="padding:8px 10px;border-radius:8px;background:#0b101a;border:1px solid #243249;font-size:11.8px;line-height:1.5">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+                    <strong style="color:#38bdf8" id="guard-voice-status-lbl">Chưa thu âm giọng mẫu chủ máy</strong>
+                    <button class="btn hidden" id="guard-voice-play" type="button" style="padding:2px 8px;font-size:11px">🔊 Nghe mẫu</button>
+                  </div>
+                  <div id="guard-voice-phrase-lbl" style="color:#cbd5e1;margin-top:3px">Bấm <strong>Thu âm giọng mẫu</strong> rồi đọc câu bí mật của bạn vào Micro (4 giây) — hệ thống sẽ lưu cả <strong>âm sắc giọng nói (F0 + MFCC)</strong> lẫn <strong>câu đọc</strong>.</div>
+                  <audio id="guard-voice-audio" class="hidden" controls style="width:100%;height:30px;margin-top:6px"></audio>
+                </div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap">
+                  <button class="btn btn-primary" id="guard-voice-enroll" type="button" style="flex:1;justify-content:center">🔴 Thu âm Giọng mẫu (4s)</button>
+                  <button class="btn hidden" id="guard-voice-append" type="button" title="Thu thêm mẫu giọng giúp nhận diện chuẩn hơn nữa">➕ Thu thêm</button>
+                  <button class="btn hidden" id="guard-voice-clear" type="button" title="Xóa mẫu giọng">🗑️</button>
+                </div>
                 <div style="display:flex;gap:8px;align-items:center">
-                  <button class="btn" id="guard-voice-test" type="button" style="flex:1;justify-content:center">🎤 Thử đọc câu trả lời qua Mic (4s)</button>
+                  <button class="btn" id="guard-voice-test" type="button" style="flex:1;justify-content:center">🎤 Thử mở khóa (Kiểm tra Giọng + Câu đọc 4s)</button>
                 </div>
                 <div class="tk-hint" id="guard-voice-test-res"></div>
               </div>
@@ -1303,11 +1317,11 @@
                   <label class="field">
                     <span>Dịch vụ rút gọn (không quảng cáo)</span>
                     <select id="sh-provider">
-                      <option value="auto" selected>⚡ Tự động (is.gd → TinyURL → v.gd)</option>
+                      <option value="auto" selected>⚡ Siêu tốc Tự động (TinyURL / v.gd / clck.ru)</option>
+                      <option value="tinyurl">TinyURL (Nhanh ~0.5s, cực ổn định)</option>
+                      <option value="vgd">v.gd (Hỗ trợ đuôi tự đặt ~1.3s)</option>
+                      <option value="clckru">clck.ru (Siêu ngắn, không quảng cáo)</option>
                       <option value="isgd">is.gd (Hỗ trợ đuôi tự đặt)</option>
-                      <option value="tinyurl">TinyURL (Ổn định toàn cầu)</option>
-                      <option value="vgd">v.gd (Hỗ trợ đuôi tự đặt)</option>
-                      <option value="dagd">da.gd (Siêu ngắn)</option>
                     </select>
                   </label>
                 </div>
@@ -1337,6 +1351,7 @@
                 <div id="sh-res-empty" class="tk-queue-empty" style="padding:18px 8px">
                   Dán link đích ở bên trái và bấm <strong>Rút gọn link ngay</strong> — hỗ trợ đuôi tự đặt, gắn UTM, tạo hàng loạt cho seeding và sinh mã QR 1 chạm!
                 </div>
+                <div id="sh-res-err" class="hidden" style="padding:9px 11px;border-radius:8px;background:rgba(239,68,68,0.14);border:1px solid rgba(239,68,68,0.45);color:#fca5a5;font-size:12px"></div>
                 <div id="sh-res-single" class="hidden" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
                   <div style="flex:1;min-width:220px;display:flex;flex-direction:column;gap:8px">
                     <a id="sh-res-link" href="#" target="_blank" style="font-size:19px;font-weight:800;color:#38bdf8;text-decoration:none;word-break:break-all"></a>

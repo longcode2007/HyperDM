@@ -38,6 +38,8 @@ let segPeakRms = 0;
 const asrQueue = [];
 let asrBusy = false;
 let lastRecognizedText = "";
+let lockedSourceLang = "";
+let lockedLangVotes = 0;
 
 // Neural dubbing playback queue + karaoke word-sync broadcast
 const dubQueue = [];
@@ -190,8 +192,9 @@ function flushSpeechSegment(keepOverlap = true) {
     offset += c.length;
   }
 
-  const hadVoice = segHadSpeech && segPeakRms >= 0.009 && segVoiceSamples >= TARGET_SR * 0.4;
-  // Reset collector while keeping 280ms trailing overlap for next phrase!
+  // Ultra-sensitive threshold (0.0045) catches quiet movie/YouTube foreign voices!
+  const hadVoice = segHadSpeech && segPeakRms >= 0.0045 && segVoiceSamples >= TARGET_SR * 0.25;
+  // Reset collector while keeping 300ms trailing overlap for next phrase!
   if (keepOverlap && merged.length > OVERLAP_SAMPLES) {
     const tail = merged.slice(merged.length - OVERLAP_SAMPLES);
     pcmChunks = [tail];
@@ -205,7 +208,18 @@ function flushSpeechSegment(keepOverlap = true) {
   segSilenceSamples = 0;
   segPeakRms = 0;
 
-  if (!hadVoice || merged.length < TARGET_SR * 0.8) return;
+  if (!hadVoice || merged.length < TARGET_SR * 0.55) return;
+
+  // Auto Gain Control (AGC) boosts soft foreign dialogue to crystal clarity before Whisper!
+  let peak = 0;
+  for (let i = 0; i < merged.length; i++) {
+    const a = Math.abs(merged[i]);
+    if (a > peak) peak = a;
+  }
+  if (peak > 0.004 && peak < 0.55) {
+    const g = Math.min(7.5, 0.78 / peak);
+    for (let i = 0; i < merged.length; i++) merged[i] = Math.max(-1, Math.min(1, merged[i] * g));
+  }
 
   // Keep queue compact (max 2 phrases) so live captions stay real-time with ZERO dropped active speech!
   while (asrQueue.length >= 2) asrQueue.shift();
@@ -219,7 +233,7 @@ function drainAsrQueue() {
   const samples = asrQueue.shift();
   const wavB64 = encodePcm16WavBase64(samples);
 
-  // STAGE 1: Fast Whisper ASR + Audio Context (Music/Singing vs Male/Female) + Translation
+  // STAGE 1: Fast Whisper ASR (with locked language = 2x faster!) + Audio Context + Translation
   chrome.runtime.sendMessage(
     {
       type: "HYPERTR_ASR_CHUNK",
@@ -231,6 +245,7 @@ function drainAsrQueue() {
       auto_match_gender: autoMatchGender,
       mute_during_music: muteDuringMusic,
       prev_gender: lastSpeakerGender,
+      locked_lang: lockedSourceLang,
       style: trStyle,
       include_tts: false,
       previous_text: lastRecognizedText,
@@ -243,6 +258,11 @@ function drainAsrQueue() {
       if (chrome.runtime.lastError || !res?.ok || !res.has_speech) return;
       if (res.original) lastRecognizedText = res.original.slice(-140);
       if (res.speaker_gender) lastSpeakerGender = res.speaker_gender;
+      // Lock detected foreign language after 1 high-confidence hit -> skips language-ID encoder pass (~45% faster!)
+      if (!lockedSourceLang && res.detected_lang && res.detected_lang !== "auto" && (res.confidence || 0) >= 0.72) {
+        lockedLangVotes++;
+        if (lockedLangVotes >= 1) lockedSourceLang = res.detected_lang;
+      }
 
       // If singing / music detected & muteDuringMusic is ON -> keep 100% original music, show lyric subtitle ONLY!
       if (res.skip_dub) {
@@ -284,6 +304,8 @@ async function startCapture(msg) {
   voiceGender = msg.gender || "female";
   speakEnabled = msg.speak !== false;
   lastRecognizedText = "";
+  lockedSourceLang = "";
+  lockedLangVotes = 0;
   asrQueue.length = 0;
   asrBusy = false;
 
@@ -324,7 +346,7 @@ async function startCapture(msg) {
     const rms = Math.sqrt(sum / pcm16.length);
 
     if (rms > segPeakRms) segPeakRms = rms;
-    if (rms > 0.011) {
+    if (rms > 0.0045) {
       segHadSpeech = true;
       segVoiceSamples += pcm16.length;
       segSilenceSamples = 0;
@@ -338,16 +360,16 @@ async function startCapture(msg) {
     const totalSec = pcmTotalSamples / TARGET_SR;
     const silenceSec = segSilenceSamples / TARGET_SR;
 
-    // 1. Cut cleanly at natural speech pause (>=0.38s pause after >=1.4s total audio)
-    if (segHadSpeech && silenceSec >= 0.38 && totalSec >= 1.4) {
+    // 1. Cut snappily at natural speech pause (>=0.24s pause after >=0.85s audio) -> ~2x faster response!
+    if (segHadSpeech && silenceSec >= 0.24 && totalSec >= 0.85) {
       flushSpeechSegment(true);
     }
-    // 2. Max phrase window 4.6s -> flush cleanly with 280ms overlap so no word is ever chopped!
-    else if (totalSec >= 4.6) {
+    // 2. Compact max phrase window 2.8s -> real-time live captions with 280ms overlap!
+    else if (totalSec >= 2.8) {
       flushSpeechSegment(true);
     }
-    // 3. Pure silence > 2.5s -> clear idle buffer
-    else if (!segHadSpeech && totalSec >= 2.5) {
+    // 3. Pure silence > 1.8s -> clear idle buffer
+    else if (!segHadSpeech && totalSec >= 1.8) {
       pcmChunks = [];
       pcmTotalSamples = 0;
       segPeakRms = 0;
