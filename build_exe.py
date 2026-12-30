@@ -271,7 +271,6 @@ def build_exe() -> Path:
         "--exclude-module", "jupyter",
         "--exclude-module", "pytest",
         "--exclude-module", "pip",
-        "--exclude-module", "wheel",
         str(BASE_DIR / "hyperdm_tray.py"),
     ]
 
