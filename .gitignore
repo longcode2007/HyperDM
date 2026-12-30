@@ -47,6 +47,8 @@ HyperDM-Extension-v*.zip
 /*.xlsx
 /*.zip
 *.mp4
+*.part
+*.ytdl
 *.mkv
 *.webm
 *.mov
