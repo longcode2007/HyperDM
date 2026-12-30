@@ -1,12 +1,35 @@
 from pathlib import Path
 import os
+import shutil
+import sys
 
 APP_NAME = "HyperDM"
-APP_VERSION = "2.14.0"
+APP_VERSION = "2.15.0"
 
-BASE_DIR = Path(__file__).resolve().parent.parent
+IS_FROZEN = bool(getattr(sys, "frozen", False))
 DATA_DIR = Path.home() / ".hyperdm"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
+LIVE_UPDATE_DIR = DATA_DIR / "live_update"
+
+
+def _resolve_base_dir() -> Path:
+    if IS_FROZEN:
+        exe_dir = Path(sys.executable).resolve().parent
+        # 1. Running inside repo root OR inside HyperDM_App/ subfolder of repo
+        for candidate in (exe_dir, exe_dir.parent):
+            if (candidate / "frontend" / "index.html").is_file() and (candidate / "backend" / "server.py").is_file():
+                return candidate
+        # 2. Running standalone App that has pulled an online GitHub update into ~/.hyperdm/live_update
+        if (LIVE_UPDATE_DIR / "frontend" / "index.html").is_file():
+            return LIVE_UPDATE_DIR
+        # 3. Bundled All-in-One assets inside PyInstaller _MEIPASS / _internal
+        if hasattr(sys, "_MEIPASS"):
+            return Path(sys._MEIPASS)
+        return exe_dir
+    return Path(__file__).resolve().parent.parent
+
+
+BASE_DIR = _resolve_base_dir()
 
 DB_PATH = DATA_DIR / "hyperdm.db"
 TEMP_DIR = DATA_DIR / "temp"
@@ -189,8 +212,23 @@ def sanitize_filename(name: str, fallback: str = "download_file") -> str:
 
 
 def get_ffmpeg_path() -> str | None:
+    # 1. Check bundled FFmpeg inside All-in-One EXE (_MEIPASS/bin/ffmpeg.exe or BASE_DIR/bin/ffmpeg.exe)
+    candidates: list[Path] = []
+    if hasattr(sys, "_MEIPASS"):
+        candidates.append(Path(sys._MEIPASS) / "bin" / "ffmpeg.exe")
+    candidates.append(BASE_DIR / "bin" / "ffmpeg.exe")
+    if IS_FROZEN:
+        candidates.append(Path(sys.executable).resolve().parent / "bin" / "ffmpeg.exe")
+    for c in candidates:
+        if c.is_file():
+            return str(c)
+    # 2. imageio_ffmpeg package
     try:
         import imageio_ffmpeg
-        return imageio_ffmpeg.get_ffmpeg_exe()
+        p = imageio_ffmpeg.get_ffmpeg_exe()
+        if p and os.path.isfile(p):
+            return p
     except Exception:
-        return None
+        pass
+    # 3. System PATH
+    return shutil.which("ffmpeg")

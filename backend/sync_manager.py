@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import shutil
+import sys
 import time
 import zipfile
 from pathlib import Path
@@ -75,15 +76,18 @@ class SyncManager:
     def _package_extension(self, version: str) -> Optional[Path]:
         if not EXT_DIR.exists():
             return None
-        target_zip = BASE_DIR / f"HyperDM-Extension-v{version}.zip"
+        from .config import DATA_DIR, IS_FROZEN
+        # When running frozen from a read-only _MEIPASS temp dir, package ZIP into writable DATA_DIR
+        out_dir = DATA_DIR if (IS_FROZEN and hasattr(sys, "_MEIPASS") and str(BASE_DIR).startswith(str(sys._MEIPASS))) else BASE_DIR
+        target_zip = out_dir / f"HyperDM-Extension-v{version}.zip"
         # Clean stale older extension ZIPs so there is always 1 canonical synced package
-        for old_zip in BASE_DIR.glob("HyperDM-Extension-v*.zip"):
+        for old_zip in out_dir.glob("HyperDM-Extension-v*.zip"):
             if old_zip.resolve() != target_zip.resolve():
                 try:
                     old_zip.unlink()
                 except Exception:
                     pass
-        tmp_zip = BASE_DIR / f".HyperDM-Extension-v{version}.zip.tmp"
+        tmp_zip = out_dir / f".HyperDM-Extension-v{version}.zip.tmp"
         with zipfile.ZipFile(tmp_zip, "w", zipfile.ZIP_DEFLATED) as zf:
             for p in sorted(EXT_DIR.rglob("*")):
                 if p.is_file() and "__pycache__" not in p.parts:

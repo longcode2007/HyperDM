@@ -11,7 +11,6 @@ import re
 from typing import Any, Optional
 
 import numpy as np
-from scipy.signal import butter, filtfilt
 
 # Lyric / Music indicators in captions & transcripts
 _MUSIC_SYMBOL_RE = re.compile(r"[♪♫♬🎵🎶]")
@@ -91,10 +90,16 @@ def _estimate_pitch_and_tonality(pcm: np.ndarray, sr: int = 16000) -> dict[str, 
             "voiced_ratio": 0.0, "pitch_plateau": 0.0, "pause_ratio": 1.0, "centroid_hz": 0.0,
         }
 
-    # Band-pass 65..900 Hz for clean fundamental pitch extraction (removes rumble & sibilant noise)
+    # Zero-phase pure-NumPy FFT Band-pass 65..900 Hz for clean fundamental pitch extraction (zero scipy dependency!)
     try:
-        b, a = butter(3, [65.0 / (sr * 0.5), 900.0 / (sr * 0.5)], btype="band")
-        seg_lp = filtfilt(b, a, seg).astype(np.float32)
+        n_s = seg.size
+        freqs = np.fft.rfftfreq(n_s, d=1.0 / float(sr))
+        sp = np.fft.rfft(seg)
+        # Smooth Butterworth-like magnitude response (order 3) in frequency domain
+        h_hp = 1.0 / np.sqrt(1.0 + (65.0 / np.maximum(freqs, 1e-3)) ** 6)
+        h_lp = 1.0 / np.sqrt(1.0 + (freqs / 900.0) ** 6)
+        h_hp[0] = 0.0
+        seg_lp = np.fft.irfft(sp * (h_hp * h_lp), n=n_s).astype(np.float32)
     except Exception:
         seg_lp = seg
 

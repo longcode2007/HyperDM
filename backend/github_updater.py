@@ -12,17 +12,20 @@ from typing import Optional
 
 import aiohttp
 
-from .config import APP_VERSION, BASE_DIR
+from .cache_cleaner import cleanup_old_software_caches
+from .config import APP_VERSION, BASE_DIR, DATA_DIR, IS_FROZEN, LIVE_UPDATE_DIR
 from .sync_manager import SyncManager
 
 GITHUB_REPO = "longcode2007/HyperDM"
 GITHUB_BRANCH = "main"
 GITHUB_REPO_URL = f"https://github.com/{GITHUB_REPO}"
 GITHUB_API_COMMIT = f"https://api.github.com/repos/{GITHUB_REPO}/commits/{GITHUB_BRANCH}"
+GITHUB_API_RELEASE = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 GITHUB_ZIP_URL = f"https://github.com/{GITHUB_REPO}/archive/refs/heads/{GITHUB_BRANCH}.zip"
 
-COMMIT_MARKER = BASE_DIR / ".hyperdm_commit"
-RESTART_SIGNAL = BASE_DIR / ".hyperdm_restart"
+COMMIT_MARKER = DATA_DIR / ".hyperdm_commit"
+RESTART_SIGNAL = DATA_DIR / ".hyperdm_restart"
+LEGACY_RESTART_SIGNAL = BASE_DIR / ".hyperdm_restart"
 
 SYNCABLE_PREFIXES = (
     "backend/",
@@ -98,11 +101,13 @@ def get_local_commit() -> dict:
 
 
 def request_server_restart() -> None:
-    """Signal HyperDM.exe / launch_desktop.py supervisor to hot-restart the uvicorn server."""
-    try:
-        RESTART_SIGNAL.write_text(str(time.time()), encoding="utf-8")
-    except Exception:
-        pass
+    """Signal HyperDM.exe / launch_desktop.py supervisor to hot-restart with fresh updated code."""
+    stamp = str(time.time())
+    for fp in (RESTART_SIGNAL, LEGACY_RESTART_SIGNAL):
+        try:
+            fp.write_text(stamp, encoding="utf-8")
+        except Exception:
+            pass
 
 
 async def check_github_update() -> dict:
@@ -157,6 +162,12 @@ async def _apply_via_zip(remote_sha: str) -> str:
                 raise RuntimeError(f"Không tải được gói cập nhật GitHub (HTTP {resp.status}).")
             zip_bytes = await resp.read()
 
+    # In standalone All-in-One EXE running outside a git repo, extract live updates into writable ~/.hyperdm/live_update
+    import sys as _sys
+    in_meipass = bool(IS_FROZEN and hasattr(_sys, "_MEIPASS") and str(BASE_DIR).startswith(str(_sys._MEIPASS)))
+    dest_root = LIVE_UPDATE_DIR if (IS_FROZEN and (in_meipass or not (BASE_DIR / ".git").exists())) else BASE_DIR
+    dest_root.mkdir(parents=True, exist_ok=True)
+
     def _extract() -> int:
         updated = 0
         with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
@@ -170,8 +181,8 @@ async def _apply_via_zip(remote_sha: str) -> str:
                 allowed = rel in SYNCABLE_FILES or any(rel.startswith(p) for p in SYNCABLE_PREFIXES)
                 if not allowed:
                     continue
-                target = (BASE_DIR / rel).resolve()
-                if not str(target).startswith(str(BASE_DIR.resolve())):
+                target = (dest_root / rel).resolve()
+                if not str(target).startswith(str(dest_root.resolve())):
                     continue
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with zf.open(member, "r") as src_f, open(target, "wb") as dst_f:
@@ -224,18 +235,23 @@ async def apply_github_update() -> dict:
         method = "zip"
         summary = await _apply_via_zip(info["remote_sha"])
 
+    # Automatically purge old software caches after every update!
+    cache_res = await loop.run_in_executor(None, lambda: cleanup_old_software_caches(force=True))
+
     # Sync & repackage browser extension automatically after update
     sm = SyncManager()
     sm.refresh(repackage_if_needed=True, force_repackage=True)
     request_server_restart()
 
     new_local = get_local_commit()
+    freed_note = f" • Đã tự dọn {cache_res['freed_mb']} MB cache đệm cũ" if cache_res.get("freed_bytes", 0) > 0 else " • Đã kiểm tra sạch cache đệm cũ"
     return {
         "updated": True,
         "method": method,
-        "summary": summary,
+        "summary": summary + freed_note,
         "new_sha": new_local["short_sha"],
         "extension_version": sm.ext_version,
         "build_id": sm.build_id,
+        "cache_cleaned": cache_res,
         "restart_scheduled": True,
     }

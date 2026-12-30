@@ -17,7 +17,8 @@ from .fast_net import install_fast_network
 
 install_fast_network()
 
-from .config import APP_NAME, APP_VERSION, BASE_DIR, get_ffmpeg_path
+from .cache_cleaner import cleanup_old_software_caches
+from .config import APP_NAME, APP_VERSION, BASE_DIR, IS_FROZEN, get_ffmpeg_path
 from .editor import (
     apply_edit,
     compute_hashes,
@@ -834,13 +835,18 @@ def _set_windows_autostart(enabled: bool, hidden: bool = True) -> dict:
         return {"supported": False, "enabled": False, "hidden": hidden, "command": ""}
     import winreg
     reg_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
-    exe_path = BASE_DIR / "HyperDM.exe"
+    exe_allinone = BASE_DIR / "HyperDM_App" / "HyperDM.exe"
+    exe_legacy = BASE_DIR / "HyperDM.exe"
     tray_script = BASE_DIR / "hyperdm_tray.py"
     flag = " --hidden" if hidden else ""
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, reg_path, 0, winreg.KEY_SET_VALUE) as key:
         if enabled:
-            if exe_path.is_file():
-                cmd = f'"{exe_path}"{flag}'
+            if getattr(sys, "frozen", False):
+                cmd = f'"{Path(sys.executable).resolve()}"{flag}'
+            elif exe_allinone.is_file():
+                cmd = f'"{exe_allinone}"{flag}'
+            elif exe_legacy.is_file():
+                cmd = f'"{exe_legacy}"{flag}'
             else:
                 pyw = Path(sys.executable).with_name("pythonw.exe")
                 py_bin = str(pyw) if pyw.is_file() else sys.executable
@@ -867,6 +873,23 @@ async def set_system_autostart(payload: dict = Body(...)):
         return _set_windows_autostart(enabled=enabled, hidden=hidden)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/system/clean-cache")
+async def clean_system_software_cache():
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(None, lambda: cleanup_old_software_caches(force=True))
+
+
+@app.get("/api/system/runtime")
+async def get_system_runtime():
+    return {
+        "app": APP_NAME,
+        "version": APP_VERSION,
+        "standalone_all_in_one": IS_FROZEN,
+        "base_dir": str(BASE_DIR),
+        "ffmpeg": bool(get_ffmpeg_path()),
+    }
 
 
 # --- HyperDM URL Shortener Pro API (UTM + Custom Alias + Seeding Batch + QR + CSV) ---

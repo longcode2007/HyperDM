@@ -591,13 +591,13 @@ def _preprocess_mic_pcm(pcm: np.ndarray, sr: int = 16000) -> tuple[np.ndarray, d
         return pcm, {"raw_peak_rms": 0.0, "raw_peak": 0.0, "snr_db": 0.0, "gain": 1.0, "noise_floor": 0.0}
 
     x = pcm.astype(np.float32) - float(np.mean(pcm))
-    # 85Hz High-Pass Butterworth filter removes laptop fan / desk bump / power hum
+    # Zero-phase pure-NumPy 85Hz 2nd-order High-Pass Filter removes laptop fan / desk bump / power hum (zero scipy!)
     try:
-        from scipy.signal import butter, filtfilt
-
-        b, a = butter(2, 85.0 / (sr * 0.5), btype="highpass")
         if x.size > 32:
-            x = filtfilt(b, a, x).astype(np.float32)
+            freqs = np.fft.rfftfreq(x.size, d=1.0 / float(sr))
+            h_hp = 1.0 / (1.0 + (85.0 / np.maximum(freqs, 1e-3)) ** 4)
+            h_hp[0] = 0.0
+            x = np.fft.irfft(np.fft.rfft(x) * h_hp, n=x.size).astype(np.float32)
     except Exception:
         pass
 
@@ -735,21 +735,34 @@ def transcribe_mic_wav_sync(wav_bytes: bytes, hint_lang: str = "vi") -> str:
     lang_arg = hint_lang if hint_lang else None
     prompt = "Mở khóa máy tính, câu mật mã bí mật của chủ máy." if lang_arg == "vi" else None
 
-    # Pass 1: Sensitive Silero VAD (threshold 0.28)
-    segs, _ = model.transcribe(
-        audio_input,
-        language=lang_arg,
-        beam_size=3,
-        initial_prompt=prompt,
-        condition_on_previous_text=False,
-        vad_filter=True,
-        vad_parameters={"threshold": 0.28, "min_silence_duration_ms": 200, "speech_pad_ms": 180},
-    )
-    text = " ".join((s.text or "").strip() for s in segs).strip()
-    if len(_normalize_phrase(text, strip_acc=True)) >= 2:
-        return text
+    # Use Silero VAD only if onnxruntime is available AND we're not inside frozen PyQt6 (avoids Windows DLL TLS conflict!)
+    use_silero_vad = False
+    if not getattr(sys, "frozen", False):
+        try:
+            import importlib.util
+            use_silero_vad = importlib.util.find_spec("onnxruntime") is not None
+        except Exception:
+            use_silero_vad = False
 
-    # Pass 2: Retry WITHOUT vad_filter (crucial for soft-spoken voices & laptop mics!)
+    text = ""
+    if use_silero_vad:
+        try:
+            segs, _ = model.transcribe(
+                audio_input,
+                language=lang_arg,
+                beam_size=3,
+                initial_prompt=prompt,
+                condition_on_previous_text=False,
+                vad_filter=True,
+                vad_parameters={"threshold": 0.28, "min_silence_duration_ms": 200, "speech_pad_ms": 180},
+            )
+            text = " ".join((s.text or "").strip() for s in segs).strip()
+            if len(_normalize_phrase(text, strip_acc=True)) >= 2:
+                return text
+        except Exception:
+            pass
+
+    # Pass 2: Direct Whisper transcription (no onnxruntime needed — already pre-filtered & AGC-normalized!)
     segs2, _ = model.transcribe(
         audio_input,
         language=lang_arg,
@@ -800,17 +813,24 @@ def _build_mel_filterbank(n_fft: int, sr: int, n_mels: int = 26, fmin: float = 8
     return fb
 
 
+def _dct2_ortho(x: np.ndarray) -> np.ndarray:
+    """Pure-NumPy orthonormal Type-II DCT along axis=1 (exact match to scipy.fft.dct(x, type=2, norm='ortho'))."""
+    N = x.shape[1]
+    n = np.arange(N, dtype=np.float32)[None, :]
+    k = np.arange(N, dtype=np.float32)[:, None]
+    mat = np.cos(np.pi * k * (n + 0.5) / float(N)).astype(np.float32)
+    scale = np.full((N, 1), np.sqrt(2.0 / float(N)), dtype=np.float32)
+    scale[0, 0] = np.sqrt(1.0 / float(N))
+    return (x @ (mat * scale).T).astype(np.float32)
+
+
 def extract_speaker_voiceprint(wav_bytes: bytes) -> dict[str, Any]:
     """
-    Extract speaker biometric voiceprint from 16kHz PCM WAV (100% offline NumPy/SciPy):
+    Extract speaker biometric voiceprint from 16kHz PCM WAV (100% offline pure NumPy):
     - 85Hz High-Pass + Adaptive AGC (handles quiet Realtek laptop mics down to peak_rms=0.0018!)
     - Active-speech VAD frame selection (ignores room silence)
-    - 57-dim MFCC + Std + Delta-MFCC timbre vector (robust to mic gain & room echo)
-    - 16-band spectral formant envelope vector
-    - Confidence-weighted Median Pitch F0 (Hz) vocal-cord range signature
+    - Signed MFCC timbre vector + 16-band vocal-formant envelope + Pitch F0 (Hz)
     """
-    from scipy.fft import dct
-
     raw_pcm, sr = _decode_wav_to_16k_mono(wav_bytes)
     if raw_pcm.size < int(sr * 0.35):
         raise RuntimeError("Đoạn ghi âm quá ngắn — hãy nói rõ trong 2–4 giây!")
@@ -863,7 +883,7 @@ def extract_speaker_voiceprint(wav_bytes: bytes) -> dict[str, Any]:
     mel_e = np.log(np.maximum(mel_pow, mel_floor))
 
     # 18 MFCCs (skip C0 loudness for volume invariance -> 17 signed vocal-tract timbre dims)
-    mfcc = dct(mel_e, type=2, axis=1, norm="ortho")[:, 1:18]
+    mfcc = _dct2_ortho(mel_e)[:, 1:18]
     # Purely signed mean vocal-tract MFCC vector (no all-positive std/abs inflation!)
     mfcc_mean = np.mean(mfcc, axis=0).astype(np.float32)
     mfcc_med = np.median(mfcc, axis=0).astype(np.float32)
@@ -1834,14 +1854,15 @@ class PrivacyGuardManager:
                 f"Camera 3D Ngày/Đêm đang giám sát ({self.config.get('camera_minutes', 5)} phút)..." if cam_enabled else "Nhập mật khẩu hoặc bấm [🎙️ Đọc mã qua Mic (F2)]",
             )
 
-            overlay_script = BASE_DIR / "guard_overlay.py"
-            py_exe = sys.executable
             flags = 0x08000000 if sys.platform == "win32" else 0
-            self.overlay_proc = subprocess.Popen(
-                [py_exe, str(overlay_script), str(STATE_FILE), str(UNLOCK_SIGNAL_FILE), str(ALARM_SIGNAL_FILE), str(VOICE_SIGNAL_FILE)],
-                cwd=str(BASE_DIR),
-                creationflags=flags,
-            )
+            if getattr(sys, "frozen", False):
+                cmd = [sys.executable, "--run-overlay", str(STATE_FILE), str(UNLOCK_SIGNAL_FILE), str(ALARM_SIGNAL_FILE), str(VOICE_SIGNAL_FILE)]
+                cwd = str(Path(sys.executable).resolve().parent)
+            else:
+                overlay_script = BASE_DIR / "guard_overlay.py"
+                cmd = [sys.executable, str(overlay_script), str(STATE_FILE), str(UNLOCK_SIGNAL_FILE), str(ALARM_SIGNAL_FILE), str(VOICE_SIGNAL_FILE)]
+                cwd = str(BASE_DIR)
+            self.overlay_proc = subprocess.Popen(cmd, cwd=cwd, creationflags=flags)
             self._add_event("lock", f"Đã bật màn hình đen chống nhìn trộm ({'tự động không thao tác' if reason == 'idle' else 'thủ công'}).")
 
             self._ensure_siren_thread()

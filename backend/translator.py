@@ -1278,14 +1278,16 @@ def _transcribe_pcm_sync(
     if locked_lang and len(locked_lang.strip()) in (2, 3) and locked_lang.lower() not in ("auto", "device"):
         use_lang = locked_lang.strip().lower().split("-")[0]
 
+    import importlib.util as _ilu
+    _use_vad = (not getattr(sys, "frozen", False)) and (_ilu.find_spec("onnxruntime") is not None)
     segments, info = model.transcribe(
         audio_np,
         language=use_lang,
         beam_size=max(1, int(beam_size)),
         best_of=1,
         initial_prompt=prompt_clean,
-        vad_filter=True,
-        vad_parameters={"min_silence_duration_ms": 220, "speech_pad_ms": 180, "threshold": 0.38},
+        vad_filter=_use_vad,
+        vad_parameters={"min_silence_duration_ms": 220, "speech_pad_ms": 180, "threshold": 0.38} if _use_vad else None,
         condition_on_previous_text=False,
         no_speech_threshold=0.62,
     )
