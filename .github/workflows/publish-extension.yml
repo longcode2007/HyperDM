@@ -47,13 +47,16 @@ jobs:
       # Set GitHub Repo Secrets: EDGE_PRODUCT_ID, EDGE_CLIENT_ID, EDGE_API_KEY
       # =========================================================================
       - name: Publish to Microsoft Edge Add-ons (if secrets configured)
-        if: ${{ secrets.EDGE_PRODUCT_ID != '' && secrets.EDGE_CLIENT_ID != '' && secrets.EDGE_API_KEY != '' }}
         env:
           EDGE_PRODUCT_ID: ${{ secrets.EDGE_PRODUCT_ID }}
           EDGE_CLIENT_ID: ${{ secrets.EDGE_CLIENT_ID }}
           EDGE_API_KEY: ${{ secrets.EDGE_API_KEY }}
           EXT_VER: ${{ steps.build_ext.outputs.ext_version }}
         run: |
+          if [ -z "$EDGE_PRODUCT_ID" ] || [ -z "$EDGE_CLIENT_ID" ] || [ -z "$EDGE_API_KEY" ]; then
+            echo "Edge Add-ons secrets not configured yet — skipping Store publish."
+            exit 0
+          fi
           echo "Uploading HyperDM Extension v${EXT_VER} to Microsoft Edge Add-ons..."
           OP_ID=$(curl -sS -D - -o /dev/null -X POST \
             "https://api.addons.microsoftedge.microsoft.com/v1/products/${EDGE_PRODUCT_ID}/submissions/draft/package" \
@@ -76,7 +79,6 @@ jobs:
       # Set GitHub Repo Secrets: CWS_EXTENSION_ID, CWS_CLIENT_ID, CWS_CLIENT_SECRET, CWS_REFRESH_TOKEN
       # =========================================================================
       - name: Publish to Chrome Web Store (if secrets configured)
-        if: ${{ secrets.CWS_EXTENSION_ID != '' && secrets.CWS_CLIENT_ID != '' && secrets.CWS_CLIENT_SECRET != '' && secrets.CWS_REFRESH_TOKEN != '' }}
         env:
           CWS_EXTENSION_ID: ${{ secrets.CWS_EXTENSION_ID }}
           CWS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
@@ -84,6 +86,10 @@ jobs:
           CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
           EXT_VER: ${{ steps.build_ext.outputs.ext_version }}
         run: |
+          if [ -z "$CWS_EXTENSION_ID" ] || [ -z "$CWS_CLIENT_ID" ] || [ -z "$CWS_CLIENT_SECRET" ] || [ -z "$CWS_REFRESH_TOKEN" ]; then
+            echo "Chrome Web Store secrets not configured yet — skipping Store publish."
+            exit 0
+          fi
           echo "Requesting Chrome Web Store OAuth token..."
           TOKEN=$(curl -fsSL -X POST "https://oauth2.googleapis.com/token" \
             -d "client_id=${CWS_CLIENT_ID}" \
