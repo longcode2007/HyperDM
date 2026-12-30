@@ -963,6 +963,43 @@ async def cleaner_purge_vault(payload: dict = Body(default_factory=dict)):
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+@app.post("/api/cleaner/deep-apps-scan")
+async def cleaner_deep_apps_scan():
+    loop = asyncio.get_running_loop()
+    try:
+        return await loop.run_in_executor(None, system_cleaner.deep_scan_apps_sync)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/cleaner/deep-apps-clean")
+async def cleaner_deep_apps_clean(payload: dict = Body(...)):
+    loop = asyncio.get_running_loop()
+    try:
+        return await loop.run_in_executor(
+            None,
+            system_cleaner.clean_deep_app_sync,
+            str(payload.get("mode") or "selective"),
+            str(payload.get("app_id") or "").strip() or None,
+            payload.get("buckets") or None,
+            payload.get("item_ids") or None,
+            int(payload.get("min_age_days") or 0),
+            payload.get("use_vault"),
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/cleaner/run-app-rules")
+async def cleaner_run_app_rules(payload: dict = Body(default_factory=dict)):
+    loop = asyncio.get_running_loop()
+    try:
+        trigger = str(payload.get("trigger") or "scheduled")
+        return await loop.run_in_executor(None, system_cleaner.run_app_rules_sync, trigger)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 @app.post("/api/guard/clear-owner")
 async def guard_clear_owner():
     return privacy_guard.clear_owner_face()

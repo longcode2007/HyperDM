@@ -1410,10 +1410,11 @@
             <div class="tk-card" style="padding:10px 14px">
               <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
                 <div style="display:flex;gap:6px;flex-wrap:wrap" id="cl-subtabs">
-                  <button class="btn btn-primary" data-cl-sub="scan">🔍 Quét &amp; Dọn Chọn Lọc</button>
+                  <button class="btn btn-primary" data-cl-sub="scan">🔍 Quét toàn ổ</button>
+                  <button class="btn" data-cl-sub="deep">🔬 Phân tích Sâu Ứng dụng (Zalo / App)</button>
                   <button class="btn" data-cl-sub="auto">🤖 Dọn Tự Động</button>
                   <button class="btn" data-cl-sub="schedule">🗓️ Dọn Lên Lịch</button>
-                  <button class="btn" data-cl-sub="recovery">♻️ Khôi Phục Dữ Liệu (<span id="cl-vault-badge">0</span>)</button>
+                  <button class="btn" data-cl-sub="recovery">♻️ Khôi Phục (<span id="cl-vault-badge">0</span>)</button>
                 </div>
                 <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
                   <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#34d399;cursor:pointer;font-weight:600" title="Mọi tệp đã xóa đều được lưu tạm an toàn vào Kho Khôi Phục để lấy lại nếu xóa nhầm">
@@ -1504,6 +1505,82 @@
               </div>
             </div>
 
+            <!-- SUB-VIEW 1B: DEEP PER-APPLICATION DATA ANALYZER (ZALO / TELEGRAM / DISCORD / TIKTOK / ALL APPS) -->
+            <div id="cl-view-deep" class="hidden" style="display:flex;flex-direction:column;gap:10px;flex:1">
+              <div class="tk-card" style="padding:10px 14px">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+                  <div>
+                    <div class="tk-card-title" style="margin:0">🔬 Phân tích Sâu Dữ liệu Bên trong Từng Ứng dụng (Zalo, Telegram, Discord, TikTok, Trình duyệt, Adobe, VS Code…)</div>
+                    <div style="font-size:11.5px;color:#94a3b8;margin-top:2px">Bóc tách chi tiết <strong>Video hội thoại, Hình ảnh, Tài liệu, Tin nhắn thoại, Sticker, Cache</strong> bên trong từng phần mềm — tự chọn dọn hoặc lưu thành <strong>Luật Dọn Tự Động / Lên Lịch</strong> (giữ nguyên đăng nhập &amp; tin nhắn, mọi tệp xóa đều lưu Kho Khôi Phục).</div>
+                  </div>
+                  <div style="display:flex;gap:8px;align-items:center">
+                    <span class="tk-tag" id="cl-deep-meta">Chưa phân tích</span>
+                    <button class="btn btn-primary" id="cl-deep-btn-scan">🔬 Quét Sâu Mọi Ứng Dụng</button>
+                  </div>
+                </div>
+              </div>
+
+              <div style="display:grid;grid-template-columns:0.78fr 0.92fr 1.3fr;gap:10px;flex:1;min-height:420px">
+                <!-- Col 1: Installed Apps List -->
+                <div class="tk-card tk-queue-card">
+                  <div class="tk-card-head">
+                    <span class="tk-card-title" id="cl-deep-apps-title">Ứng dụng trên máy (0)</span>
+                  </div>
+                  <div id="cl-deep-apps-list" class="tk-queue-list" style="max-height:440px">
+                    <div class="tk-queue-empty">Bấm <strong>Quét Sâu Mọi Ứng Dụng</strong> để xem dung lượng từng ứng dụng (Zalo PC, Chrome, Discord, TikTok LIVE Studio, Telegram, VS Code…).</div>
+                  </div>
+                </div>
+
+                <!-- Col 2: Internal Buckets inside Selected App + Save as Auto/Scheduled Rule -->
+                <div class="tk-card tk-queue-card">
+                  <div class="tk-card-head">
+                    <span class="tk-card-title" id="cl-deep-buckets-title">Dữ liệu bên trong ứng dụng</span>
+                  </div>
+                  <div id="cl-deep-buckets-list" class="tk-queue-list" style="max-height:255px">
+                    <div class="tk-queue-empty">Chọn 1 ứng dụng bên trái (vd: 💬 Zalo PC) để bóc tách Video, Ảnh, Tài liệu, Voice, Sticker &amp; Cache.</div>
+                  </div>
+                  <div id="cl-deep-rule-box" class="hidden" style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--border);display:flex;flex-direction:column;gap:6px">
+                    <div style="font-size:11.5px;font-weight:700;color:#38bdf8">⚙️ Áp dụng nhóm đang tick cho Dọn Tự Động / Lên Lịch:</div>
+                    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:11.5px">
+                      <label style="display:flex;align-items:center;gap:4px">Chỉ dọn tệp cũ hơn:
+                        <input type="number" id="cl-deep-rule-days" min="0" max="3650" value="30" style="width:58px;padding:3px 6px;background:#0b101a;color:#38bdf8;border:1px solid #334155;border-radius:5px;text-align:center" /> ngày
+                      </label>
+                      <label style="display:flex;align-items:center;gap:4px;cursor:pointer"><input type="checkbox" id="cl-deep-rule-auto" checked /> 🤖 Tự động</label>
+                      <label style="display:flex;align-items:center;gap:4px;cursor:pointer"><input type="checkbox" id="cl-deep-rule-sched" checked /> 🗓️ Lên lịch</label>
+                    </div>
+                    <button class="btn btn-accent-soft" id="cl-deep-save-rule" style="justify-content:center;font-size:11.5px">➕ Lưu Luật Dọn Sâu cho Ứng dụng này</button>
+                  </div>
+                </div>
+
+                <!-- Col 3: Exact Per-File Detail inside Selected App & Buckets -->
+                <div class="tk-card tk-queue-card">
+                  <div class="tk-card-head" style="flex-wrap:wrap;gap:6px">
+                    <span class="tk-card-title" id="cl-deep-files-title">Chi tiết tệp trong ứng dụng (0)</span>
+                    <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap">
+                      <select id="cl-deep-age-filter" style="background:#0b101a;color:#e2e8f0;border:1px solid #243249;border-radius:6px;padding:3px 6px;font-size:11px">
+                        <option value="0" selected>Mọi thời gian</option>
+                        <option value="7">Cũ hơn 7 ngày</option>
+                        <option value="30">Cũ hơn 30 ngày</option>
+                        <option value="90">Cũ hơn 90 ngày</option>
+                      </select>
+                      <input type="text" id="cl-deep-q" placeholder="Tìm tệp..." style="width:120px;padding:3px 7px;font-size:11px" />
+                    </div>
+                  </div>
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:4px 2px;border-bottom:1px solid var(--border);font-size:11.2px">
+                    <div style="display:flex;gap:7px;align-items:center">
+                      <button class="btn-link" id="cl-deep-sel-all">Chọn hết</button>
+                      <button class="btn-link" id="cl-deep-sel-none">Bỏ chọn</button>
+                      <span id="cl-deep-sel-info" style="color:#38bdf8;font-weight:700">0 tệp (0 B)</span>
+                    </div>
+                    <button class="btn btn-primary" id="cl-deep-btn-clean" disabled>🧹 Dọn mục đã chọn</button>
+                  </div>
+                  <div id="cl-deep-files-list" class="tk-queue-list" style="max-height:385px">
+                    <div class="tk-queue-empty">Từng Video, Ảnh, Tài liệu, Voice, Sticker và đường dẫn gốc của ứng dụng sẽ hiện chi tiết tại đây.</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
             <!-- SUB-VIEW 2: AUTO CLEAN -->
             <div id="cl-view-auto" class="hidden tk-studio-grid" style="grid-template-columns:1fr 1fr">
               <div class="tk-card">
@@ -1540,6 +1617,15 @@
                 <div style="display:flex;gap:8px;margin-top:6px">
                   <button class="btn btn-primary" id="cl-auto-save" style="flex:1;justify-content:center">💾 Lưu cấu hình Dọn Tự Động</button>
                   <button class="btn" id="cl-auto-run-now">⚡ Chạy Dọn Tự Động ngay</button>
+                </div>
+                <div style="margin-top:10px;padding-top:10px;border-top:1px dashed var(--border)">
+                  <div class="tk-card-head" style="margin-bottom:5px">
+                    <span class="tk-card-title" style="font-size:12px">🔬 Luật Dọn Sâu Ứng dụng áp dụng cho Tự động &amp; Lên lịch</span>
+                    <button class="btn-link" id="cl-goto-deep-from-auto">+ Thêm luật App</button>
+                  </div>
+                  <div id="cl-app-rules-list-auto" class="tk-queue-list" style="max-height:175px">
+                    <div class="tk-queue-empty">Chưa có luật riêng cho ứng dụng nào (vào tab Phân tích Sâu Ứng dụng để thêm luật cho Zalo, Telegram, TikTok…).</div>
+                  </div>
                 </div>
               </div>
               <div class="tk-card tk-queue-card">
@@ -1604,11 +1690,17 @@
                 </div>
               </div>
               <div class="tk-card">
-                <div class="tk-card-title">🛡️ Cam kết An toàn Dữ liệu của HyperClean</div>
-                <div class="tk-hint" style="line-height:1.65">
-                  • <strong>Tuyệt đối KHÔNG đụng vào:</strong> Tài liệu (Documents), Ảnh/Video cá nhân, Mật khẩu &amp; Cookie trình duyệt, Tệp hệ thống Windows System32/Program Files.<br/>
-                  • <strong>Mọi tệp đã dọn (Chọn lọc / Tự động / Lên lịch)</strong> đều được bảo toàn nguyên vẹn kèm đường dẫn gốc và mốc thời gian trong <strong>Kho Khôi Phục</strong>.<br/>
-                  • Nếu lỡ xóa nhầm bất kỳ tệp nào, chỉ cần sang tab <strong>♻️ Khôi Phục Dữ Liệu</strong> chọn đúng <strong>Ngày &amp; Mốc thời gian</strong> là lấy lại 100%!
+                <div class="tk-card-head">
+                  <span class="tk-card-title">🔬 Luật Dọn Sâu Ứng dụng gắn vào Lịch hẹn</span>
+                  <button class="btn-link" id="cl-goto-deep-from-sched">+ Thêm luật Zalo / App</button>
+                </div>
+                <div id="cl-app-rules-list-sched" class="tk-queue-list" style="max-height:220px">
+                  <div class="tk-queue-empty">Chưa có luật dọn sâu ứng dụng nào. Bạn có thể tạo luật như: "Dọn Video &amp; Sticker Zalo cũ hơn 30 ngày mỗi Chủ Nhật 22:00".</div>
+                </div>
+                <div class="tk-card-title" style="margin-top:12px">🛡️ Cam kết An toàn Dữ liệu của HyperClean</div>
+                <div class="tk-hint" style="line-height:1.6">
+                  • <strong>Tuyệt đối giữ nguyên:</strong> Đăng nhập &amp; CSDL tin nhắn Zalo/Telegram, Mật khẩu &amp; Cookie trình duyệt, Tài liệu cá nhân, System32.<br/>
+                  • <strong>Mọi tệp đã dọn ở cả 3 chế độ + luật ứng dụng</strong> đều bảo toàn trong <strong>Kho Khôi Phục</strong> để lấy lại 100% theo đúng ngày giờ!
                 </div>
               </div>
             </div>

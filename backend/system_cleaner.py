@@ -58,9 +58,45 @@ DEFAULT_CLEANER_CONFIG: dict[str, Any] = {
     "vault_retention_days": 30,
     "safe_vault_enabled": True,
     "selected_drives": [],     # empty = all local fixed drives
+    "app_rules": [],           # [{id, app_id, app_name, buckets, min_age_days, apply_auto, apply_schedule, enabled}]
     "last_auto_run_ts": 0.0,
     "last_schedule_run_key": "",
 }
+
+_APP_BUCKET_META: dict[str, dict[str, str]] = {
+    "videos": {"title": "🎬 Video & Clip hội thoại", "safety": "review", "desc": "Video MP4/MOV/MKV nhận hoặc lưu trong ứng dụng"},
+    "images": {"title": "🖼️ Hình ảnh & Ảnh chụp", "safety": "review", "desc": "Ảnh JPG/PNG/WebP/GIF nhận qua chat hoặc chụp màn hình"},
+    "documents": {"title": "📄 Tài liệu (PDF / Word / Excel / Slide)", "safety": "review", "desc": "Tệp văn bản, PDF, DOCX, XLSX, PPTX nhận trong ứng dụng"},
+    "audio": {"title": "🎙️ Tin nhắn thoại & Âm thanh", "safety": "review", "desc": "File ghi âm, voice chat, MP3/M4A/WAV/OGG"},
+    "archives": {"title": "📦 Tệp nén & Bộ cài nhận về", "safety": "review", "desc": "ZIP, RAR, 7Z, EXE, APK nhận qua ứng dụng"},
+    "stickers_media": {"title": "😊 Sticker, Hiệu ứng & Media Cache", "safety": "safe", "desc": "Bộ sticker, emoji, hiệu ứng, bộ đệm media (tự tải lại khi cần)"},
+    "chat_cache": {"title": "⚡ Bộ nhớ đệm Hội thoại & WebView", "safety": "safe", "desc": "Cache giao diện, GPUCache, Code Cache, blob (không mất tin nhắn/đăng nhập)"},
+    "logs_temp": {"title": "📋 Nhật ký, Update & Crash Dumps", "safety": "safe", "desc": "File log, bộ cài cập nhật cũ, báo cáo lỗi ứng dụng"},
+    "other_files": {"title": "📎 Tệp nhận khác trong App", "safety": "review", "desc": "Các định dạng tệp khác lưu trong thư mục tải của ứng dụng"},
+}
+
+_BUCKET_EXT_MAP = {
+    "videos": {".mp4", ".mov", ".mkv", ".webm", ".avi", ".3gp", ".flv", ".wmv", ".m4v", ".ts"},
+    "images": {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".heic", ".avif", ".ico", ".tiff"},
+    "documents": {".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".txt", ".csv", ".md", ".rtf", ".odt", ".ods", ".odp", ".epub"},
+    "audio": {".mp3", ".m4a", ".wav", ".ogg", ".aac", ".opus", ".amr", ".flac", ".wma"},
+    "archives": {".zip", ".rar", ".7z", ".tar", ".gz", ".exe", ".msi", ".apk", ".iso", ".dmg"},
+}
+
+_PROTECTED_APP_DATA_RE = re.compile(
+    r"(?:\\database\\|ftsm_.*\.db|login data|cookies|bookmarks|local state|preferences|logins\.json|key4\.db|cert9\.db|tdata\\key_datas|tdata\\D877|data\.db$|config\.json$|database-config\.json$)",
+    re.IGNORECASE,
+)
+
+
+def _classify_file_bucket(file_path: str, default_bucket: str = "other_files") -> str:
+    ext = Path(file_path).suffix.lower()
+    for bname, exts in _BUCKET_EXT_MAP.items():
+        if ext in exts:
+            return bname
+    if ext in (".log", ".dmp", ".tmp", ".temp", ".old", ".bak"):
+        return "logs_temp"
+    return default_bucket
 
 # Hard safety rules: files/folders NEVER touched by automated or cache cleaners!
 _CRITICAL_PATH_HINTS = (
@@ -357,7 +393,9 @@ class SystemCleanerManager:
         self.vault_items: list[dict[str, Any]] = self._load_vault_index()
         self.history: list[dict[str, Any]] = self._load_history()
         self.last_scan: Optional[dict[str, Any]] = None
+        self.last_deep_apps: Optional[dict[str, Any]] = None
         self._scan_items_by_id: dict[str, dict[str, Any]] = {}
+        self._deep_items_by_id: dict[str, dict[str, Any]] = {}
         self._scheduler_task: Optional[asyncio.Task] = None
         self._lock = threading.Lock()
         self._busy = False
@@ -479,6 +517,22 @@ class SystemCleanerManager:
                     self.config[k] = s[:5]
             elif k in ("schedule_categories", "selected_drives"):
                 self.config[k] = [str(x) for x in (v or [])]
+            elif k == "app_rules":
+                clean_rules = []
+                for r in (v or []):
+                    if not isinstance(r, dict) or not r.get("app_id"):
+                        continue
+                    clean_rules.append({
+                        "id": str(r.get("id") or f"rule_{uuid.uuid4().hex[:8]}"),
+                        "app_id": str(r.get("app_id")),
+                        "app_name": str(r.get("app_name") or r.get("app_id")),
+                        "buckets": [str(b) for b in (r.get("buckets") or []) if b in _APP_BUCKET_META],
+                        "min_age_days": max(0, min(3650, int(r.get("min_age_days") or 0))),
+                        "apply_auto": bool(r.get("apply_auto", False)),
+                        "apply_schedule": bool(r.get("apply_schedule", True)),
+                        "enabled": bool(r.get("enabled", True)),
+                    })
+                self.config[k] = clean_rules
             else:
                 self.config[k] = bool(v)
         self._save_config()
@@ -1280,7 +1334,436 @@ class SystemCleanerManager:
         return {"ok": True, "removed": removed, "freed_bytes": freed, "status": self.get_status()}
 
     # =========================================================================
-    # BACKGROUND SCHEDULER (AUTO CLEAN + SCHEDULED CLEAN)
+    # DEEP PER-APPLICATION DATA ANALYZER (ZALO, TELEGRAM, DISCORD, TIKTOK,
+    # BROWSERS, ZOOM, ADOBE, VS CODE & ALL INSTALLED APPS)
+    # =========================================================================
+    def _collect_app_bucket_files(
+        self,
+        root_dir: Path,
+        app_id: str,
+        app_name: str,
+        fixed_bucket: Optional[str],
+        items_out: list[dict[str, Any]],
+        seen_paths: set[str],
+        max_files: int = 600,
+        max_depth: int = 5,
+    ) -> None:
+        if not root_dir.exists() or not root_dir.is_dir():
+            return
+        stack: list[tuple[Path, int]] = [(root_dir, 0)]
+        added = 0
+        while stack and added < max_files:
+            cur, depth = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for ent in it:
+                        if added >= max_files:
+                            break
+                        try:
+                            p_str = ent.path
+                            p_key = p_str.lower()
+                            if p_key in seen_paths or _is_critical_path(p_str) or _PROTECTED_APP_DATA_RE.search(p_str):
+                                continue
+                            if ent.is_dir(follow_symlinks=False):
+                                if depth < max_depth:
+                                    stack.append((Path(p_str), depth + 1))
+                                continue
+                            if not ent.is_file(follow_symlinks=False):
+                                continue
+                            st = ent.stat(follow_symlinks=False)
+                            if st.st_size <= 0:
+                                continue
+                            bucket = fixed_bucket if fixed_bucket else _classify_file_bucket(p_str, default_bucket="other_files")
+                            bmeta = _APP_BUCKET_META.get(bucket, _APP_BUCKET_META["other_files"])
+                            seen_paths.add(p_key)
+                            drive = os.path.splitdrive(p_str)[0].upper() or "C:"
+                            age_days = max(0.0, (time.time() - st.st_mtime) / 86400.0)
+                            items_out.append({
+                                "id": f"da_{uuid.uuid4().hex[:10]}",
+                                "path": p_str,
+                                "name": ent.name,
+                                "ext": Path(ent.name).suffix.lower(),
+                                "size": int(st.st_size),
+                                "mtime": float(st.st_mtime),
+                                "mtime_str": _fmt_dt(st.st_mtime),
+                                "age_days": round(age_days, 1),
+                                "drive": drive,
+                                "category": f"deep_app:{app_id}:{bucket}",
+                                "app_id": app_id,
+                                "app": app_name,
+                                "bucket": bucket,
+                                "bucket_title": bmeta["title"],
+                                "safety": bmeta["safety"],
+                                "reason": f"{app_name} → {bmeta['title']}",
+                            })
+                            added += 1
+                        except Exception:
+                            continue
+            except Exception:
+                continue
+
+    def deep_scan_apps_sync(self) -> dict[str, Any]:
+        """
+        Deeply analyze internal data of EVERY major & installed app on the PC:
+        - Zalo PC: splits received Videos, Images, Documents, Voice/Audio, Archives, Stickers, Chat Cache & Logs!
+        - Telegram, Discord, TikTok LIVE Studio, Zoom, Chrome, Edge, Cốc Cốc, Brave, Firefox, VS Code, Antigravity,
+          Adobe, CapCut, FL Studio, LDPlayer, plus automatic deep discovery for all other installed apps!
+        """
+        t0 = time.time()
+        home = Path.home()
+        la = Path(os.environ.get("LOCALAPPDATA") or (home / "AppData" / "Local"))
+        ra = Path(os.environ.get("APPDATA") or (home / "AppData" / "Roaming"))
+        docs = home / "Documents"
+        dls = home / "Downloads"
+
+        # Define structured deep targets: (app_id, icon, app_name, kind, [(Path, fixed_bucket_or_None_for_smart_classify), ...])
+        app_specs: list[tuple[str, str, str, str, list[tuple[Path, Optional[str]]]]] = []
+
+        # 1. Zalo PC (Chat received files classified by Video/Image/Document/Audio/Archive + Stickers + Cache + Logs!)
+        zalo_targets: list[tuple[Path, Optional[str]]] = [
+            (docs / "Zalo Received Files", None),
+            (dls / "Zalo Received Files", None),
+            (la / "ZaloPC" / "temp", "logs_temp"),
+            (la / "ZaloPC" / "update", "logs_temp"),
+            (la / "ZaloCallCrashDumps", "logs_temp"),
+            (ra / "ZaloData" / "Cache", "chat_cache"),
+            (ra / "ZaloData" / "Code Cache", "chat_cache"),
+            (ra / "ZaloData" / "DawnCache", "chat_cache"),
+            (ra / "ZaloData" / "DawnGraphiteCache", "chat_cache"),
+            (ra / "ZaloData" / "DawnWebGPUCache", "chat_cache"),
+            (ra / "ZaloData" / "blob_storage", "chat_cache"),
+            (ra / "ZaloData" / "Crashpad", "logs_temp"),
+        ]
+        # Auto-discover every Zalo user-id folder under LocalAppData\ZaloPC\<uid>\ZaloDownloads & sticker
+        zalo_pc = la / "ZaloPC"
+        if zalo_pc.exists():
+            try:
+                for sub in zalo_pc.iterdir():
+                    if sub.is_dir() and sub.name.isdigit():
+                        zalo_targets.append((sub / "ZaloDownloads", None))
+                        zalo_targets.append((sub / "sticker", "stickers_media"))
+                        zalo_targets.append((sub / "zalo_files", None))
+            except Exception:
+                pass
+        # Also check other drives (e.g. D:\Zalo Received Files)
+        for drv in list_system_drives():
+            if drv["drive"] != "C:":
+                for zcand in (Path(f"{drv['drive']}\\Zalo Received Files"), Path(f"{drv['drive']}\\ZaloDownloads")):
+                    if zcand.exists():
+                        zalo_targets.append((zcand, None))
+        app_specs.append(("zalo", "💬", "Zalo PC", "Nhắn tin & Hội thoại", zalo_targets))
+
+        # 2. Telegram Desktop
+        app_specs.append((
+            "telegram", "✈️", "Telegram Desktop", "Nhắn tin & Hội thoại",
+            [
+                (dls / "Telegram Desktop", None),
+                (ra / "Telegram Desktop" / "tdata" / "user_data" / "media_cache", "stickers_media"),
+                (ra / "Telegram Desktop" / "tdata" / "user_data" / "cache", "chat_cache"),
+                (ra / "Telegram Desktop" / "tdata" / "emoji", "stickers_media"),
+                (ra / "Telegram Desktop" / "tdata" / "temp", "logs_temp"),
+            ],
+        ))
+
+        # 3. Discord
+        app_specs.append((
+            "discord", "🎮", "Discord", "Nhắn tin & Cộng đồng",
+            [
+                (ra / "discord" / "Cache", "chat_cache"),
+                (ra / "discord" / "Code Cache", "chat_cache"),
+                (ra / "discord" / "GPUCache", "chat_cache"),
+                (ra / "discord" / "DawnCache", "chat_cache"),
+                (ra / "discord" / "DawnGraphiteCache", "chat_cache"),
+                (ra / "discord" / "DawnWebGPUCache", "chat_cache"),
+                (ra / "discord" / "Crashpad", "logs_temp"),
+                (la / "Discord" / "packages", "logs_temp"),
+            ],
+        ))
+
+        # 4. TikTok LIVE Studio
+        app_specs.append((
+            "tiktok_studio", "🎬", "TikTok LIVE Studio", "Video & Livestream",
+            [
+                (ra / "TikTok LIVE Studio" / "camera_screenshot", "images"),
+                (ra / "TikTok LIVE Studio" / "effect", "stickers_media"),
+                (ra / "TikTok LIVE Studio" / "aiassets", "stickers_media"),
+                (ra / "TikTok LIVE Studio" / "AudioFilters", "audio"),
+                (ra / "TikTok LIVE Studio" / "Cache", "chat_cache"),
+                (ra / "TikTok LIVE Studio" / "Code Cache", "chat_cache"),
+                (ra / "TikTok LIVE Studio" / "GPUCache", "chat_cache"),
+                (ra / "TikTok LIVE Studio" / "TTNetCache", "chat_cache"),
+                (ra / "TikTok LIVE Studio" / "blob_storage", "chat_cache"),
+                (ra / "TikTok LIVE Studio" / "crash_dump", "logs_temp"),
+            ],
+        ))
+
+        # 5. Zoom
+        app_specs.append((
+            "zoom", "📹", "Zoom Meetings", "Họp trực tuyến",
+            [
+                (docs / "Zoom", None),
+                (ra / "Zoom" / "data", "chat_cache"),
+                (ra / "Zoom" / "logs", "logs_temp"),
+            ],
+        ))
+
+        # 6. Web Browsers (Chrome, Edge, Cốc Cốc, Brave, Firefox)
+        for bid, bicon, bname, broot in (
+            ("chrome", "🌐", "Google Chrome", la / "Google" / "Chrome" / "User Data"),
+            ("edge", "🧭", "Microsoft Edge", la / "Microsoft" / "Edge" / "User Data"),
+            ("coccoc", "🟢", "Cốc Cốc", la / "CocCoc" / "Browser" / "User Data"),
+            ("brave", "🦁", "Brave Browser", la / "BraveSoftware" / "Brave-Browser" / "User Data"),
+        ):
+            bt: list[tuple[Path, Optional[str]]] = []
+            if broot.exists():
+                pdirs = [broot]
+                try:
+                    pdirs.extend([s for s in broot.iterdir() if s.is_dir() and (s.name == "Default" or s.name.startswith("Profile "))])
+                except Exception:
+                    pass
+                for pd in pdirs:
+                    bt.extend([
+                        (pd / "Cache" / "Cache_Data", "chat_cache"),
+                        (pd / "Code Cache", "chat_cache"),
+                        (pd / "GPUCache", "chat_cache"),
+                        (pd / "DawnCache", "chat_cache"),
+                        (pd / "Service Worker" / "CacheStorage", "stickers_media"),
+                    ])
+                bt.append((broot / "Crashpad" / "reports", "logs_temp"))
+            app_specs.append((bid, bicon, bname, "Trình duyệt Web", bt))
+
+        # 7. Dev & Creative Apps (VS Code, Antigravity, CapCut, Adobe, FL Studio, LDPlayer)
+        app_specs.append((
+            "vscode", "💻", "VS Code", "Lập trình",
+            [
+                (ra / "Code" / "Cache", "chat_cache"),
+                (ra / "Code" / "CachedData", "chat_cache"),
+                (ra / "Code" / "CachedExtensionVSIXs", "archives"),
+                (ra / "Code" / "Code Cache", "chat_cache"),
+                (ra / "Code" / "GPUCache", "chat_cache"),
+                (ra / "Code" / "logs", "logs_temp"),
+                (ra / "Code" / "Crashpad", "logs_temp"),
+            ],
+        ))
+        app_specs.append((
+            "antigravity", "🚀", "Antigravity IDE", "Lập trình AI",
+            [
+                (ra / "Antigravity" / "Cache", "chat_cache"),
+                (ra / "Antigravity" / "CachedData", "chat_cache"),
+                (ra / "Antigravity" / "Code Cache", "chat_cache"),
+                (ra / "Antigravity" / "GPUCache", "chat_cache"),
+                (ra / "Antigravity" / "logs", "logs_temp"),
+                (ra / "Antigravity" / "Crashpad", "logs_temp"),
+            ],
+        ))
+        app_specs.append((
+            "capcut", "🎞️", "CapCut PC", "Dựng Video",
+            [
+                (la / "CapCut" / "User Data" / "Cache", "chat_cache"),
+                (la / "CapCut" / "User Data" / "SmartMedia", "stickers_media"),
+                (la / "CapCut" / "User Data" / "Log", "logs_temp"),
+            ],
+        ))
+        app_specs.append((
+            "adobe", "🎨", "Adobe Creative", "Đồ họa & Video",
+            [
+                (ra / "Adobe" / "Common" / "Media Cache Files", "stickers_media"),
+                (ra / "Adobe" / "Common" / "Media Cache", "chat_cache"),
+                (la / "Adobe" / "CameraRaw" / "Cache2", "chat_cache"),
+                (la / "Adobe" / "OOBE", "logs_temp"),
+            ],
+        ))
+        app_specs.append((
+            "ldplayer", "📱", "LDPlayer (XuanZhi9)", "Giả lập Android",
+            [
+                (ra / "XuanZhi9" / "cache", "chat_cache"),
+                (ra / "XuanZhi9" / "log", "logs_temp"),
+                (docs / "XuanZhi9" / "Pictures", None),
+            ],
+        ))
+
+        # 8. Auto-discover ALL OTHER installed apps with cleanable data in LocalAppData & RoamingAppData!
+        already_handled = {
+            "zalopc", "zalodata", "zalocallcrashdumps", "zalohelper", "telegram desktop",
+            "discord", "tiktok live studio", "zoom", "google", "microsoft", "coccoc",
+            "bravesoftware", "code", "antigravity", "capcut", "adobe", "xuanzhi9", "xuanzhi",
+            "temp", "packages", "crashdumps", "d3dscache", "pip", "npm-cache", "npm",
+        }
+        for base_dir in (la, ra):
+            if not base_dir.exists():
+                continue
+            try:
+                for sub in base_dir.iterdir():
+                    if not sub.is_dir():
+                        continue
+                    low = sub.name.lower()
+                    if low in already_handled:
+                        continue
+                    found_dirs: list[tuple[Path, Optional[str]]] = []
+                    for rel in ("Cache", "Cache\\Cache_Data", "Code Cache", "GPUCache", "DawnCache", "blob_storage", "httpcache"):
+                        p = sub / rel
+                        if p.exists() and p.is_dir():
+                            found_dirs.append((p, "chat_cache"))
+                    for rel in ("logs", "Logs", "temp", "Temp", "tmp", "Crashpad", "crash_dump"):
+                        p = sub / rel
+                        if p.exists() and p.is_dir():
+                            found_dirs.append((p, "logs_temp"))
+                    for rel in ("Downloads", "Media", "Pictures", "Videos", "Files"):
+                        p = sub / rel
+                        if p.exists() and p.is_dir():
+                            found_dirs.append((p, None))
+                    if found_dirs:
+                        already_handled.add(low)
+                        aid = "app_" + re.sub(r"[^a-z0-9]+", "_", low).strip("_")[:28]
+                        app_specs.append((aid, "📦", sub.name, "Ứng dụng trên máy", found_dirs))
+            except Exception:
+                continue
+
+        all_deep_items: list[dict[str, Any]] = []
+        apps_summary: list[dict[str, Any]] = []
+        seen: set[str] = set()
+
+        for app_id, icon, app_name, kind, targets in app_specs:
+            app_items: list[dict[str, Any]] = []
+            for path_obj, fixed_b in targets:
+                if path_obj.exists():
+                    self._collect_app_bucket_files(
+                        path_obj, app_id, app_name, fixed_b, app_items, seen, max_files=500, max_depth=5
+                    )
+            if not app_items:
+                continue
+
+            buckets_agg: dict[str, dict[str, Any]] = {}
+            for it in app_items:
+                b = it["bucket"]
+                if b not in buckets_agg:
+                    bmeta = _APP_BUCKET_META.get(b, _APP_BUCKET_META["other_files"])
+                    buckets_agg[b] = {
+                        "id": b,
+                        "title": bmeta["title"],
+                        "safety": bmeta["safety"],
+                        "desc": bmeta["desc"],
+                        "file_count": 0,
+                        "total_bytes": 0,
+                    }
+                buckets_agg[b]["file_count"] += 1
+                buckets_agg[b]["total_bytes"] += it["size"]
+
+            app_items.sort(key=lambda x: x["size"], reverse=True)
+            all_deep_items.extend(app_items)
+            total_b = sum(it["size"] for it in app_items)
+            safe_b = sum(it["size"] for it in app_items if it["safety"] == "safe")
+            apps_summary.append({
+                "app_id": app_id,
+                "icon": icon,
+                "app_name": app_name,
+                "kind": kind,
+                "file_count": len(app_items),
+                "total_bytes": total_b,
+                "safe_bytes": safe_b,
+                "review_bytes": total_b - safe_b,
+                "buckets": sorted(buckets_agg.values(), key=lambda x: x["total_bytes"], reverse=True),
+            })
+
+        apps_summary.sort(key=lambda x: x["total_bytes"], reverse=True)
+        self._deep_items_by_id = {it["id"]: it for it in all_deep_items}
+        # Also make deep items cleanable directly by clean_items_sync!
+        for it in all_deep_items:
+            self._scan_items_by_id[it["id"]] = it
+
+        result = {
+            "ok": True,
+            "scanned_at": _fmt_dt(time.time()),
+            "scan_seconds": round(time.time() - t0, 2),
+            "apps_count": len(apps_summary),
+            "total_files": len(all_deep_items),
+            "total_bytes": sum(a["total_bytes"] for a in apps_summary),
+            "apps": apps_summary,
+            "items": all_deep_items[:2000],
+            "bucket_meta": _APP_BUCKET_META,
+        }
+        self.last_deep_apps = result
+        return result
+
+    def clean_deep_app_sync(
+        self,
+        mode: str = "selective",
+        app_id: Optional[str] = None,
+        buckets: Optional[list[str]] = None,
+        item_ids: Optional[list[str]] = None,
+        min_age_days: int = 0,
+        use_vault: Optional[bool] = None,
+    ) -> dict[str, Any]:
+        """Selectively clean chosen buckets/files inside a specific app (or across apps) into Recovery Vault!"""
+        if self.last_deep_apps is None:
+            self.deep_scan_apps_sync()
+
+        if item_ids:
+            chosen_ids = list(item_ids)
+        else:
+            bset = set(buckets or [])
+            chosen_ids = []
+            for it in self._deep_items_by_id.values():
+                if app_id and it.get("app_id") != app_id:
+                    continue
+                if bset and it.get("bucket") not in bset:
+                    continue
+                if min_age_days > 0 and float(it.get("age_days") or 0.0) < float(min_age_days):
+                    continue
+                chosen_ids.append(it["id"])
+
+        if not chosen_ids:
+            return {
+                "ok": True,
+                "cleaned_count": 0,
+                "freed_bytes": 0,
+                "vault_saved": 0,
+                "message": "Không có tệp nào khớp điều kiện lọc (ứng dụng / loại dữ liệu / số ngày cũ).",
+                "status": self.get_status(),
+            }
+        return self.clean_items_sync(mode=mode, item_ids=chosen_ids, safe_only=False, use_vault=use_vault)
+
+    def run_app_rules_sync(self, trigger: str = "scheduled") -> dict[str, Any]:
+        """
+        Execute user-configured Deep App Rules (`app_rules`) for Auto Clean or Scheduled Clean!
+        - Respects exact `app_id`, `buckets` (e.g. Zalo videos + stickers + cache), and `min_age_days`!
+        - Always moves cleaned files safely into the Timestamped Recovery Vault!
+        """
+        rules = [
+            r for r in (self.config.get("app_rules") or [])
+            if r.get("enabled", True)
+            and ((trigger == "auto" and r.get("apply_auto")) or (trigger == "scheduled" and r.get("apply_schedule")))
+        ]
+        if not rules:
+            return {"ok": True, "cleaned_count": 0, "freed_bytes": 0, "rules_ran": 0}
+
+        self.deep_scan_apps_sync()
+        matched_ids: list[str] = []
+        seen_ids: set[str] = set()
+        for rule in rules:
+            aid = rule.get("app_id")
+            bset = set(rule.get("buckets") or [])
+            min_days = max(0, int(rule.get("min_age_days") or 0))
+            for it in self._deep_items_by_id.values():
+                if it["id"] in seen_ids:
+                    continue
+                if aid != "*" and it.get("app_id") != aid:
+                    continue
+                if bset and it.get("bucket") not in bset:
+                    continue
+                if min_days > 0 and float(it.get("age_days") or 0.0) < float(min_days):
+                    continue
+                seen_ids.add(it["id"])
+                matched_ids.append(it["id"])
+
+        if not matched_ids:
+            return {"ok": True, "cleaned_count": 0, "freed_bytes": 0, "rules_ran": len(rules)}
+        res = self.clean_items_sync(mode=trigger, item_ids=matched_ids, safe_only=False, use_vault=True)
+        res["rules_ran"] = len(rules)
+        return res
+
+    # =========================================================================
+    # BACKGROUND SCHEDULER (AUTO CLEAN + SCHEDULED CLEAN + DEEP APP RULES)
     # =========================================================================
     async def start_scheduler(self) -> None:
         if self._scheduler_task is None:
@@ -1321,9 +1804,10 @@ class SystemCleanerManager:
                         cats = list(self.config.get("schedule_categories") or ["win_temp", "browser_cache", "app_cache", "gpu_dev_cache", "logs_dumps"])
                         await loop.run_in_executor(None, self.scan_system_sync, self.config.get("selected_drives") or None, False, 150)
                         await loop.run_in_executor(None, self.clean_items_sync, "scheduled", cats, None, None, True, True)
+                        await loop.run_in_executor(None, self.run_app_rules_sync, "scheduled")
                         continue
 
-                # 2. Automatic Safe Clean Check
+                # 2. Automatic Safe Clean Check + Auto Deep App Rules
                 if self.config.get("auto_enabled"):
                     interval_sec = max(600, int(self.config.get("auto_interval_minutes") or 60) * 60)
                     if (now_ts - float(self.config.get("last_auto_run_ts") or 0.0)) >= interval_sec:
@@ -1336,6 +1820,7 @@ class SystemCleanerManager:
                         low_disk = bool(c_drive and c_drive["free_bytes"] < low_gb)
                         if scan["safe_bytes"] >= min_bytes or (low_disk and scan["safe_bytes"] > 10 * 1024 * 1024):
                             await loop.run_in_executor(None, self.clean_items_sync, "auto", None, None, None, True, True)
+                        await loop.run_in_executor(None, self.run_app_rules_sync, "auto")
             except asyncio.CancelledError:
                 break
             except Exception:

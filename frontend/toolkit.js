@@ -2314,8 +2314,13 @@
   // WORKSPACE 7: HYPERCLEAN — PC JUNK CLEANER + 3 MODES + DATE/TIME RECOVERY
   // =========================================================================
   let clInitialized = false;
-  let clSubMode = "scan"; // scan | auto | schedule | recovery
+  let clSubMode = "scan"; // scan | deep | auto | schedule | recovery
   let clLastScan = null;
+  let clLastDeep = null;
+  let clActiveAppId = "";
+  let clDeepSelectedBuckets = new Set();
+  let clDeepSelectedFileIds = new Set();
+  let clAppRules = [];
   let clSelectedDrives = new Set();
   let clSelectedFileIds = new Set();
   let clRecSelectedIds = new Set();
@@ -2326,10 +2331,11 @@
     document.querySelectorAll("#cl-subtabs [data-cl-sub]").forEach((b) => {
       b.classList.toggle("btn-primary", b.dataset.clSub === sub);
     });
-    ["scan", "auto", "schedule", "recovery"].forEach((k) => {
+    ["scan", "deep", "auto", "schedule", "recovery"].forEach((k) => {
       $(`cl-view-${k}`)?.classList.toggle("hidden", k !== sub);
     });
     if (sub === "recovery") searchCleanerRecovery();
+    if (sub === "deep" && !clLastDeep) runDeepAppsScan();
   }
 
   function renderCleanerDrives(drives, driveJunkMap = null) {
@@ -2414,6 +2420,8 @@
     document.querySelectorAll("#cl-sched-cats input[type='checkbox']").forEach((cb) => {
       cb.checked = scSet.has(cb.value);
     });
+    clAppRules = Array.isArray(c.app_rules) ? c.app_rules : [];
+    renderAppRulesLists();
 
     const histEl = $("cl-history-list");
     if (histEl) {
@@ -2679,6 +2687,7 @@
       schedule_day: Number($("cl-sched-day")?.value ?? 1),
       schedule_categories: schedCats,
       selected_drives: Array.from(clSelectedDrives),
+      app_rules: clAppRules,
     };
     const r = await fetch("/api/cleaner/config", {
       method: "PUT",
@@ -2819,12 +2828,297 @@
     }
   }
 
+  // --- DEEP PER-APPLICATION ANALYZER & AUTO/SCHEDULED APP RULES ---
+  function renderAppRulesLists() {
+    const bucketNames = {
+      videos: "🎬 Video",
+      images: "🖼️ Ảnh",
+      documents: "📄 Tài liệu",
+      audio: "🎙️ Âm thanh",
+      archives: "📦 Tệp nén",
+      stickers_media: "😊 Sticker/Media",
+      chat_cache: "⚡ Cache",
+      logs_temp: "📋 Logs/Temp",
+      other_files: "📎 Khác",
+    };
+    const html = !clAppRules.length
+      ? `<div class="tk-queue-empty">Chưa có luật dọn sâu ứng dụng nào. Sang tab <strong>🔬 Phân tích Sâu Ứng dụng</strong> chọn Zalo/Telegram/App rồi bấm Lưu luật!</div>`
+      : clAppRules
+          .map((r) => {
+            const bLabels = (r.buckets || []).map((b) => bucketNames[b] || b).join(", ");
+            const ageStr = r.min_age_days > 0 ? `Cũ >${r.min_age_days} ngày` : "Mọi ngày";
+            const modes = [r.apply_auto ? "🤖 Tự động" : "", r.apply_schedule ? "🗓️ Lên lịch" : ""].filter(Boolean).join(" • ") || "Tạm tắt";
+            return `
+              <div class="tk-q-item" style="grid-template-columns:1fr auto;align-items:center">
+                <div class="tk-q-meta">
+                  <div class="tk-q-name">${esc(r.app_name)} <span style="font-size:10.5px;color:#38bdf8">(${ageStr})</span></div>
+                  <div class="tk-q-sub">${esc(bLabels)} • <strong style="color:#34d399">${modes}</strong></div>
+                </div>
+                <button class="btn" style="padding:3px 7px;font-size:11px;color:#f87171" data-del-rule="${esc(r.id)}" title="Xóa luật này">✕</button>
+              </div>`;
+          })
+          .join("");
+
+    ["cl-app-rules-list-auto", "cl-app-rules-list-sched"].forEach((id) => {
+      const el = $(id);
+      if (!el) return;
+      el.innerHTML = html;
+      el.querySelectorAll("[data-del-rule]").forEach((b) => {
+        b.addEventListener("click", async () => {
+          clAppRules = clAppRules.filter((x) => x.id !== b.dataset.delRule);
+          await saveCleanerConfig("Đã xóa luật dọn sâu ứng dụng.");
+        });
+      });
+    });
+  }
+
+  function getFilteredDeepFiles() {
+    if (!clLastDeep || !clActiveAppId) return [];
+    const minAge = Number($("cl-deep-age-filter")?.value || 0);
+    const q = ($("cl-deep-q")?.value || "").trim().toLowerCase();
+    return (clLastDeep.items || []).filter((it) => {
+      if (it.app_id !== clActiveAppId) return false;
+      if (clDeepSelectedBuckets.size > 0 && !clDeepSelectedBuckets.has(it.bucket)) return false;
+      if (minAge > 0 && (it.age_days || 0) < minAge) return false;
+      if (q && !`${it.name} ${it.path} ${it.bucket_title}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }
+
+  function updateDeepSelectionBadge() {
+    const items = clLastDeep?.items || [];
+    let cnt = 0;
+    let bytes = 0;
+    for (const it of items) {
+      if (clDeepSelectedFileIds.has(it.id)) {
+        cnt++;
+        bytes += it.size || 0;
+      }
+    }
+    if ($("cl-deep-sel-info")) $("cl-deep-sel-info").textContent = `${cnt} tệp (${fmtBytes(bytes)})`;
+    if ($("cl-deep-btn-clean")) $("cl-deep-btn-clean").disabled = cnt === 0;
+  }
+
+  function renderDeepFilesList() {
+    const list = $("cl-deep-files-list");
+    if (!list) return;
+    const files = getFilteredDeepFiles();
+    const appObj = (clLastDeep?.apps || []).find((a) => a.app_id === clActiveAppId);
+    if ($("cl-deep-files-title")) {
+      $("cl-deep-files-title").textContent = appObj ? `Chi tiết tệp trong ${appObj.app_name} (${files.length})` : `Chi tiết tệp (0)`;
+    }
+    if (!files.length) {
+      list.innerHTML = `<div class="tk-queue-empty">Không có tệp nào khớp nhóm dữ liệu / độ tuổi đang lọc.</div>`;
+      updateDeepSelectionBadge();
+      return;
+    }
+    list.innerHTML = files
+      .slice(0, 350)
+      .map((it) => {
+        const chk = clDeepSelectedFileIds.has(it.id) ? "checked" : "";
+        const tag = it.safety === "safe"
+          ? `<span class="tk-tag clean" style="font-size:9.5px;padding:1px 5px">🟢 Cache</span>`
+          : `<span class="tk-tag warn" style="font-size:9.5px;padding:1px 5px">🟡 Dữ liệu</span>`;
+        return `
+          <label class="tk-q-item" style="grid-template-columns:auto 1fr auto;cursor:pointer;align-items:center">
+            <input type="checkbox" class="cl-deep-fchk" value="${esc(it.id)}" ${chk} />
+            <div class="tk-q-meta">
+              <div class="tk-q-name" title="${esc(it.path)}">${esc(it.name)} ${tag}</div>
+              <div class="tk-q-sub" title="${esc(it.path)}">${esc(it.bucket_title)} • ${it.age_days} ngày trước • ${esc(it.path)}</div>
+            </div>
+            <strong style="font-size:11.5px;color:#e2e8f0;white-space:nowrap">${fmtBytes(it.size)}</strong>
+          </label>`;
+      })
+      .join("");
+
+    list.querySelectorAll(".cl-deep-fchk").forEach((cb) => {
+      cb.addEventListener("change", () => {
+        if (cb.checked) clDeepSelectedFileIds.add(cb.value);
+        else clDeepSelectedFileIds.delete(cb.value);
+        updateDeepSelectionBadge();
+      });
+    });
+    updateDeepSelectionBadge();
+  }
+
+  function selectDeepApp(appId) {
+    clActiveAppId = appId;
+    clDeepSelectedBuckets.clear();
+    clDeepSelectedFileIds.clear();
+    const app = (clLastDeep?.apps || []).find((a) => a.app_id === appId);
+    document.querySelectorAll("#cl-deep-apps-list [data-deep-app]").forEach((el) => {
+      el.classList.toggle("selected", el.dataset.deepApp === appId);
+    });
+    const bList = $("cl-deep-buckets-list");
+    if (!app || !bList) return;
+    if ($("cl-deep-buckets-title")) $("cl-deep-buckets-title").textContent = `${app.icon} ${app.app_name} — ${fmtBytes(app.total_bytes)}`;
+    $("cl-deep-rule-box")?.classList.remove("hidden");
+
+    // Pre-select safe buckets by default (user can freely tick Videos / Images / Documents too!)
+    (app.buckets || []).forEach((b) => {
+      if (b.safety === "safe") clDeepSelectedBuckets.add(b.id);
+    });
+    if (!clDeepSelectedBuckets.size && app.buckets?.length) {
+      clDeepSelectedBuckets.add(app.buckets[0].id);
+    }
+
+    bList.innerHTML = (app.buckets || [])
+      .map((b) => {
+        const chk = clDeepSelectedBuckets.has(b.id) ? "checked" : "";
+        const badge = b.safety === "safe" ? "🟢" : "🟡";
+        return `
+          <label class="tk-q-item" style="grid-template-columns:auto 1fr auto;cursor:pointer;align-items:center">
+            <input type="checkbox" class="cl-deep-bchk" value="${esc(b.id)}" ${chk} />
+            <div class="tk-q-meta">
+              <div class="tk-q-name">${badge} ${esc(b.title)}</div>
+              <div class="tk-q-sub">${b.file_count} tệp • ${esc(b.desc)}</div>
+            </div>
+            <strong style="font-size:11.5px;color:${b.safety === "safe" ? "#34d399" : "#fbbf24"};white-space:nowrap">${fmtBytes(b.total_bytes)}</strong>
+          </label>`;
+      })
+      .join("");
+
+    // Populate selected file IDs for currently ticked buckets
+    const syncBucketFiles = () => {
+      clDeepSelectedFileIds.clear();
+      const minAge = Number($("cl-deep-age-filter")?.value || 0);
+      (clLastDeep?.items || []).forEach((it) => {
+        if (it.app_id === clActiveAppId && clDeepSelectedBuckets.has(it.bucket) && (minAge <= 0 || (it.age_days || 0) >= minAge)) {
+          clDeepSelectedFileIds.add(it.id);
+        }
+      });
+      renderDeepFilesList();
+    };
+
+    bList.querySelectorAll(".cl-deep-bchk").forEach((cb) => {
+      cb.addEventListener("change", () => {
+        if (cb.checked) clDeepSelectedBuckets.add(cb.value);
+        else clDeepSelectedBuckets.delete(cb.value);
+        syncBucketFiles();
+      });
+    });
+
+    syncBucketFiles();
+  }
+
+  async function runDeepAppsScan() {
+    const btn = $("cl-deep-btn-scan");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "⏳ Đang bóc tách dữ liệu mọi ứng dụng...";
+    }
+    tkToast("🔬 Đang phân tích sâu dữ liệu bên trong Zalo, Telegram, Discord, TikTok, Trình duyệt & mọi App...");
+    try {
+      const r = await fetch("/api/cleaner/deep-apps-scan", { method: "POST" });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.detail || "Lỗi phân tích ứng dụng");
+      clLastDeep = d;
+      if ($("cl-deep-meta")) $("cl-deep-meta").textContent = `${d.apps_count} ứng dụng • ${fmtBytes(d.total_bytes)} (${d.scan_seconds}s)`;
+      if ($("cl-deep-apps-title")) $("cl-deep-apps-title").textContent = `Ứng dụng phát hiện (${d.apps_count})`;
+
+      const list = $("cl-deep-apps-list");
+      const apps = d.apps || [];
+      if (list) {
+        list.innerHTML = !apps.length
+          ? `<div class="tk-queue-empty">Không phát hiện dữ liệu rác đáng kể trong các ứng dụng.</div>`
+          : apps
+              .map(
+                (a) => `
+              <div class="tk-q-item" style="grid-template-columns:1fr auto;cursor:pointer" data-deep-app="${esc(a.app_id)}">
+                <div class="tk-q-meta">
+                  <div class="tk-q-name">${a.icon} ${esc(a.app_name)}</div>
+                  <div class="tk-q-sub">${esc(a.kind)} • ${a.buckets.length} loại dữ liệu • ${a.file_count} tệp</div>
+                </div>
+                <strong style="font-size:11.5px;color:#38bdf8;white-space:nowrap">${fmtBytes(a.total_bytes)}</strong>
+              </div>`
+              )
+              .join("");
+
+        list.querySelectorAll("[data-deep-app]").forEach((el) => {
+          el.addEventListener("click", () => selectDeepApp(el.dataset.deepApp));
+        });
+      }
+      if (apps.length) {
+        // Auto-focus Zalo first if present, else largest app!
+        const zalo = apps.find((a) => a.app_id === "zalo");
+        selectDeepApp((zalo || apps[0]).app_id);
+      }
+      tkToast(`✅ Đã phân tích sâu ${d.apps_count} ứng dụng (${fmtBytes(d.total_bytes)})!`, "success");
+    } catch (e) {
+      tkToast(e.message, "error");
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "🔬 Quét Sâu Mọi Ứng Dụng";
+      }
+    }
+  }
+
   function initCleanerWorkspace() {
     if (!clInitialized) {
       clInitialized = true;
       document.querySelectorAll("#cl-subtabs [data-cl-sub]").forEach((b) => {
         b.addEventListener("click", () => setCleanerSubView(b.dataset.clSub));
       });
+      $("cl-goto-deep-from-auto")?.addEventListener("click", () => setCleanerSubView("deep"));
+      $("cl-goto-deep-from-sched")?.addEventListener("click", () => setCleanerSubView("deep"));
+
+      // Deep Per-App Analyzer events
+      $("cl-deep-btn-scan")?.addEventListener("click", runDeepAppsScan);
+      $("cl-deep-age-filter")?.addEventListener("change", renderDeepFilesList);
+      $("cl-deep-q")?.addEventListener("input", renderDeepFilesList);
+      $("cl-deep-sel-all")?.addEventListener("click", () => {
+        getFilteredDeepFiles().forEach((it) => clDeepSelectedFileIds.add(it.id));
+        renderDeepFilesList();
+      });
+      $("cl-deep-sel-none")?.addEventListener("click", () => {
+        getFilteredDeepFiles().forEach((it) => clDeepSelectedFileIds.delete(it.id));
+        renderDeepFilesList();
+      });
+      $("cl-deep-btn-clean")?.addEventListener("click", async () => {
+        if (!clDeepSelectedFileIds.size) return;
+        tkToast("🧹 Đang dọn các mục đã chọn trong ứng dụng vào Kho Khôi Phục...");
+        try {
+          const r = await fetch("/api/cleaner/deep-apps-clean", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              mode: "selective",
+              item_ids: Array.from(clDeepSelectedFileIds),
+              use_vault: $("cl-safe-vault") ? $("cl-safe-vault").checked : true,
+            }),
+          });
+          const d = await r.json();
+          if (!r.ok) throw new Error(d.detail || "Lỗi dọn dữ liệu ứng dụng");
+          if (d.status) renderCleanerStatus(d.status);
+          tkToast(`✅ ${d.message}`, "success");
+          await runDeepAppsScan();
+        } catch (e) {
+          tkToast(e.message, "error");
+        }
+      });
+      $("cl-deep-save-rule")?.addEventListener("click", async () => {
+        const app = (clLastDeep?.apps || []).find((a) => a.app_id === clActiveAppId);
+        const buckets = Array.from(clDeepSelectedBuckets);
+        if (!app || !buckets.length) {
+          tkToast("Hãy tick ít nhất 1 loại dữ liệu bên trong ứng dụng trước khi lưu luật!", "error");
+          return;
+        }
+        const newRule = {
+          id: `rule_${Date.now().toString(36)}`,
+          app_id: app.app_id,
+          app_name: `${app.icon} ${app.app_name}`,
+          buckets,
+          min_age_days: Math.max(0, Number($("cl-deep-rule-days")?.value) || 0),
+          apply_auto: !!$("cl-deep-rule-auto")?.checked,
+          apply_schedule: !!$("cl-deep-rule-sched")?.checked,
+          enabled: true,
+        };
+        // Replace existing rule for same app if present, else append
+        clAppRules = [...clAppRules.filter((r) => r.app_id !== app.app_id), newRule];
+        await saveCleanerConfig(`✅ Đã lưu luật dọn sâu cho ${app.app_name} (áp dụng cho Tự động / Lên lịch)!`);
+      });
+
       $("cl-btn-scan")?.addEventListener("click", runCleanerScan);
       $("cl-btn-clean-safe")?.addEventListener("click", () => runCleanerExecute({ mode: "selective", safe_only: true }));
       $("cl-btn-clean-selected")?.addEventListener("click", () => runCleanerExecute({ mode: "selective", item_ids: Array.from(clSelectedFileIds) }));
@@ -2854,6 +3148,12 @@
       $("cl-auto-run-now")?.addEventListener("click", async () => {
         await runCleanerScan();
         await runCleanerExecute({ mode: "auto", safe_only: true });
+        await fetch("/api/cleaner/run-app-rules", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ trigger: "auto" }),
+        }).catch(() => {});
+        await refreshCleanerStatus();
       });
       $("cl-sched-freq")?.addEventListener("change", syncScheduleFreqInputs);
       $("cl-sched-save")?.addEventListener("click", () => saveCleanerConfig("🗓️ Đã lưu Lịch Dọn Rác định kỳ!"));
@@ -2861,6 +3161,12 @@
         const cats = Array.from(document.querySelectorAll("#cl-sched-cats input:checked")).map((cb) => cb.value);
         await runCleanerScan();
         await runCleanerExecute({ mode: "scheduled", category_ids: cats, safe_only: true });
+        await fetch("/api/cleaner/run-app-rules", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ trigger: "scheduled" }),
+        }).catch(() => {});
+        await refreshCleanerStatus();
       });
 
       // Recovery
