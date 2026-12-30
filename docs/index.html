@@ -1,16 +1,20 @@
 <!DOCTYPE html>
-<html lang="vi">
+<html lang="vi" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>HyperDM Online — Tải Video Siêu Tốc, Xóa Nhãn AI, Nén Ảnh, QR, Rút Gọn Link & Dịch AI</title>
-  <meta name="description" content="HyperDM Online trên GitHub Pages: Bộ công cụ trực tuyến miễn phí chạy 100% trên trình duyệt & tự động kết nối HyperDM.exe chạy ẩn trên máy tính." />
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='16' fill='%230ea5e9'/><polygon points='36,10 17,36 31,36 27,54 47,28 33,28' fill='white'/></svg>" />
+  <title>HyperDM App Online — Tải Siêu Tốc &amp; Bộ Công Cụ AI</title>
+  <meta name="description" content="Ứng dụng HyperDM Online (PWA cài đặt như App thật): Tải Video/File siêu tốc, Rút gọn link + UTM, Xóa nhãn AI, Nén ảnh thông minh, Tạo mã QR/VietQR, Dịch &amp; Đọc AI — tự động cập nhật online từ GitHub." />
+  <meta name="theme-color" content="#0ea5e9" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/png" href="./icon-192.png" />
+  <link rel="apple-touch-icon" href="./icon-192.png" />
   <style>
     :root {
       --bg: #070b14;
+      --bg-sidebar: #0a101d;
       --bg-card: #0f172a;
-      --bg-card-2: #111c33;
+      --bg-card-2: #131f38;
       --border: #1e293b;
       --border-hi: #334155;
       --text: #f1f5f9;
@@ -20,469 +24,595 @@
       --ok: #22c55e;
       --warn: #f59e0b;
       --danger: #ef4444;
-      --radius: 14px;
+      --radius: 13px;
+    }
+    [data-theme="light"] {
+      --bg: #f1f5f9;
+      --bg-sidebar: #ffffff;
+      --bg-card: #ffffff;
+      --bg-card-2: #f8fafc;
+      --border: #e2e8f0;
+      --border-hi: #cbd5e1;
+      --text: #0f172a;
+      --muted: #475569;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
       font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
-      background: radial-gradient(circle at 18% 0%, rgba(14,165,233,0.16), transparent 45%),
-                  radial-gradient(circle at 85% 10%, rgba(99,102,241,0.14), transparent 40%),
-                  var(--bg);
+      background: var(--bg);
       color: var(--text);
       min-height: 100vh;
-      line-height: 1.5;
+      display: flex;
+      line-height: 1.48;
     }
     a { color: var(--accent-2); text-decoration: none; }
     a:hover { text-decoration: underline; }
-    .topbar {
-      position: sticky; top: 0; z-index: 50;
-      backdrop-filter: blur(14px);
-      background: rgba(7, 11, 20, 0.85);
+
+    /* Sidebar (Native App Shell) */
+    .sidebar {
+      width: 248px; flex-shrink: 0;
+      background: var(--bg-sidebar);
+      border-right: 1px solid var(--border);
+      display: flex; flex-direction: column;
+      position: sticky; top: 0; height: 100vh;
+      padding: 14px 12px; gap: 10px;
+    }
+    .brand {
+      display: flex; align-items: center; gap: 10px; padding: 4px 6px 10px;
       border-bottom: 1px solid var(--border);
-      padding: 12px 20px;
-      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
     }
-    .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 18px; letter-spacing: -0.3px; }
     .brand-icon {
-      width: 34px; height: 34px; border-radius: 10px;
+      width: 36px; height: 36px; border-radius: 10px;
       background: linear-gradient(135deg, #0ea5e9, #38bdf8);
-      display: grid; place-items: center; font-size: 18px; color: #fff;
-      box-shadow: 0 4px 16px rgba(14,165,233,0.35);
+      display: grid; place-items: center; font-size: 19px; color: #fff;
+      box-shadow: 0 4px 14px rgba(14,165,233,0.35); flex-shrink: 0;
     }
+    .brand-title { font-weight: 800; font-size: 16.5px; letter-spacing: -0.2px; }
+    .brand-sub { font-size: 11px; color: var(--muted); }
+    .nav-section { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px; color: var(--muted); padding: 6px 10px 2px; }
+    .nav-list { display: flex; flex-direction: column; gap: 3px; flex: 1; overflow: auto; }
+    .nav-item {
+      display: flex; align-items: center; gap: 9px;
+      width: 100%; padding: 9px 11px; border-radius: 10px;
+      border: 1px solid transparent; background: transparent; color: var(--muted);
+      font-size: 13px; font-weight: 600; cursor: pointer; text-align: left; transition: 0.14s;
+    }
+    .nav-item:hover { background: rgba(14,165,233,0.1); color: var(--text); }
+    .nav-item.active {
+      background: linear-gradient(135deg, rgba(14,165,233,0.22), rgba(56,189,248,0.08));
+      border-color: rgba(56,189,248,0.42); color: var(--text);
+    }
+    .sidebar-foot {
+      border-top: 1px solid var(--border); padding-top: 10px;
+      display: flex; flex-direction: column; gap: 7px; font-size: 11.5px; color: var(--muted);
+    }
+    .bridge-card {
+      padding: 8px 10px; border-radius: 10px; background: var(--bg-card);
+      border: 1px solid var(--border); display: flex; flex-direction: column; gap: 4px;
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 5px; }
+    .dot.ok { background: #22c55e; box-shadow: 0 0 8px #22c55e; }
+    .dot.warn { background: #f59e0b; }
+
+    /* Main App Area */
+    .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+    .topbar {
+      position: sticky; top: 0; z-index: 40;
+      backdrop-filter: blur(12px);
+      background: rgba(7,11,20,0.82);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 18px;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    }
+    [data-theme="light"] .topbar { background: rgba(255,255,255,0.88); }
+    .top-left, .top-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      padding: 7.5px 13px; border-radius: 9px; font-size: 12.8px; font-weight: 600;
+      border: 1px solid var(--border-hi); background: var(--bg-card-2); color: var(--text);
+      cursor: pointer; transition: 0.14s; white-space: nowrap;
+    }
+    .btn:hover { border-color: var(--accent-2); filter: brightness(1.06); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-primary { background: linear-gradient(135deg, #0284c7, #0ea5e9); border-color: rgba(56,189,248,0.6); color: #fff; }
+    .btn-ok { background: linear-gradient(135deg, #15803d, #22c55e); border-color: rgba(74,222,128,0.55); color: #fff; }
+    .btn-warn { background: linear-gradient(135deg, #b45309, #f59e0b); border-color: rgba(251,191,36,0.55); color: #fff; }
     .badge {
       font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 999px;
-      border: 1px solid var(--border-hi); background: rgba(15,23,42,0.8); color: var(--muted);
+      border: 1px solid var(--border-hi); background: var(--bg-card); color: var(--muted);
     }
     .badge.ok { border-color: rgba(34,197,94,0.5); background: rgba(34,197,94,0.14); color: #4ade80; }
     .badge.warn { border-color: rgba(245,158,11,0.45); background: rgba(245,158,11,0.12); color: #fbbf24; }
-    .top-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-    .btn {
-      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-      padding: 8px 14px; border-radius: 10px; font-size: 13px; font-weight: 600;
-      border: 1px solid var(--border-hi); background: var(--bg-card-2); color: var(--text);
-      cursor: pointer; transition: 0.15s;
-    }
-    .btn:hover { border-color: var(--accent-2); background: #172542; }
-    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
-    .btn-primary {
-      background: linear-gradient(135deg, #0284c7, #0ea5e9);
-      border-color: rgba(56,189,248,0.6); color: #fff;
-    }
-    .btn-primary:hover { filter: brightness(1.1); }
-    .btn-ok { background: linear-gradient(135deg, #16a34a, #22c55e); border-color: rgba(74,222,128,0.5); color: #fff; }
-    .wrap { max-width: 1180px; margin: 0 auto; padding: 20px; }
-    .nav-tabs {
-      display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 18px;
-      padding: 6px; background: rgba(15,23,42,0.75); border: 1px solid var(--border); border-radius: 14px;
-    }
-    .tab-btn {
-      flex: 1; min-width: 145px; padding: 10px 12px; border-radius: 10px;
-      border: 1px solid transparent; background: transparent; color: var(--muted);
-      font-weight: 700; font-size: 13px; cursor: pointer; transition: 0.15s;
-      display: flex; align-items: center; justify-content: center; gap: 6px;
-    }
-    .tab-btn:hover { color: var(--text); background: rgba(30,41,59,0.55); }
-    .tab-btn.active {
-      color: #fff; background: linear-gradient(135deg, rgba(14,165,233,0.28), rgba(56,189,248,0.14));
-      border-color: rgba(56,189,248,0.45);
-    }
+
+    .workspace { padding: 18px 20px 30px; max-width: 1240px; width: 100%; margin: 0 auto; }
     .pane { display: none; }
-    .pane.active { display: block; animation: fadeIn 0.18s ease; }
+    .pane.active { display: block; animation: fadeIn 0.16s ease; }
     @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
     .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
     .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-    @media (max-width: 860px) { .grid-2, .grid-3 { grid-template-columns: 1fr; } }
     .card {
-      background: rgba(15,23,42,0.88); border: 1px solid var(--border);
-      border-radius: var(--radius); padding: 18px; display: flex; flex-direction: column; gap: 12px;
+      background: var(--bg-card); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 16px; display: flex; flex-direction: column; gap: 12px;
     }
-    .card-title { font-size: 15px; font-weight: 700; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-    .field { display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; color: var(--muted); }
+    .card-title { font-size: 14.5px; font-weight: 700; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--muted); }
     .field input, .field select, .field textarea {
-      width: 100%; padding: 9px 11px; border-radius: 9px;
-      border: 1px solid var(--border-hi); background: #070d19; color: var(--text);
-      font-size: 13.5px; font-family: inherit;
+      width: 100%; padding: 8.5px 10px; border-radius: 9px;
+      border: 1px solid var(--border-hi); background: var(--bg); color: var(--text);
+      font-size: 13px; font-family: inherit;
     }
-    .field input:focus, .field select:focus, .field textarea:focus {
-      outline: none; border-color: var(--accent-2);
-    }
-    .dropzone {
-      border: 2px dashed var(--border-hi); border-radius: 12px; padding: 28px 16px;
-      text-align: center; cursor: pointer; background: rgba(7,13,25,0.65); transition: 0.15s;
-    }
-    .dropzone:hover, .dropzone.drag { border-color: var(--accent-2); background: rgba(14,165,233,0.08); }
+    .field input:focus, .field select:focus, .field textarea:focus { outline: none; border-color: var(--accent-2); }
     .pill-row { display: flex; gap: 6px; flex-wrap: wrap; }
     .pill {
-      padding: 5px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
-      border: 1px solid var(--border-hi); background: #0b1324; color: var(--muted); cursor: pointer;
+      padding: 5px 10px; border-radius: 999px; font-size: 11.8px; font-weight: 600;
+      border: 1px solid var(--border-hi); background: var(--bg); color: var(--muted); cursor: pointer;
     }
-    .pill.active, .pill:hover { border-color: var(--accent-2); color: #fff; background: rgba(14,165,233,0.2); }
+    .pill.active, .pill:hover { border-color: var(--accent-2); color: #fff; background: rgba(14,165,233,0.22); }
+    [data-theme="light"] .pill.active { color: #0369a1; }
+    .dropzone {
+      border: 2px dashed var(--border-hi); border-radius: 11px; padding: 26px 14px;
+      text-align: center; cursor: pointer; background: var(--bg); transition: 0.15s;
+    }
+    .dropzone:hover, .dropzone.drag { border-color: var(--accent-2); background: rgba(14,165,233,0.08); }
     .result-box {
-      padding: 12px 14px; border-radius: 10px; background: #08101f;
-      border: 1px solid var(--border-hi); font-size: 13px;
+      padding: 11px 13px; border-radius: 10px; background: var(--bg);
+      border: 1px solid var(--border-hi); font-size: 12.8px;
     }
-    .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; word-break: break-all; }
+    .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; word-break: break-all; }
     .canvas-stage {
-      width: 100%; min-height: 260px; max-height: 440px; border-radius: 12px;
+      width: 100%; min-height: 260px; max-height: 430px; border-radius: 11px;
       background: repeating-conic-gradient(#0f172a 0% 25%, #162033 0% 50%) 50% / 18px 18px;
       border: 1px solid var(--border-hi); display: grid; place-items: center; overflow: hidden; position: relative;
     }
-    .canvas-stage img, .canvas-stage canvas { max-width: 100%; max-height: 420px; object-fit: contain; display: block; }
+    .canvas-stage img, .canvas-stage canvas { max-width: 100%; max-height: 410px; object-fit: contain; display: block; }
     .task-row {
-      display: grid; grid-template-columns: 1fr auto; gap: 8px; padding: 10px 12px;
-      border-radius: 10px; background: #08101f; border: 1px solid var(--border);
+      display: grid; grid-template-columns: 1fr auto; gap: 10px; padding: 10px 12px;
+      border-radius: 10px; background: var(--bg); border: 1px solid var(--border);
+      align-items: center;
     }
-    .prog-track { height: 6px; border-radius: 999px; background: #1e293b; overflow: hidden; margin-top: 6px; }
+    .prog-track { height: 6px; border-radius: 999px; background: var(--border); overflow: hidden; margin-top: 6px; }
     .prog-fill { height: 100%; background: linear-gradient(90deg, #0ea5e9, #22c55e); transition: width 0.25s; }
-    .toast {
-      position: fixed; bottom: 20px; right: 20px; z-index: 999;
-      padding: 11px 16px; border-radius: 10px; font-size: 13px; font-weight: 600;
-      background: #0f172a; border: 1px solid var(--accent-2); color: #fff;
-      box-shadow: 0 12px 32px rgba(0,0,0,0.45); opacity: 0; transform: translateY(10px);
-      transition: 0.2s; pointer-events: none;
-    }
-    .toast.show { opacity: 1; transform: none; }
-    .ba-box { position: relative; width: 100%; max-height: 420px; overflow: hidden; border-radius: 10px; user-select: none; }
-    .ba-box img { width: 100%; max-height: 420px; object-fit: contain; display: block; }
+    .ba-box { position: relative; width: 100%; max-height: 410px; overflow: hidden; border-radius: 10px; user-select: none; }
+    .ba-box img { width: 100%; max-height: 410px; object-fit: contain; display: block; }
     .ba-clip { position: absolute; inset: 0; overflow: hidden; }
     .ba-line { position: absolute; top: 0; bottom: 0; width: 2px; background: #38bdf8; box-shadow: 0 0 10px #0ea5e9; pointer-events: none; }
     .ba-range { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: ew-resize; }
-    footer { text-align: center; padding: 22px 16px 32px; color: var(--muted); font-size: 12.5px; }
+
+    /* Modal */
+    .modal-bg {
+      position: fixed; inset: 0; z-index: 90; background: rgba(2,6,23,0.72);
+      backdrop-filter: blur(5px); display: none; place-items: center; padding: 16px;
+    }
+    .modal-bg.open { display: grid; }
+    .modal {
+      width: 100%; max-width: 540px; background: var(--bg-card); border: 1px solid var(--border-hi);
+      border-radius: 14px; padding: 18px; display: flex; flex-direction: column; gap: 12px;
+      box-shadow: 0 20px 50px rgba(0,0,0,0.5);
+    }
+    .toast {
+      position: fixed; bottom: 18px; right: 18px; z-index: 999;
+      padding: 10px 15px; border-radius: 10px; font-size: 13px; font-weight: 600;
+      background: #0f172a; border: 1px solid var(--accent-2); color: #fff;
+      box-shadow: 0 12px 30px rgba(0,0,0,0.45); opacity: 0; transform: translateY(10px);
+      transition: 0.2s; pointer-events: none;
+    }
+    .toast.show { opacity: 1; transform: none; }
+
+    @media (max-width: 900px) {
+      body { flex-direction: column; }
+      .sidebar { width: 100%; height: auto; position: static; border-right: none; border-bottom: 1px solid var(--border); }
+      .nav-list { flex-direction: row; flex-wrap: wrap; }
+      .nav-item { width: auto; flex: 1; min-width: 130px; justify-content: center; }
+      .sidebar-foot { display: none; }
+      .grid-2, .grid-3 { grid-template-columns: 1fr; }
+    }
   </style>
 </head>
 <body>
-  <header class="topbar">
+  <!-- Sidebar -->
+  <aside class="sidebar">
     <div class="brand">
       <div class="brand-icon">⚡</div>
       <div>
-        HyperDM <span style="color:#38bdf8">Online</span>
-        <span class="badge" style="margin-left:6px">v2.13.0 • GitHub Pages</span>
+        <div class="brand-title">HyperDM <span style="color:#38bdf8">App</span></div>
+        <div class="brand-sub" id="app-ver-lbl">v2.14.0 • Online + GitHub</div>
       </div>
     </div>
-    <div class="top-actions">
-      <span id="local-bridge-pill" class="badge warn">⏳ Đang tìm HyperDM chạy ẩn trên máy...</span>
-      <a id="btn-open-local" href="http://127.0.0.1:8765/" target="_blank" class="btn btn-ok" style="display:none">🖥️ Mở App Local Full</a>
-      <a href="https://github.com/longcode2007/HyperDM" target="_blank" class="btn">⭐ Mã nguồn GitHub</a>
+
+    <div class="nav-list" id="main-nav">
+      <div class="nav-section">Tải xuống &amp; Điều khiển</div>
+      <button class="nav-item active" data-tab="dl">⚡ Tải Video &amp; File</button>
+      <div class="nav-section">Bộ công cụ Online 100%</div>
+      <button class="nav-item" data-tab="short">🔗 Rút gọn link + UTM</button>
+      <button class="nav-item" data-tab="ai">🛡️ Xóa nhãn AI khỏi ảnh</button>
+      <button class="nav-item" data-tab="cmp">🗜️ Nén ảnh thông minh</button>
+      <button class="nav-item" data-tab="qr">📱 Tạo mã QR / VietQR</button>
+      <button class="nav-item" data-tab="tr">🌐 Dịch &amp; Đọc AI</button>
+      <div class="nav-section">Hệ thống &amp; Cập nhật</div>
+      <button class="nav-item" data-tab="upd">⬇️ Cập nhật từ GitHub</button>
     </div>
-  </header>
 
-  <main class="wrap">
-    <nav class="nav-tabs" id="main-tabs">
-      <button class="tab-btn active" data-tab="dl">⚡ Tải Video &amp; File</button>
-      <button class="tab-btn" data-tab="short">🔗 Rút gọn link + UTM</button>
-      <button class="tab-btn" data-tab="ai">🛡️ Xóa nhãn AI ảnh</button>
-      <button class="tab-btn" data-tab="cmp">🗜️ Nén ảnh thông minh</button>
-      <button class="tab-btn" data-tab="qr">📱 Tạo mã QR / VietQR</button>
-      <button class="tab-btn" data-tab="tr">🌐 Dịch &amp; Đọc AI</button>
-    </nav>
+    <div class="sidebar-foot">
+      <div class="bridge-card">
+        <div id="sb-bridge-status"><span class="dot warn"></span>Đang dò HyperDM máy tính...</div>
+        <div id="sb-bridge-url" class="mono" style="font-size:10.8px;color:var(--muted)">http://127.0.0.1:8765</div>
+      </div>
+      <button class="btn" id="btn-open-server-cfg" style="width:100%">⚙️ Đổi máy chủ Local/Cloud</button>
+    </div>
+  </aside>
 
-    <!-- TAB 1: DOWNLOADER + LOCAL HYPERDM BRIDGE -->
-    <section class="pane active" id="pane-dl">
-      <div class="grid-2">
+  <!-- Main Content -->
+  <div class="main">
+    <header class="topbar">
+      <div class="top-left">
+        <span id="top-bridge-pill" class="badge warn">⏳ Đang kết nối máy chủ...</span>
+        <span id="gh-commit-pill" class="badge">GitHub: đang kiểm tra...</span>
+      </div>
+      <div class="top-right">
+        <button class="btn btn-primary" id="btn-install-pwa" style="display:none">📲 Cài làm App thật</button>
+        <a id="btn-open-local-full" href="http://127.0.0.1:8765/" target="_blank" class="btn btn-ok" style="display:none">🖥️ Bảng điều khiển PC</a>
+        <button class="btn" id="btn-check-gh-top">🔄 Cập nhật GitHub</button>
+        <button class="btn" id="btn-theme" title="Đổi giao diện Sáng / Tối">🌗</button>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <!-- TAB 1: DOWNLOADER & LIVE LOCAL/CLOUD BRIDGE -->
+      <section class="pane active" id="pane-dl">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-title">
+              <span>⚡ Tải Video MXH &amp; Mọi Nguồn Siêu Tốc</span>
+              <span class="badge" id="dl-mode-badge">Chế độ Online</span>
+            </div>
+            <p style="font-size:12.8px;color:var(--muted)">
+              Hỗ trợ <strong>YouTube, TikTok, Facebook, Instagram, Google Drive, Dropbox, GitHub, Studocu, HLS .m3u8, PDF, ZIP</strong>.
+              Tự động kết nối tới <code>HyperDM.exe</code> chạy ẩn trên máy Windows (hoặc máy chủ Cloud riêng của bạn) để tải 16–32 luồng siêu tốc!
+            </p>
+            <label class="field">
+              <span>Đường dẫn URL cần tải</span>
+              <input type="url" id="dl-url" placeholder="https://www.youtube.com/watch?v=... hoặc link tệp bất kỳ" />
+            </label>
+            <div class="grid-2">
+              <label class="field">
+                <span>Định dạng tải</span>
+                <select id="dl-profile">
+                  <option value="auto" selected>Tự động tốt nhất (Video MP4 / File gốc)</option>
+                  <option value="audio">Chỉ tách Âm thanh (MP3 320kbps)</option>
+                  <option value="video">Video độ phân giải cao nhất</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Số luồng tăng tốc</span>
+                <select id="dl-conns">
+                  <option value="8">8 luồng</option>
+                  <option value="16" selected>16 luồng (Siêu tốc)</option>
+                  <option value="32">32 luồng (Tối đa)</option>
+                </select>
+              </label>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button class="btn btn-primary" id="btn-dl-send" style="flex:1">⚡ Tải xuống ngay</button>
+              <button class="btn" id="btn-dl-refresh">🔄 Làm mới</button>
+            </div>
+            <div id="dl-status" class="result-box" style="display:none"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-title">
+              <span>📥 Hàng đợi tải trực tiếp</span>
+              <span class="badge" id="dl-queue-count">0 tác vụ</span>
+            </div>
+            <div id="dl-local-tasks" style="display:flex;flex-direction:column;gap:8px;max-height:330px;overflow:auto">
+              <div class="result-box" style="color:var(--muted)">
+                <strong>Đang ở chế độ App Online độc lập.</strong><br /><br />
+                • Bạn có thể bấm <strong>📲 Cài làm App thật</strong> (hoặc menu trình duyệt → <em>Cài đặt ứng dụng</em>) để dùng HyperDM như app riêng trên Windows / Điện thoại.<br />
+                • <strong>5 công cụ bên trái</strong> (Rút gọn link, Xóa nhãn AI, Nén ảnh, QR/VietQR, Dịch &amp; Đọc) hoạt động 100% Online ngay lập tức.<br />
+                • Mở <code>HyperDM.exe --hidden</code> trên Windows để bật tải đa luồng 32 kết nối, Chống nhìn trộm 3D/Giọng nói và Dọn rác sâu PC!
+              </div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:auto">
+              <a class="btn" href="https://github.com/longcode2007/HyperDM/archive/refs/heads/main.zip" target="_blank" style="flex:1">⬇️ Tải bộ Windows App + Extension</a>
+              <button class="btn" id="btn-dl-cfg-srv">⚙️ Cấu hình Server</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: URL SHORTENER PRO -->
+      <section class="pane" id="pane-short">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-title"><span>🔗 Rút gọn link + UTM Tracking (Chạy Online)</span></div>
+            <label class="field">
+              <span>Đường link dài cần rút gọn *</span>
+              <input type="url" id="sh-url" placeholder="https://example.com/bai-viet-cua-ban..." />
+            </label>
+            <div class="field">
+              <span>Gắn nguồn nhanh (utm_source)</span>
+              <div class="pill-row" id="sh-utm-chips">
+                <button type="button" class="pill" data-src="facebook">Facebook</button>
+                <button type="button" class="pill" data-src="tiktok">TikTok</button>
+                <button type="button" class="pill" data-src="zalo">Zalo</button>
+                <button type="button" class="pill" data-src="youtube">YouTube</button>
+                <button type="button" class="pill" data-src="google">Google</button>
+                <button type="button" class="pill" data-src="">Không gắn UTM</button>
+              </div>
+            </div>
+            <div class="grid-2">
+              <label class="field"><span>utm_source</span><input type="text" id="sh-src" placeholder="facebook / tiktok..." /></label>
+              <label class="field"><span>utm_campaign</span><input type="text" id="sh-camp" placeholder="chien_dich..." /></label>
+            </div>
+            <div class="result-box mono" id="sh-preview" style="color:var(--muted)">Link đích sẽ hiển thị tại đây...</div>
+            <button class="btn btn-primary" id="btn-sh-go">⚡ Rút gọn link ngay</button>
+          </div>
+
+          <div class="card">
+            <div class="card-title"><span>✅ Kết quả &amp; Lịch sử link ngắn</span><button class="btn" id="btn-sh-clear" style="padding:4px 9px;font-size:11.5px">Xóa lịch sử</button></div>
+            <div id="sh-result" class="result-box" style="display:none">
+              <div style="font-size:12px;color:var(--muted)">Link ngắn vừa tạo:</div>
+              <div style="display:flex;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap">
+                <a id="sh-out-link" href="#" target="_blank" style="font-size:16px;font-weight:800;color:#38bdf8;word-break:break-all"></a>
+                <button class="btn btn-primary" id="btn-sh-copy" style="padding:5px 10px;font-size:12px">📋 Sao chép</button>
+                <button class="btn" id="btn-sh-to-qr" style="padding:5px 10px;font-size:12px">📱 Tạo QR</button>
+              </div>
+            </div>
+            <div id="sh-history" style="display:flex;flex-direction:column;gap:8px;max-height:290px;overflow:auto"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: REMOVE AI LABELS + WATERMARK ERASER -->
+      <section class="pane" id="pane-ai">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-title"><span>🛡️ Xóa nhãn AI khỏi ảnh (100% cục bộ trên trình duyệt)</span></div>
+            <div class="dropzone" id="ai-drop">
+              <div style="font-size:28px">🖼️</div>
+              <div style="font-weight:700;margin-top:4px">Kéo thả ảnh vào đây hoặc bấm để chọn</div>
+              <div style="font-size:12px;color:var(--muted);margin-top:2px">Xóa sạch C2PA, Content Credentials, EXIF, XMP, Gemini / Midjourney / Stable Diffusion prompts</div>
+              <input type="file" id="ai-file" accept="image/*" hidden />
+            </div>
+            <div id="ai-scan-box" class="result-box" style="display:none"></div>
+            <div class="grid-2">
+              <label class="field">
+                <span>Định dạng ảnh sạch xuất ra</span>
+                <select id="ai-fmt">
+                  <option value="image/png">PNG (Giữ nét gốc)</option>
+                  <option value="image/jpeg">JPG (Nhẹ, phổ biến)</option>
+                  <option value="image/webp">WebP (Siêu nhẹ)</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Cọ làm mờ Watermark góc ảnh (giữ chuột vẽ)</span>
+                <select id="ai-brush">
+                  <option value="0">Tắt cọ (chỉ xóa nhãn metadata AI)</option>
+                  <option value="22">Cọ tẩy mờ vừa (22px)</option>
+                  <option value="42">Cọ tẩy mờ lớn (42px)</option>
+                </select>
+              </label>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button class="btn btn-primary" id="btn-ai-download" disabled style="flex:1">⬇️ Tải ảnh đã xóa sạch nhãn AI</button>
+              <button class="btn" id="btn-ai-reset" disabled>↩️ Ảnh gốc</button>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-title"><span>👁️ Xem trước &amp; Tẩy logo góc</span></div>
+            <div class="canvas-stage" id="ai-stage">
+              <span style="color:var(--muted);font-size:13px">Chưa chọn ảnh...</span>
+              <canvas id="ai-canvas" style="display:none;cursor:crosshair"></canvas>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: SMART IMAGE COMPRESSOR -->
+      <section class="pane" id="pane-cmp">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-title"><span>🗜️ Nén ảnh thông minh + So sánh Trước/Sau</span></div>
+            <div class="dropzone" id="cmp-drop">
+              <div style="font-size:28px">📦</div>
+              <div style="font-weight:700;margin-top:4px">Chọn ảnh để nén ngay trên máy</div>
+              <input type="file" id="cmp-file" accept="image/*" hidden />
+            </div>
+            <div class="pill-row" id="cmp-presets">
+              <button class="pill active" data-fmt="image/webp" data-q="0.80" data-max="2000">Website (WebP 80%)</button>
+              <button class="pill" data-fmt="image/jpeg" data-q="0.85" data-max="1920">Zalo / Facebook</button>
+              <button class="pill" data-fmt="image/jpeg" data-q="0.78" data-max="1280">Email nhẹ</button>
+              <button class="pill" data-fmt="image/webp" data-q="0.65" data-max="1000">Siêu nhỏ</button>
+            </div>
+            <div class="grid-3">
+              <label class="field">
+                <span>Định dạng</span>
+                <select id="cmp-fmt">
+                  <option value="image/webp" selected>WebP</option>
+                  <option value="image/jpeg">JPG</option>
+                  <option value="image/png">PNG</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Chất lượng: <strong id="cmp-q-lbl">80%</strong></span>
+                <input type="range" id="cmp-q" min="15" max="100" value="80" />
+              </label>
+              <label class="field">
+                <span>Cạnh dài tối đa</span>
+                <select id="cmp-max">
+                  <option value="0">Giữ nguyên</option>
+                  <option value="2000" selected>2000 px</option>
+                  <option value="1920">1920 px</option>
+                  <option value="1280">1280 px</option>
+                  <option value="1000">1000 px</option>
+                </select>
+              </label>
+            </div>
+            <div id="cmp-stats" class="result-box" style="display:none"></div>
+            <button class="btn btn-primary" id="btn-cmp-download" disabled>⬇️ Tải ảnh đã nén</button>
+          </div>
+          <div class="card">
+            <div class="card-title"><span>⇄ Kéo thanh giữa để so sánh Trước / Sau</span></div>
+            <div class="canvas-stage" id="cmp-stage">
+              <span id="cmp-empty" style="color:var(--muted);font-size:13px">Chọn ảnh để xem so sánh trực tiếp...</span>
+              <div class="ba-box" id="cmp-ba" style="display:none">
+                <img id="cmp-img-after" alt="Sau nén" />
+                <div class="ba-clip" id="cmp-clip" style="width:50%"><img id="cmp-img-before" alt="Ảnh gốc" /></div>
+                <div class="ba-line" id="cmp-line" style="left:50%"></div>
+                <input type="range" class="ba-range" id="cmp-slider" min="0" max="100" value="50" />
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 5: MULTI-TYPE QR + VIETQR -->
+      <section class="pane" id="pane-qr">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-title"><span>📱 Tạo mã QR đa năng &amp; VietQR chuyển khoản</span></div>
+            <div class="pill-row" id="qr-types">
+              <button class="pill active" data-t="url">🔗 Đường link</button>
+              <button class="pill" data-t="vietqr">🏦 VietQR Ngân hàng</button>
+              <button class="pill" data-t="wifi">📶 Wi-Fi</button>
+              <button class="pill" data-t="vcard">👤 Danh thiếp</button>
+              <button class="pill" data-t="text">📝 Văn bản</button>
+            </div>
+            <div id="qr-fields" style="display:flex;flex-direction:column;gap:10px"></div>
+            <div class="grid-2">
+              <label class="field"><span>Màu mã QR</span><input type="color" id="qr-fg" value="#0f172a" style="height:38px;padding:3px" /></label>
+              <label class="field"><span>Màu nền</span><input type="color" id="qr-bg" value="#ffffff" style="height:38px;padding:3px" /></label>
+            </div>
+            <button class="btn btn-primary" id="btn-qr-make">✨ Tạo mã QR ngay</button>
+          </div>
+          <div class="card">
+            <div class="card-title"><span>🖼️ Mã QR của bạn</span></div>
+            <div class="canvas-stage" style="background:#0b1222">
+              <img id="qr-img" alt="QR Code" style="display:none;background:#fff;padding:12px;border-radius:12px;max-width:290px" />
+              <span id="qr-empty" style="color:var(--muted);font-size:13px">Nhập thông tin và bấm Tạo mã QR...</span>
+            </div>
+            <div id="qr-payload" class="result-box mono" style="display:none"></div>
+            <button class="btn btn-ok" id="btn-qr-dl" disabled>⬇️ Tải mã QR (.PNG)</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 6: TRANSLATOR & SPEECH -->
+      <section class="pane" id="pane-tr">
         <div class="card">
           <div class="card-title">
-            <span>⚡ Tải Video MXH &amp; Mọi Link Siêu Tốc</span>
-            <span class="badge" id="dl-mode-badge">Chế độ Online</span>
+            <span>🌐 Dịch 100+ ngôn ngữ &amp; Đọc giọng nói trực tiếp</span>
+            <span class="badge" id="tr-engine-badge">Online / Local Bridge</span>
           </div>
-          <p style="font-size:13px;color:var(--muted)">
-            Dán link <strong>YouTube, TikTok, Facebook, Instagram, Google Drive, Dropbox, GitHub, PDF, ZIP...</strong>.
-            Khi <code>HyperDM.exe</code> đang chạy ẩn trên máy Windows của bạn, lệnh tải sẽ chạy <strong>đa luồng siêu tốc 16–32 kết nối</strong> ngay lập tức!
-          </p>
-          <label class="field">
-            <span>Đường dẫn URL cần tải</span>
-            <input type="url" id="dl-url" placeholder="https://www.youtube.com/watch?v=... hoặc link tệp bất kỳ" />
-          </label>
           <div class="grid-2">
             <label class="field">
-              <span>Chế độ định dạng</span>
-              <select id="dl-profile">
-                <option value="auto" selected>Tự động tốt nhất (Video MP4 / Tệp gốc)</option>
-                <option value="audio">Chỉ tách Âm thanh (MP3 320kbps)</option>
-                <option value="video">Video chất lượng cao nhất</option>
+              <span>Ngôn ngữ gốc</span>
+              <select id="tr-src">
+                <option value="auto" selected>Tự nhận diện</option>
+                <option value="vi">Tiếng Việt</option>
+                <option value="en">Tiếng Anh (English)</option>
+                <option value="zh-CN">Tiếng Trung (中文)</option>
+                <option value="ja">Tiếng Nhật (日本語)</option>
+                <option value="ko">Tiếng Hàn (한국어)</option>
+                <option value="fr">Tiếng Pháp</option>
+                <option value="de">Tiếng Đức</option>
+                <option value="es">Tiếng Tây Ban Nha</option>
+                <option value="th">Tiếng Thái</option>
+                <option value="ru">Tiếng Nga</option>
               </select>
             </label>
             <label class="field">
-              <span>Số luồng tăng tốc</span>
-              <select id="dl-conns">
-                <option value="8">8 luồng</option>
-                <option value="16" selected>16 luồng (Siêu tốc)</option>
-                <option value="32">32 luồng (Tối đa)</option>
+              <span>Dịch sang</span>
+              <select id="tr-tgt">
+                <option value="vi" selected>Tiếng Việt</option>
+                <option value="en">Tiếng Anh (English)</option>
+                <option value="zh-CN">Tiếng Trung (中文)</option>
+                <option value="ja">Tiếng Nhật (日本語)</option>
+                <option value="ko">Tiếng Hàn (한국어)</option>
+                <option value="fr">Tiếng Pháp</option>
+                <option value="de">Tiếng Đức</option>
+                <option value="es">Tiếng Tây Ban Nha</option>
+                <option value="th">Tiếng Thái</option>
+                <option value="ru">Tiếng Nga</option>
               </select>
             </label>
+          </div>
+          <div class="grid-2">
+            <label class="field"><span>Nội dung gốc</span><textarea id="tr-in" rows="5" placeholder="Nhập hoặc dán đoạn văn bản..."></textarea></label>
+            <label class="field"><span>Bản dịch</span><textarea id="tr-out" rows="5" readonly placeholder="Kết quả dịch sẽ hiện tại đây..."></textarea></label>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button class="btn btn-primary" id="btn-dl-send" style="flex:1">⚡ Tải xuống ngay</button>
-            <button class="btn" id="btn-dl-refresh">🔄 Làm mới danh sách</button>
+            <button class="btn btn-primary" id="btn-tr-go">🌐 Dịch ngay</button>
+            <button class="btn btn-ok" id="btn-tr-speak">🔊 Đọc bản dịch thành tiếng</button>
+            <button class="btn" id="btn-tr-copy">📋 Sao chép bản dịch</button>
           </div>
-          <div id="dl-status" class="result-box" style="display:none"></div>
+          <audio id="tr-audio" controls style="display:none;width:100%;margin-top:4px"></audio>
         </div>
+      </section>
 
-        <div class="card">
-          <div class="card-title">
-            <span>📥 Hàng đợi HyperDM trên máy tính</span>
-            <span class="badge" id="dl-queue-count">0 tác vụ</span>
-          </div>
-          <div id="dl-local-tasks" style="display:flex;flex-direction:column;gap:8px;max-height:320px;overflow:auto">
-            <div class="result-box" style="color:var(--muted)">
-              <strong>Chưa phát hiện HyperDM chạy nền trên máy này.</strong><br /><br />
-              • <strong>5 công cụ bên cạnh</strong> (Rút gọn link, Xóa nhãn AI, Nén ảnh, Tạo mã QR/VietQR, Dịch &amp; Đọc) hoạt động <strong>100% Online ngay trên GitHub Pages</strong> không cần cài gì!<br />
-              • Để tải YouTube/TikTok/Facebook siêu tốc &amp; bật Chống nhìn trộm / Dọn rác PC: chạy <code>HyperDM.exe --hidden</code> trên Windows (tự khởi động ẩn ở khay hệ thống).
-            </div>
-          </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:auto">
-            <a class="btn" href="https://github.com/longcode2007/HyperDM/archive/refs/heads/main.zip" target="_blank" style="flex:1">⬇️ Tải mã nguồn + Extension (.ZIP)</a>
-            <a class="btn" href="https://github.com/longcode2007/HyperDM#readme" target="_blank">📖 Hướng dẫn cài nhanh</a>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- TAB 2: URL SHORTENER PRO -->
-    <section class="pane" id="pane-short">
-      <div class="grid-2">
-        <div class="card">
-          <div class="card-title"><span>🔗 Rút gọn link + UTM Tracking (Chạy Online)</span></div>
-          <label class="field">
-            <span>Đường link dài cần rút gọn *</span>
-            <input type="url" id="sh-url" placeholder="https://your-website.com/san-pham-hay..." />
-          </label>
-          <div class="field">
-            <span>Nguồn chiến dịch nhanh (utm_source)</span>
-            <div class="pill-row" id="sh-utm-chips">
-              <button type="button" class="pill" data-src="facebook">Facebook</button>
-              <button type="button" class="pill" data-src="tiktok">TikTok</button>
-              <button type="button" class="pill" data-src="zalo">Zalo</button>
-              <button type="button" class="pill" data-src="youtube">YouTube</button>
-              <button type="button" class="pill" data-src="google">Google</button>
-              <button type="button" class="pill" data-src="">Không gắn UTM</button>
-            </div>
-          </div>
-          <div class="grid-2">
-            <label class="field"><span>utm_source</span><input type="text" id="sh-src" placeholder="facebook / tiktok..." /></label>
-            <label class="field"><span>utm_campaign</span><input type="text" id="sh-camp" placeholder="khuyen_mai_tet..." /></label>
-          </div>
-          <div class="result-box mono" id="sh-preview" style="color:#94a3b8">Link đích sẽ hiển thị tại đây...</div>
-          <button class="btn btn-primary" id="btn-sh-go">⚡ Rút gọn link ngay</button>
-        </div>
-
-        <div class="card">
-          <div class="card-title"><span>✅ Kết quả &amp; Lịch sử link ngắn</span><button class="btn" id="btn-sh-clear" style="padding:4px 9px;font-size:11.5px">Xóa lịch sử</button></div>
-          <div id="sh-result" class="result-box" style="display:none">
-            <div style="font-size:12px;color:var(--muted)">Link ngắn vừa tạo:</div>
-            <div style="display:flex;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap">
-              <a id="sh-out-link" href="#" target="_blank" style="font-size:16px;font-weight:800;color:#38bdf8;word-break:break-all"></a>
-              <button class="btn btn-primary" id="btn-sh-copy" style="padding:5px 10px;font-size:12px">📋 Sao chép</button>
-              <button class="btn" id="btn-sh-to-qr" style="padding:5px 10px;font-size:12px">📱 Tạo QR</button>
-            </div>
-          </div>
-          <div id="sh-history" style="display:flex;flex-direction:column;gap:8px;max-height:280px;overflow:auto"></div>
-        </div>
-      </div>
-    </section>
-
-    <!-- TAB 3: REMOVE AI LABELS + WATERMARK ERASER -->
-    <section class="pane" id="pane-ai">
-      <div class="grid-2">
-        <div class="card">
-          <div class="card-title"><span>🛡️ Xóa nhãn AI khỏi ảnh (100% trên trình duyệt)</span></div>
-          <div class="dropzone" id="ai-drop">
-            <div style="font-size:28px">🖼️</div>
-            <div style="font-weight:700;margin-top:4px">Kéo thả ảnh vào đây hoặc bấm để chọn</div>
-            <div style="font-size:12px;color:var(--muted);margin-top:2px">Xóa sạch C2PA, Content Credentials, EXIF, XMP, Stable Diffusion / Midjourney / Gemini prompts</div>
-            <input type="file" id="ai-file" accept="image/*" hidden />
-          </div>
-          <div id="ai-scan-box" class="result-box" style="display:none"></div>
-          <div class="grid-2">
-            <label class="field">
-              <span>Định dạng ảnh sạch xuất ra</span>
-              <select id="ai-fmt">
-                <option value="image/png">PNG (Không suy hao)</option>
-                <option value="image/jpeg">JPG (Nhẹ, phổ biến)</option>
-                <option value="image/webp">WebP (Siêu nhẹ)</option>
-              </select>
-            </label>
-            <label class="field">
-              <span>Cọ làm mờ Watermark góc ảnh (giữ chuột vẽ)</span>
-              <select id="ai-brush">
-                <option value="0">Tắt cọ (chỉ xóa nhãn metadata AI)</option>
-                <option value="22">Cọ tẩy mờ vừa (22px)</option>
-                <option value="42">Cọ tẩy mờ lớn (42px)</option>
-              </select>
-            </label>
-          </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button class="btn btn-primary" id="btn-ai-download" disabled style="flex:1">⬇️ Tải ảnh đã xóa sạch nhãn AI</button>
-            <button class="btn" id="btn-ai-reset" disabled>↩️ Ảnh gốc</button>
-          </div>
-        </div>
-        <div class="card">
-          <div class="card-title"><span>👁️ Xem trước &amp; Tẩy logo góc (nếu cần)</span></div>
-          <div class="canvas-stage" id="ai-stage">
-            <span style="color:var(--muted);font-size:13px">Chưa chọn ảnh...</span>
-            <canvas id="ai-canvas" style="display:none;cursor:crosshair"></canvas>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- TAB 4: SMART IMAGE COMPRESSOR -->
-    <section class="pane" id="pane-cmp">
-      <div class="grid-2">
-        <div class="card">
-          <div class="card-title"><span>🗜️ Nén ảnh thông minh + So sánh Trước/Sau</span></div>
-          <div class="dropzone" id="cmp-drop">
-            <div style="font-size:28px">📦</div>
-            <div style="font-weight:700;margin-top:4px">Chọn ảnh để nén ngay (không upload lên server)</div>
-            <input type="file" id="cmp-file" accept="image/*" hidden />
-          </div>
-          <div class="pill-row" id="cmp-presets">
-            <button class="pill active" data-fmt="image/webp" data-q="0.80" data-max="2000">Website (WebP 80%)</button>
-            <button class="pill" data-fmt="image/jpeg" data-q="0.85" data-max="1920">Zalo / Facebook</button>
-            <button class="pill" data-fmt="image/jpeg" data-q="0.78" data-max="1280">Email nhẹ</button>
-            <button class="pill" data-fmt="image/webp" data-q="0.65" data-max="1000">Siêu nhỏ</button>
-          </div>
-          <div class="grid-3">
-            <label class="field">
-              <span>Định dạng</span>
-              <select id="cmp-fmt">
-                <option value="image/webp" selected>WebP</option>
-                <option value="image/jpeg">JPG</option>
-                <option value="image/png">PNG</option>
-              </select>
-            </label>
-            <label class="field">
-              <span>Chất lượng: <strong id="cmp-q-lbl">80%</strong></span>
-              <input type="range" id="cmp-q" min="15" max="100" value="80" />
-            </label>
-            <label class="field">
-              <span>Cạnh dài tối đa</span>
-              <select id="cmp-max">
-                <option value="0">Giữ nguyên</option>
-                <option value="2000" selected>2000 px</option>
-                <option value="1920">1920 px</option>
-                <option value="1280">1280 px</option>
-                <option value="1000">1000 px</option>
-              </select>
-            </label>
-          </div>
-          <div id="cmp-stats" class="result-box" style="display:none"></div>
-          <button class="btn btn-primary" id="btn-cmp-download" disabled>⬇️ Tải ảnh đã nén</button>
-        </div>
-        <div class="card">
-          <div class="card-title"><span>⇄ Kéo thanh giữa để so sánh Trước / Sau</span></div>
-          <div class="canvas-stage" id="cmp-stage">
-            <span id="cmp-empty" style="color:var(--muted);font-size:13px">Chọn ảnh để xem so sánh trực tiếp...</span>
-            <div class="ba-box" id="cmp-ba" style="display:none">
-              <img id="cmp-img-after" alt="Sau nén" />
-              <div class="ba-clip" id="cmp-clip" style="width:50%"><img id="cmp-img-before" alt="Ảnh gốc" /></div>
-              <div class="ba-line" id="cmp-line" style="left:50%"></div>
-              <input type="range" class="ba-range" id="cmp-slider" min="0" max="100" value="50" />
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- TAB 5: MULTI-TYPE QR + VIETQR -->
-    <section class="pane" id="pane-qr">
-      <div class="grid-2">
-        <div class="card">
-          <div class="card-title"><span>📱 Tạo mã QR đa năng &amp; VietQR chuyển khoản</span></div>
-          <div class="pill-row" id="qr-types">
-            <button class="pill active" data-t="url">🔗 Đường link</button>
-            <button class="pill" data-t="vietqr">🏦 VietQR Ngân hàng</button>
-            <button class="pill" data-t="wifi">📶 Wi-Fi</button>
-            <button class="pill" data-t="vcard">👤 Danh thiếp</button>
-            <button class="pill" data-t="text">📝 Văn bản</button>
-          </div>
-          <div id="qr-fields" style="display:flex;flex-direction:column;gap:10px"></div>
-          <div class="grid-2">
-            <label class="field"><span>Màu mã QR</span><input type="color" id="qr-fg" value="#0f172a" style="height:38px;padding:3px" /></label>
-            <label class="field"><span>Màu nền</span><input type="color" id="qr-bg" value="#ffffff" style="height:38px;padding:3px" /></label>
-          </div>
-          <button class="btn btn-primary" id="btn-qr-make">✨ Tạo mã QR ngay</button>
-        </div>
-        <div class="card">
-          <div class="card-title"><span>🖼️ Mã QR của bạn</span></div>
-          <div class="canvas-stage" id="qr-stage" style="background:#0b1222">
-            <img id="qr-img" alt="QR Code" style="display:none;background:#fff;padding:12px;border-radius:12px;max-width:290px" />
-            <span id="qr-empty" style="color:var(--muted);font-size:13px">Nhập thông tin và bấm Tạo mã QR...</span>
-          </div>
-          <div id="qr-payload" class="result-box mono" style="display:none"></div>
-          <button class="btn btn-ok" id="btn-qr-dl" disabled>⬇️ Tải mã QR (.PNG)</button>
-        </div>
-      </div>
-    </section>
-
-    <!-- TAB 6: TRANSLATOR & SPEECH -->
-    <section class="pane" id="pane-tr">
-      <div class="card">
-        <div class="card-title">
-          <span>🌐 Dịch 100+ ngôn ngữ &amp; Đọc giọng nói trực tiếp</span>
-          <span class="badge" id="tr-engine-badge">Online / Local Bridge</span>
-        </div>
+      <!-- TAB 7: GITHUB ONLINE AUTO-UPDATER & INSTALL REAL APP -->
+      <section class="pane" id="pane-upd">
         <div class="grid-2">
-          <label class="field">
-            <span>Ngôn ngữ gốc</span>
-            <select id="tr-src">
-              <option value="auto" selected>Tự nhận diện</option>
-              <option value="vi">Tiếng Việt</option>
-              <option value="en">Tiếng Anh (English)</option>
-              <option value="zh-CN">Tiếng Trung (中文)</option>
-              <option value="ja">Tiếng Nhật (日本語)</option>
-              <option value="ko">Tiếng Hàn (한국어)</option>
-              <option value="fr">Tiếng Pháp</option>
-              <option value="de">Tiếng Đức</option>
-              <option value="es">Tiếng Tây Ban Nha</option>
-              <option value="th">Tiếng Thái</option>
-              <option value="ru">Tiếng Nga</option>
-            </select>
-          </label>
-          <label class="field">
-            <span>Dịch sang</span>
-            <select id="tr-tgt">
-              <option value="vi" selected>Tiếng Việt</option>
-              <option value="en">Tiếng Anh (English)</option>
-              <option value="zh-CN">Tiếng Trung (中文)</option>
-              <option value="ja">Tiếng Nhật (日本語)</option>
-              <option value="ko">Tiếng Hàn (한국어)</option>
-              <option value="fr">Tiếng Pháp</option>
-              <option value="de">Tiếng Đức</option>
-              <option value="es">Tiếng Tây Ban Nha</option>
-              <option value="th">Tiếng Thái</option>
-              <option value="ru">Tiếng Nga</option>
-            </select>
-          </label>
-        </div>
-        <div class="grid-2">
-          <label class="field">
-            <span>Nội dung gốc</span>
-            <textarea id="tr-in" rows="5" placeholder="Nhập hoặc dán đoạn văn bản bất kỳ tiếng nào..."></textarea>
-          </label>
-          <label class="field">
-            <span>Bản dịch</span>
-            <textarea id="tr-out" rows="5" readonly placeholder="Kết quả dịch sẽ hiện ở đây..."></textarea>
-          </label>
-        </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <button class="btn btn-primary" id="btn-tr-go">🌐 Dịch ngay</button>
-          <button class="btn btn-ok" id="btn-tr-speak">🔊 Đọc bản dịch thành tiếng</button>
-          <button class="btn" id="btn-tr-copy">📋 Sao chép bản dịch</button>
-        </div>
-        <audio id="tr-audio" controls style="display:none;width:100%;margin-top:4px"></audio>
-      </div>
-    </section>
-  </main>
+          <div class="card">
+            <div class="card-title"><span>⬇️ Cập nhật Online trực tiếp từ GitHub</span><span class="badge ok">Auto-Sync</span></div>
+            <p style="font-size:12.8px;color:var(--muted)">
+              Kho mã nguồn chính thức: <a href="https://github.com/longcode2007/HyperDM" target="_blank"><strong>github.com/longcode2007/HyperDM</strong></a> (nhánh <code>main</code>).
+              Mỗi lần có bản cập nhật mới đẩy lên GitHub, cả <strong>App Online này</strong> lẫn <strong>HyperDM.exe trên Windows</strong> đều tự động nhận và đồng bộ!
+            </p>
+            <div id="upd-github-info" class="result-box">Đang kiểm tra bản mới nhất trên GitHub...</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button class="btn" id="btn-upd-check">🔍 Kiểm tra GitHub ngay</button>
+              <button class="btn btn-primary" id="btn-upd-apply-all" style="flex:1">⬇️ Cập nhật Online + App PC ngay</button>
+            </div>
+            <div id="upd-action-log" class="result-box" style="display:none"></div>
+          </div>
 
-  <footer>
-    <strong>HyperDM Online v2.13.0</strong> • Triển khai trực tiếp trên <strong>GitHub Pages</strong> (<a href="https://github.com/longcode2007/HyperDM" target="_blank">longcode2007/HyperDM</a>) • Bảo mật cục bộ 100%, không quảng cáo.
-  </footer>
+          <div class="card">
+            <div class="card-title"><span>📲 Chạy như App thật trên Windows &amp; Điện thoại</span></div>
+            <div class="result-box" style="line-height:1.65">
+              <strong>Cách 1 — Cài App Online thật (PWA, 1 giây):</strong><br />
+              Bấm nút <strong>📲 Cài làm App thật</strong> ở góc trên (hoặc biểu tượng cài đặt trên thanh địa chỉ Chrome/Edge) để tạo icon <strong>HyperDM</strong> chạy cửa sổ riêng không thanh địa chỉ, tự cập nhật mỗi lần mở!<br /><br />
+              <strong>Cách 2 — App Windows gốc (`HyperDM.exe` tự chạy ẩn):</strong><br />
+              Tải từ GitHub và chạy <code>HyperDM.exe</code> — tự động khởi động ẩn cùng Windows, tải đa luồng 32 kết nối, Chống nhìn trộm 3D/Giọng nói, Dọn rác sâu PC &amp; tự cập nhật online từ GitHub mỗi 15 phút.
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button class="btn btn-primary" id="btn-install-pwa-2" style="flex:1">📲 Cài App Online (PWA)</button>
+              <a class="btn" href="https://github.com/longcode2007/HyperDM" target="_blank">⭐ Mở kho GitHub</a>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- Server Bridge Settings Modal -->
+  <div class="modal-bg" id="srv-modal">
+    <div class="modal">
+      <div class="card-title"><span>⚙️ Cấu hình Cầu nối Máy chủ HyperDM (Local / Cloud)</span><button class="btn" id="srv-close" style="padding:4px 9px">✕</button></div>
+      <p style="font-size:12.5px;color:var(--muted)">
+        Mặc định App Online tự động kết nối tới <code>http://127.0.0.1:8765</code> (khi <code>HyperDM.exe</code> đang chạy ẩn trên máy tính của bạn). Bạn cũng có thể nhập địa chỉ máy chủ Cloud riêng (Render / Docker / VPS) để tải siêu tốc trên mọi thiết bị!
+      </p>
+      <label class="field">
+        <span>Địa chỉ API Server HyperDM</span>
+        <input type="url" id="srv-url-inp" placeholder="http://127.0.0.1:8765" />
+      </label>
+      <div style="display:flex;gap:8px;justify-content:flex-end">
+        <button class="btn" id="srv-reset">Mặc định Local (:8765)</button>
+        <button class="btn btn-primary" id="srv-save">💾 Lưu &amp; Kết nối</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toast"></div>
 
   <script>
     const $ = (id) => document.getElementById(id);
-    const LOCAL_API = "http://127.0.0.1:8765";
+    const APP_VER = "2.14.0";
+    const GH_API = "https://api.github.com/repos/longcode2007/HyperDM/commits/main";
+    const SRV_KEY = "hyperdm_online_api_base_v1";
+    let API_BASE = localStorage.getItem(SRV_KEY) || "http://127.0.0.1:8765";
     let localConnected = false;
+    let deferredInstallPrompt = null;
 
     function toast(msg) {
       const t = $("toast");
@@ -498,39 +628,92 @@
       return `${n.toFixed(i ? 1 : 0)} ${u[i]}`;
     }
 
-    // Tabs
-    document.querySelectorAll("#main-tabs .tab-btn").forEach((b) => {
-      b.addEventListener("click", () => {
-        document.querySelectorAll("#main-tabs .tab-btn").forEach((x) => x.classList.toggle("active", x === b));
-        document.querySelectorAll(".pane").forEach((p) => p.classList.toggle("active", p.id === "pane-" + b.dataset.tab));
-      });
+    // Register Service Worker for real installable PWA App
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("./sw.js").catch(() => {});
+    }
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      $("btn-install-pwa").style.display = "inline-flex";
+    });
+    async function triggerInstallPwa() {
+      if (deferredInstallPrompt) {
+        deferredInstallPrompt.prompt();
+        const choice = await deferredInstallPrompt.userChoice;
+        if (choice.outcome === "accepted") toast("🎉 Đã cài HyperDM thành App thật trên thiết bị!");
+        deferredInstallPrompt = null;
+        $("btn-install-pwa").style.display = "none";
+      } else {
+        toast("Mở menu trình duyệt (⋮) → 'Cài đặt ứng dụng / Install HyperDM' để chạy như App thật!");
+      }
+    }
+    $("btn-install-pwa").addEventListener("click", triggerInstallPwa);
+    $("btn-install-pwa-2").addEventListener("click", triggerInstallPwa);
+
+    // Theme
+    const savedTheme = localStorage.getItem("hyperdm_online_theme") || "dark";
+    document.documentElement.setAttribute("data-theme", savedTheme);
+    $("btn-theme").addEventListener("click", () => {
+      const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+      document.documentElement.setAttribute("data-theme", next);
+      localStorage.setItem("hyperdm_online_theme", next);
     });
 
+    // Sidebar navigation
+    function switchTab(tab) {
+      document.querySelectorAll("#main-nav .nav-item").forEach((x) => x.classList.toggle("active", x.dataset.tab === tab));
+      document.querySelectorAll(".pane").forEach((p) => p.classList.toggle("active", p.id === "pane-" + tab));
+    }
+    document.querySelectorAll("#main-nav .nav-item").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
+
+    // Server Config Modal
+    function openSrvModal() { $("srv-url-inp").value = API_BASE; $("srv-modal").classList.add("open"); }
+    $("btn-open-server-cfg").addEventListener("click", openSrvModal);
+    $("btn-dl-cfg-srv").addEventListener("click", openSrvModal);
+    $("srv-close").addEventListener("click", () => $("srv-modal").classList.remove("open"));
+    $("srv-reset").addEventListener("click", () => { $("srv-url-inp").value = "http://127.0.0.1:8765"; });
+    $("srv-save").addEventListener("click", () => {
+      const v = ($("srv-url-inp").value || "").trim().replace(/\/+$/, "");
+      API_BASE = v || "http://127.0.0.1:8765";
+      localStorage.setItem(SRV_KEY, API_BASE);
+      $("sb-bridge-url").textContent = API_BASE;
+      $("btn-open-local-full").href = API_BASE + "/";
+      $("srv-modal").classList.remove("open");
+      toast("Đã lưu địa chỉ máy chủ — đang kết nối...");
+      checkLocalBridge();
+    });
+    $("sb-bridge-url").textContent = API_BASE;
+    $("btn-open-local-full").href = API_BASE + "/";
+
     // =========================================================================
-    // 1. LOCAL HYPERDM.EXE HIDDEN BRIDGE DETECTION
+    // 1. LIVE LOCAL / CLOUD HYPERDM SERVER BRIDGE
     // =========================================================================
     async function checkLocalBridge() {
-      const pill = $("local-bridge-pill");
-      const btnOpen = $("btn-open-local");
+      const topPill = $("top-bridge-pill");
+      const sbStat = $("sb-bridge-status");
+      const btnFull = $("btn-open-local-full");
       const dlBadge = $("dl-mode-badge");
       try {
         const ctrl = new AbortController();
-        setTimeout(() => ctrl.abort(), 1600);
-        const r = await fetch(`${LOCAL_API}/api/health`, { signal: ctrl.signal });
+        setTimeout(() => ctrl.abort(), 1800);
+        const r = await fetch(`${API_BASE}/api/health`, { signal: ctrl.signal });
         if (!r.ok) throw new Error();
         const d = await r.json();
         localConnected = true;
-        pill.textContent = `🟢 Đã kết nối HyperDM Local (v${d.version || "2.13.0"})`;
-        pill.className = "badge ok";
-        btnOpen.style.display = "inline-flex";
-        dlBadge.textContent = "⚡ Local Siêu tốc :8765";
+        topPill.textContent = `🟢 Kết nối HyperDM Server (v${d.version || APP_VER})`;
+        topPill.className = "badge ok";
+        sbStat.innerHTML = `<span class="dot ok"></span>Đã kết nối v${d.version || APP_VER}`;
+        btnFull.style.display = "inline-flex";
+        dlBadge.textContent = "⚡ Server Siêu tốc";
         dlBadge.className = "badge ok";
         refreshLocalTasks();
       } catch {
         localConnected = false;
-        pill.textContent = "☁️ Chế độ Online (Chưa thấy HyperDM Local)";
-        pill.className = "badge warn";
-        btnOpen.style.display = "none";
+        topPill.textContent = "☁️ App Online Độc Lập";
+        topPill.className = "badge warn";
+        sbStat.innerHTML = `<span class="dot warn"></span>Chưa mở HyperDM PC`;
+        btnFull.style.display = "none";
         dlBadge.textContent = "☁️ Chế độ Online";
         dlBadge.className = "badge warn";
       }
@@ -539,31 +722,42 @@
     async function refreshLocalTasks() {
       if (!localConnected) return;
       try {
-        const r = await fetch(`${LOCAL_API}/api/downloads`);
+        const r = await fetch(`${API_BASE}/api/downloads`);
         if (!r.ok) return;
         const d = await r.json();
-        const tasks = (d.tasks || d || []).slice(0, 10);
+        const tasks = (d.tasks || d || []).slice(0, 12);
         $("dl-queue-count").textContent = `${tasks.length} tác vụ`;
         const box = $("dl-local-tasks");
         if (!tasks.length) {
-          box.innerHTML = `<div class="result-box" style="color:var(--muted)">🟢 Đã kết nối HyperDM Local chạy ẩn! Dán bất kỳ link nào bên trái để tải siêu tốc ngay về máy.</div>`;
+          box.innerHTML = `<div class="result-box" style="color:var(--muted)">🟢 Đã kết nối HyperDM Server chạy ẩn! Dán bất kỳ link nào bên trái để tải siêu tốc ngay.</div>`;
           return;
         }
         box.innerHTML = tasks.map((t) => {
           const pct = Math.min(100, Math.round(t.progress || 0));
           const spd = t.speed ? ` • ${fmtBytes(t.speed)}/s` : "";
+          const actBtn = t.status === "downloading"
+            ? `<button class="btn" style="padding:4px 8px;font-size:11px" onclick="taskAction('${t.id}','pause')">⏸️</button>`
+            : t.status === "completed"
+            ? `<button class="btn" style="padding:4px 8px;font-size:11px" onclick="taskAction('${t.id}','folder')">📂</button>`
+            : `<button class="btn" style="padding:4px 8px;font-size:11px" onclick="taskAction('${t.id}','resume')">▶️</button>`;
           return `
             <div class="task-row">
               <div style="min-width:0">
-                <div style="font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${(t.filename || t.url || "").replace(/</g, "&lt;")}</div>
-                <div style="font-size:11.5px;color:var(--muted)">${t.status} • ${pct}%${spd}</div>
+                <div style="font-weight:700;font-size:12.8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${(t.filename || t.url || "").replace(/</g, "&lt;")}</div>
+                <div style="font-size:11.2px;color:var(--muted)">${t.status} • ${pct}%${spd}</div>
                 <div class="prog-track"><div class="prog-fill" style="width:${pct}%"></div></div>
               </div>
-              <div style="font-size:12px;font-weight:700;color:#38bdf8;align-self:center">${pct}%</div>
+              <div style="display:flex;gap:5px;align-items:center">${actBtn}</div>
             </div>`;
         }).join("");
       } catch {}
     }
+    window.taskAction = async (id, act) => {
+      try {
+        await fetch(`${API_BASE}/api/downloads/${encodeURIComponent(id)}/${act}`, { method: "POST" });
+        refreshLocalTasks();
+      } catch {}
+    };
 
     $("btn-dl-send").addEventListener("click", async () => {
       const url = ($("dl-url").value || "").trim();
@@ -571,39 +765,88 @@
       const st = $("dl-status");
       st.style.display = "block";
       if (localConnected) {
-        st.textContent = "⏳ Đang gửi lệnh tải siêu tốc tới HyperDM chạy ẩn trên máy...";
+        st.textContent = "⏳ Đang gửi lệnh tải siêu tốc tới HyperDM Server...";
         try {
           const profile = $("dl-profile").value;
-          const r = await fetch(`${LOCAL_API}/api/downloads`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
+          const r = await fetch(`${API_BASE}/api/downloads`, {
+            method: "POST", headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              url,
-              connections: Number($("dl-conns").value) || 16,
-              download_profile: profile,
-              audio_only: profile === "audio",
-              auto_start: true,
+              url, connections: Number($("dl-conns").value) || 16,
+              download_profile: profile, audio_only: profile === "audio", auto_start: true,
             }),
           });
           const d = await r.json();
           if (!r.ok) throw new Error(d.detail || "Lỗi gửi tải");
-          st.innerHTML = `<span style="color:#4ade80;font-weight:700">✅ Đã đẩy sang HyperDM Local tải ngay!</span>`;
-          toast("⚡ Đã bắt đầu tải trên HyperDM Local!");
+          st.innerHTML = `<span style="color:#4ade80;font-weight:700">✅ Đã bắt đầu tải siêu tốc trên HyperDM Server!</span>`;
+          toast("⚡ Đang tải xuống trên HyperDM!");
           refreshLocalTasks();
         } catch (e) {
           st.innerHTML = `<span style="color:#f87171">❌ ${e.message}</span>`;
         }
       } else {
-        st.innerHTML = `ℹ️ Máy này chưa mở <code>HyperDM.exe</code> chạy nền. Đang mở link tải trực tiếp trong tab mới — để tải YouTube/TikTok/Facebook đa luồng siêu tốc, hãy chạy <strong>HyperDM.exe --hidden</strong> trên Windows!`;
+        st.innerHTML = `ℹ️ Đang mở tải trực tiếp từ trình duyệt. Để tải YouTube/TikTok/Facebook 16–32 luồng, hãy mở <strong>HyperDM.exe --hidden</strong> trên Windows hoặc cấu hình Server Cloud!`;
         window.open(url, "_blank", "noopener");
       }
     });
     $("btn-dl-refresh").addEventListener("click", checkLocalBridge);
     checkLocalBridge();
-    setInterval(checkLocalBridge, 7000);
+    setInterval(checkLocalBridge, 6000);
 
     // =========================================================================
-    // 2. URL SHORTENER PRO (ONLINE + LOCAL BRIDGE)
+    // 2. GITHUB LIVE ONLINE AUTO-UPDATER
+    // =========================================================================
+    async function checkGitHubLive(showToast = false) {
+      const pill = $("gh-commit-pill");
+      const box = $("upd-github-info");
+      try {
+        const r = await fetch(GH_API, { headers: { Accept: "application/vnd.github+json" }, cache: "no-cache" });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const d = await r.json();
+        const sha = (d.sha || "").slice(0, 7);
+        const msg = ((d.commit && d.commit.message) || "").split("\n")[0];
+        const dt = d.commit && d.commit.committer && d.commit.committer.date ? new Date(d.commit.committer.date).toLocaleString("vi-VN") : "";
+        pill.textContent = `GitHub: ${sha}`;
+        pill.className = "badge ok";
+        box.innerHTML = `
+          <div><strong>Bản mới nhất trên GitHub (main):</strong> <code style="color:#38bdf8">${sha}</code></div>
+          <div style="margin-top:4px">${msg.replace(/</g, "&lt;")}</div>
+          <div style="font-size:11.5px;color:var(--muted);margin-top:4px">Cập nhật lúc: ${dt} • Bản App Online hiện tại: v${APP_VER}</div>`;
+        if (showToast) toast(`✅ GitHub mới nhất: ${sha}`);
+      } catch (e) {
+        pill.textContent = "GitHub: offline";
+        box.textContent = "Không kiểm tra được GitHub lúc này (" + e.message + ").";
+      }
+    }
+    checkGitHubLive(false);
+    $("btn-upd-check").addEventListener("click", () => checkGitHubLive(true));
+    $("btn-check-gh-top").addEventListener("click", () => { switchTab("upd"); checkGitHubLive(true); });
+    $("btn-upd-apply-all").addEventListener("click", async () => {
+      const log = $("upd-action-log");
+      log.style.display = "block";
+      log.textContent = "⏳ Đang đồng bộ bản mới nhất từ GitHub...";
+      try {
+        if (localConnected) {
+          const r = await fetch(`${API_BASE}/api/updater/apply`, { method: "POST" });
+          const d = await r.json();
+          log.innerHTML = `<span style="color:#4ade80;font-weight:700">✅ HyperDM PC: ${d.summary || "Đã cập nhật mới nhất"}</span><br/>Đang làm mới cache App Online từ GitHub Pages...`;
+        }
+        if ("caches" in window) {
+          const keys = await caches.keys();
+          await Promise.all(keys.map((k) => caches.delete(k)));
+        }
+        if ("serviceWorker" in navigator) {
+          const regs = await navigator.serviceWorker.getRegistrations();
+          await Promise.all(regs.map((reg) => reg.update()));
+        }
+        toast("✅ Đã cập nhật mới nhất từ GitHub — đang tải lại!");
+        setTimeout(() => location.reload(true), 1100);
+      } catch (e) {
+        log.innerHTML = `<span style="color:#f87171">❌ Lỗi cập nhật: ${e.message}</span>`;
+      }
+    });
+
+    // =========================================================================
+    // 3. URL SHORTENER PRO
     // =========================================================================
     const SH_KEY = "hyperdm_online_short_v1";
     function buildTargetUrl() {
@@ -619,9 +862,7 @@
         return u.toString();
       } catch { return raw; }
     }
-    function updateShPreview() {
-      $("sh-preview").textContent = buildTargetUrl() || "Link đích sẽ hiển thị tại đây...";
-    }
+    function updateShPreview() { $("sh-preview").textContent = buildTargetUrl() || "Link đích sẽ hiển thị tại đây..."; }
     ["sh-url", "sh-src", "sh-camp"].forEach((id) => $(id).addEventListener("input", updateShPreview));
     document.querySelectorAll("#sh-utm-chips .pill").forEach((p) => {
       p.addEventListener("click", () => {
@@ -630,7 +871,6 @@
         updateShPreview();
       });
     });
-
     function renderShHistory() {
       let list = [];
       try { list = JSON.parse(localStorage.getItem(SH_KEY) || "[]"); } catch {}
@@ -638,20 +878,19 @@
         ? list.map((x) => `
             <div class="task-row">
               <div style="min-width:0">
-                <a href="${x.short}" target="_blank" style="font-weight:700;font-size:13.5px">${x.short}</a>
-                <div style="font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${x.target}</div>
+                <a href="${x.short}" target="_blank" style="font-weight:700;font-size:13px">${x.short}</a>
+                <div style="font-size:11.2px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${x.target}</div>
               </div>
-              <button class="btn" style="padding:4px 8px;font-size:11.5px" onclick="navigator.clipboard.writeText('${x.short}');toast('📋 Đã sao chép!')">📋</button>
+              <button class="btn" style="padding:4px 8px;font-size:11px" onclick="navigator.clipboard.writeText('${x.short}');toast('📋 Đã sao chép!')">📋</button>
             </div>`).join("")
         : `<div class="result-box" style="color:var(--muted)">Chưa có link rút gọn nào.</div>`;
     }
     renderShHistory();
     $("btn-sh-clear").addEventListener("click", () => { localStorage.removeItem(SH_KEY); renderShHistory(); });
-
     async function shortenOnline(target) {
       if (localConnected) {
         try {
-          const r = await fetch(`${LOCAL_API}/api/shortener/shorten`, {
+          const r = await fetch(`${API_BASE}/api/shortener/shorten`, {
             method: "POST", headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ url: target, include_qr: false }),
           });
@@ -659,68 +898,40 @@
         } catch {}
       }
       const providers = [
-        async () => {
-          const r = await fetch(`https://tinyurl.com/api-create.php?url=${encodeURIComponent(target)}`);
-          const t = (await r.text()).trim();
-          if (t.startsWith("http")) return t;
-          throw new Error();
-        },
-        async () => {
-          const r = await fetch(`https://clck.ru/--?url=${encodeURIComponent(target)}`);
-          const t = (await r.text()).trim();
-          if (t.startsWith("http")) return t;
-          throw new Error();
-        },
-        async () => {
-          const r = await fetch(`https://is.gd/create.php?format=json&url=${encodeURIComponent(target)}`);
-          const d = await r.json();
-          if (d.shorturl) return d.shorturl;
-          throw new Error();
-        },
+        async () => { const r = await fetch(`https://tinyurl.com/api-create.php?url=${encodeURIComponent(target)}`); const t = (await r.text()).trim(); if (t.startsWith("http")) return t; throw new Error(); },
+        async () => { const r = await fetch(`https://clck.ru/--?url=${encodeURIComponent(target)}`); const t = (await r.text()).trim(); if (t.startsWith("http")) return t; throw new Error(); },
+        async () => { const r = await fetch(`https://is.gd/create.php?format=json&url=${encodeURIComponent(target)}`); const d = await r.json(); if (d.shorturl) return d.shorturl; throw new Error(); },
       ];
-      for (const fn of providers) {
-        try { return await fn(); } catch {}
-      }
-      throw new Error("Không thể kết nối máy chủ rút gọn (kiểm tra mạng hoặc bật HyperDM Local).");
+      for (const fn of providers) { try { return await fn(); } catch {} }
+      throw new Error("Không thể kết nối máy chủ rút gọn.");
     }
-
     $("btn-sh-go").addEventListener("click", async () => {
       const target = buildTargetUrl();
       if (!target) return toast("Vui lòng nhập đường link cần rút gọn!");
-      const btn = $("btn-sh-go");
-      btn.disabled = true; btn.textContent = "⏳ Đang rút gọn...";
+      const btn = $("btn-sh-go"); btn.disabled = true; btn.textContent = "⏳ Đang rút gọn...";
       try {
         const shortUrl = await shortenOnline(target);
-        $("sh-out-link").href = shortUrl;
-        $("sh-out-link").textContent = shortUrl;
+        $("sh-out-link").href = shortUrl; $("sh-out-link").textContent = shortUrl;
         $("sh-result").style.display = "block";
         const list = JSON.parse(localStorage.getItem(SH_KEY) || "[]").filter((x) => x.short !== shortUrl);
         list.unshift({ short: shortUrl, target, ts: Date.now() });
         localStorage.setItem(SH_KEY, JSON.stringify(list.slice(0, 15)));
         renderShHistory();
         toast("✅ Rút gọn link thành công!");
-      } catch (e) {
-        toast("❌ " + e.message);
-      } finally {
-        btn.disabled = false; btn.textContent = "⚡ Rút gọn link ngay";
-      }
+      } catch (e) { toast("❌ " + e.message); }
+      finally { btn.disabled = false; btn.textContent = "⚡ Rút gọn link ngay"; }
     });
-    $("btn-sh-copy").addEventListener("click", () => {
-      navigator.clipboard.writeText($("sh-out-link").textContent).then(() => toast("📋 Đã sao chép link ngắn!"));
-    });
+    $("btn-sh-copy").addEventListener("click", () => navigator.clipboard.writeText($("sh-out-link").textContent).then(() => toast("📋 Đã sao chép!")));
     $("btn-sh-to-qr").addEventListener("click", () => {
       const u = $("sh-out-link").textContent;
-      document.querySelector('[data-tab="qr"]').click();
-      renderQrFields("url", { url: u });
-      generateQrNow();
+      switchTab("qr"); renderQrFields("url", { url: u }); generateQrNow();
     });
 
     // =========================================================================
-    // 3. REMOVE AI LABELS (CANVAS STRIP + WATERMARK BLUR BRUSH)
+    // 4. REMOVE AI LABELS + WATERMARK ERASER
     // =========================================================================
     let aiOrigImg = null, aiFileName = "clean_image";
     const aiCanvas = $("ai-canvas"), aiCtx = aiCanvas.getContext("2d");
-
     async function loadAiFile(file) {
       if (!file) return;
       aiFileName = file.name.replace(/\.[^.]+$/, "");
@@ -730,35 +941,26 @@
       if (/c2pa|jumb|Content Credentials/i.test(head)) tags.push("C2PA / Content Credentials");
       if (/Made with Google AI|SynthID|Google/i.test(head)) tags.push("Google AI / Gemini");
       if (/Midjourney|OpenAI|DALL-E|ChatGPT/i.test(head)) tags.push("Midjourney / OpenAI");
-      if (/parameters|Stable Diffusion|ComfyUI|Automatic1111/i.test(head)) tags.push("Stable Diffusion / ComfyUI");
+      if (/parameters|Stable Diffusion|ComfyUI/i.test(head)) tags.push("Stable Diffusion / ComfyUI");
       if (/Exif|http:\/\/ns\.adobe\.com\/xap/i.test(head)) tags.push("EXIF / XMP Metadata");
-
-      const url = URL.createObjectURL(file);
       const img = new Image();
       img.onload = () => {
-        aiOrigImg = img;
-        aiCanvas.width = img.naturalWidth;
-        aiCanvas.height = img.naturalHeight;
-        aiCtx.drawImage(img, 0, 0);
-        aiCanvas.style.display = "block";
+        aiOrigImg = img; aiCanvas.width = img.naturalWidth; aiCanvas.height = img.naturalHeight;
+        aiCtx.drawImage(img, 0, 0); aiCanvas.style.display = "block";
         $("ai-stage").querySelector("span").style.display = "none";
-        $("btn-ai-download").disabled = false;
-        $("btn-ai-reset").disabled = false;
-        const box = $("ai-scan-box");
-        box.style.display = "block";
+        $("btn-ai-download").disabled = false; $("btn-ai-reset").disabled = false;
+        const box = $("ai-scan-box"); box.style.display = "block";
         box.innerHTML = tags.length
           ? `<span style="color:#fbbf24;font-weight:700">⚠️ Phát hiện dấu vết: ${tags.join(", ")}</span><br/><span style="color:#4ade80">✅ Đã dựng lại pixel sạch trên Canvas — bấm Tải xuống để lưu ảnh sạch 100%!</span>`
-          : `<span style="color:#4ade80;font-weight:700">✅ Đã nạp ảnh (${img.naturalWidth}×${img.naturalHeight}) &amp; sẵn sàng xuất bản sạch hoàn toàn không metadata!</span>`;
+          : `<span style="color:#4ade80;font-weight:700">✅ Đã nạp ảnh (${img.naturalWidth}×${img.naturalHeight}) &amp; sẵn sàng xuất sạch không metadata!</span>`;
       };
-      img.src = url;
+      img.src = URL.createObjectURL(file);
     }
-
     $("ai-drop").addEventListener("click", () => $("ai-file").click());
     $("ai-file").addEventListener("change", (e) => loadAiFile(e.target.files[0]));
     $("ai-drop").addEventListener("dragover", (e) => { e.preventDefault(); $("ai-drop").classList.add("drag"); });
     $("ai-drop").addEventListener("dragleave", () => $("ai-drop").classList.remove("drag"));
     $("ai-drop").addEventListener("drop", (e) => { e.preventDefault(); $("ai-drop").classList.remove("drag"); loadAiFile(e.dataTransfer.files[0]); });
-
     let painting = false;
     function applyBlurBrush(ev) {
       const r = Number($("ai-brush").value) || 0;
@@ -767,58 +969,40 @@
       const x = (ev.clientX - rect.left) * (aiCanvas.width / rect.width);
       const y = (ev.clientY - rect.top) * (aiCanvas.height / rect.height);
       const rad = r * (aiCanvas.width / rect.width);
-      aiCtx.save();
-      aiCtx.beginPath();
-      aiCtx.arc(x, y, rad, 0, Math.PI * 2);
-      aiCtx.clip();
-      aiCtx.filter = "blur(9px)";
-      aiCtx.drawImage(aiCanvas, 0, 0);
-      aiCtx.restore();
+      aiCtx.save(); aiCtx.beginPath(); aiCtx.arc(x, y, rad, 0, Math.PI * 2); aiCtx.clip();
+      aiCtx.filter = "blur(9px)"; aiCtx.drawImage(aiCanvas, 0, 0); aiCtx.restore();
     }
     aiCanvas.addEventListener("pointerdown", (e) => { painting = true; applyBlurBrush(e); });
     window.addEventListener("pointerup", () => { painting = false; });
     aiCanvas.addEventListener("pointermove", (e) => { if (painting) applyBlurBrush(e); });
-
     $("btn-ai-reset").addEventListener("click", () => { if (aiOrigImg) aiCtx.drawImage(aiOrigImg, 0, 0); });
     $("btn-ai-download").addEventListener("click", () => {
       const mime = $("ai-fmt").value;
       const ext = mime === "image/png" ? "png" : mime === "image/webp" ? "webp" : "jpg";
-      const a = document.createElement("a");
-      a.href = aiCanvas.toDataURL(mime, 0.94);
-      a.download = `${aiFileName}_noAI.${ext}`;
-      a.click();
+      const a = document.createElement("a"); a.href = aiCanvas.toDataURL(mime, 0.94); a.download = `${aiFileName}_noAI.${ext}`; a.click();
       toast("✅ Đã tải ảnh sạch không còn nhãn AI!");
     });
 
     // =========================================================================
-    // 4. SMART IMAGE COMPRESSOR + BEFORE/AFTER SLIDER
+    // 5. SMART IMAGE COMPRESSOR
     // =========================================================================
     let cmpOrigFile = null, cmpOrigImg = null, cmpOutUrl = "";
     async function runCompress() {
       if (!cmpOrigImg || !cmpOrigFile) return;
-      const mime = $("cmp-fmt").value;
-      const q = (Number($("cmp-q").value) || 80) / 100;
-      const maxEdge = Number($("cmp-max").value) || 0;
+      const mime = $("cmp-fmt").value, q = (Number($("cmp-q").value) || 80) / 100, maxEdge = Number($("cmp-max").value) || 0;
       let w = cmpOrigImg.naturalWidth, h = cmpOrigImg.naturalHeight;
-      if (maxEdge > 0 && Math.max(w, h) > maxEdge) {
-        const sc = maxEdge / Math.max(w, h);
-        w = Math.round(w * sc); h = Math.round(h * sc);
-      }
-      const c = document.createElement("canvas");
-      c.width = w; c.height = h;
+      if (maxEdge > 0 && Math.max(w, h) > maxEdge) { const sc = maxEdge / Math.max(w, h); w = Math.round(w * sc); h = Math.round(h * sc); }
+      const c = document.createElement("canvas"); c.width = w; c.height = h;
       const ctx = c.getContext("2d");
       if (mime === "image/jpeg") { ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, w, h); }
       ctx.drawImage(cmpOrigImg, 0, 0, w, h);
       const blob = await new Promise((res) => c.toBlob(res, mime, q));
       if (cmpOutUrl) URL.revokeObjectURL(cmpOutUrl);
       cmpOutUrl = URL.createObjectURL(blob);
-      $("cmp-img-after").src = cmpOutUrl;
-      $("cmp-empty").style.display = "none";
-      $("cmp-ba").style.display = "block";
+      $("cmp-img-after").src = cmpOutUrl; $("cmp-empty").style.display = "none"; $("cmp-ba").style.display = "block";
       $("btn-cmp-download").disabled = false;
       const pct = Math.round((1 - blob.size / Math.max(1, cmpOrigFile.size)) * 100);
-      const st = $("cmp-stats");
-      st.style.display = "block";
+      const st = $("cmp-stats"); st.style.display = "block";
       st.innerHTML = `Ảnh gốc: <strong>${fmtBytes(cmpOrigFile.size)}</strong> → Sau nén: <strong style="color:#4ade80">${fmtBytes(blob.size)}</strong> (${pct >= 0 ? `giảm ${pct}%` : `+${Math.abs(pct)}%`}) • ${w}×${h} px`;
     }
     function loadCmpFile(file) {
@@ -836,35 +1020,23 @@
     document.querySelectorAll("#cmp-presets .pill").forEach((p) => {
       p.addEventListener("click", () => {
         document.querySelectorAll("#cmp-presets .pill").forEach((x) => x.classList.toggle("active", x === p));
-        $("cmp-fmt").value = p.dataset.fmt;
-        $("cmp-q").value = Math.round(Number(p.dataset.q) * 100);
-        $("cmp-q-lbl").textContent = $("cmp-q").value + "%";
-        $("cmp-max").value = p.dataset.max;
+        $("cmp-fmt").value = p.dataset.fmt; $("cmp-q").value = Math.round(Number(p.dataset.q) * 100);
+        $("cmp-q-lbl").textContent = $("cmp-q").value + "%"; $("cmp-max").value = p.dataset.max;
         runCompress();
       });
     });
-    $("cmp-slider").addEventListener("input", (e) => {
-      $("cmp-clip").style.width = e.target.value + "%";
-      $("cmp-line").style.left = e.target.value + "%";
-    });
+    $("cmp-slider").addEventListener("input", (e) => { $("cmp-clip").style.width = e.target.value + "%"; $("cmp-line").style.left = e.target.value + "%"; });
     $("btn-cmp-download").addEventListener("click", () => {
       if (!cmpOutUrl) return;
-      const mime = $("cmp-fmt").value;
-      const ext = mime === "image/webp" ? "webp" : mime === "image/png" ? "png" : "jpg";
-      const a = document.createElement("a");
-      a.href = cmpOutUrl;
-      a.download = `${(cmpOrigFile?.name || "image").replace(/\.[^.]+$/, "")}_compressed.${ext}`;
-      a.click();
+      const mime = $("cmp-fmt").value, ext = mime === "image/webp" ? "webp" : mime === "image/png" ? "png" : "jpg";
+      const a = document.createElement("a"); a.href = cmpOutUrl; a.download = `${(cmpOrigFile?.name || "image").replace(/\.[^.]+$/, "")}_compressed.${ext}`; a.click();
     });
 
     // =========================================================================
-    // 5. MULTI-TYPE QR + VIETQR (EMVCo CRC16-CCITT)
+    // 6. MULTI-TYPE QR + VIETQR (EMVCo CRC16-CCITT)
     // =========================================================================
     let qrType = "url", lastQrUrl = "";
-    function emv(id, val) {
-      const s = String(val);
-      return id + String(s.length).padStart(2, "0") + s;
-    }
+    function emv(id, val) { const s = String(val); return id + String(s.length).padStart(2, "0") + s; }
     function crc16ccitt(str) {
       let crc = 0xffff;
       for (let i = 0; i < str.length; i++) {
@@ -886,68 +1058,40 @@
       qrType = type;
       document.querySelectorAll("#qr-types .pill").forEach((x) => x.classList.toggle("active", x.dataset.t === type));
       const box = $("qr-fields");
-      if (type === "url") {
-        box.innerHTML = `<label class="field"><span>Đường dẫn URL</span><input type="text" data-q="url" value="${pre.url || "https://longcode2007.github.io/HyperDM/"}" /></label>`;
-      } else if (type === "vietqr") {
-        box.innerHTML = `
-          <div class="grid-2">
-            <label class="field"><span>Ngân hàng (NAPAS)</span>
-              <select data-q="bin">
-                <option value="970436">Vietcombank (VCB)</option>
-                <option value="970407">Techcombank (TCB)</option>
-                <option value="970422">MB Bank (MB)</option>
-                <option value="970418">BIDV</option>
-                <option value="970415">VietinBank</option>
-                <option value="970416">ACB</option>
-                <option value="970432">VPBank</option>
-                <option value="970423">TPBank</option>
-                <option value="970405">Agribank</option>
-              </select>
-            </label>
-            <label class="field"><span>Số tài khoản *</span><input type="text" data-q="acc" placeholder="VD: 1012345678" /></label>
-          </div>
-          <div class="grid-2">
-            <label class="field"><span>Số tiền VND (tùy chọn)</span><input type="number" data-q="amt" placeholder="150000" /></label>
-            <label class="field"><span>Nội dung chuyển khoản</span><input type="text" data-q="memo" placeholder="Thanh toan" /></label>
-          </div>`;
-      } else if (type === "wifi") {
-        box.innerHTML = `
-          <div class="grid-2">
-            <label class="field"><span>Tên Wi-Fi (SSID)</span><input type="text" data-q="ssid" placeholder="Ten_WiFi" /></label>
-            <label class="field"><span>Mật khẩu</span><input type="text" data-q="pass" placeholder="MatKhau" /></label>
-          </div>`;
-      } else if (type === "vcard") {
-        box.innerHTML = `
-          <div class="grid-2">
-            <label class="field"><span>Họ và tên</span><input type="text" data-q="name" placeholder="Nguyễn Văn A" /></label>
-            <label class="field"><span>Số điện thoại</span><input type="text" data-q="phone" placeholder="0901234567" /></label>
-          </div>
-          <label class="field"><span>Email</span><input type="email" data-q="email" placeholder="ten@domain.com" /></label>`;
-      } else {
-        box.innerHTML = `<label class="field"><span>Nội dung văn bản</span><textarea rows="3" data-q="text" placeholder="Nhập nội dung..."></textarea></label>`;
-      }
+      if (type === "url") box.innerHTML = `<label class="field"><span>Đường dẫn URL</span><input type="text" data-q="url" value="${pre.url || "https://longcode2007.github.io/HyperDM/"}" /></label>`;
+      else if (type === "vietqr") box.innerHTML = `
+        <div class="grid-2">
+          <label class="field"><span>Ngân hàng (NAPAS)</span>
+            <select data-q="bin">
+              <option value="970436">Vietcombank (VCB)</option><option value="970407">Techcombank (TCB)</option>
+              <option value="970422">MB Bank (MB)</option><option value="970418">BIDV</option>
+              <option value="970415">VietinBank</option><option value="970416">ACB</option>
+              <option value="970432">VPBank</option><option value="970423">TPBank</option><option value="970405">Agribank</option>
+            </select>
+          </label>
+          <label class="field"><span>Số tài khoản *</span><input type="text" data-q="acc" placeholder="VD: 1012345678" /></label>
+        </div>
+        <div class="grid-2">
+          <label class="field"><span>Số tiền VND (tùy chọn)</span><input type="number" data-q="amt" placeholder="150000" /></label>
+          <label class="field"><span>Nội dung chuyển khoản</span><input type="text" data-q="memo" placeholder="Thanh toan" /></label>
+        </div>`;
+      else if (type === "wifi") box.innerHTML = `<div class="grid-2"><label class="field"><span>Tên Wi-Fi (SSID)</span><input type="text" data-q="ssid" /></label><label class="field"><span>Mật khẩu</span><input type="text" data-q="pass" /></label></div>`;
+      else if (type === "vcard") box.innerHTML = `<div class="grid-2"><label class="field"><span>Họ và tên</span><input type="text" data-q="name" /></label><label class="field"><span>Số điện thoại</span><input type="text" data-q="phone" /></label></div><label class="field"><span>Email</span><input type="email" data-q="email" /></label>`;
+      else box.innerHTML = `<label class="field"><span>Nội dung văn bản</span><textarea rows="3" data-q="text"></textarea></label>`;
     }
     function generateQrNow() {
       const f = {};
       document.querySelectorAll("#qr-fields [data-q]").forEach((el) => (f[el.dataset.q] = el.value.trim()));
       let payload = "";
       if (qrType === "url") payload = f.url || "https://longcode2007.github.io/HyperDM/";
-      else if (qrType === "vietqr") {
-        if (!f.acc) return toast("Hãy nhập số tài khoản ngân hàng!");
-        payload = buildVietQrPayload(f.bin, f.acc, f.amt, f.memo);
-      } else if (qrType === "wifi") payload = `WIFI:T:WPA;S:${f.ssid};P:${f.pass};;`;
+      else if (qrType === "vietqr") { if (!f.acc) return toast("Hãy nhập số tài khoản ngân hàng!"); payload = buildVietQrPayload(f.bin, f.acc, f.amt, f.memo); }
+      else if (qrType === "wifi") payload = `WIFI:T:WPA;S:${f.ssid};P:${f.pass};;`;
       else if (qrType === "vcard") payload = `BEGIN:VCARD\nVERSION:3.0\nFN:${f.name}\nTEL:${f.phone}\nEMAIL:${f.email}\nEND:VCARD`;
       else payload = f.text || "HyperDM";
-
-      const fg = $("qr-fg").value.replace("#", "");
-      const bg = $("qr-bg").value.replace("#", "");
+      const fg = $("qr-fg").value.replace("#", ""), bg = $("qr-bg").value.replace("#", "");
       lastQrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=512x512&ecc=M&color=${fg}&bgcolor=${bg}&data=${encodeURIComponent(payload)}`;
-      $("qr-img").src = lastQrUrl;
-      $("qr-img").style.display = "block";
-      $("qr-empty").style.display = "none";
-      $("qr-payload").style.display = "block";
-      $("qr-payload").textContent = payload;
-      $("btn-qr-dl").disabled = false;
+      $("qr-img").src = lastQrUrl; $("qr-img").style.display = "block"; $("qr-empty").style.display = "none";
+      $("qr-payload").style.display = "block"; $("qr-payload").textContent = payload; $("btn-qr-dl").disabled = false;
     }
     document.querySelectorAll("#qr-types .pill").forEach((b) => b.addEventListener("click", () => renderQrFields(b.dataset.t)));
     $("btn-qr-make").addEventListener("click", generateQrNow);
@@ -959,60 +1103,45 @@
         setTimeout(() => URL.revokeObjectURL(u), 3000);
       } catch { window.open(lastQrUrl, "_blank"); }
     });
-    renderQrFields("url");
-    generateQrNow();
+    renderQrFields("url"); generateQrNow();
 
     // =========================================================================
-    // 6. TRANSLATE & SPEECH (LOCAL BRIDGE OR ONLINE GOOGLE + WEBSPEECH)
+    // 7. TRANSLATE & SPEECH
     // =========================================================================
     $("btn-tr-go").addEventListener("click", async () => {
       const text = ($("tr-in").value || "").trim();
       if (!text) return toast("Nhập văn bản cần dịch!");
       const src = $("tr-src").value, tgt = $("tr-tgt").value;
-      const btn = $("btn-tr-go");
-      btn.disabled = true; btn.textContent = "⏳ Đang dịch...";
+      const btn = $("btn-tr-go"); btn.disabled = true; btn.textContent = "⏳ Đang dịch...";
       try {
         if (localConnected) {
-          const r = await fetch(`${LOCAL_API}/api/translate/text`, {
+          const r = await fetch(`${API_BASE}/api/translate/text`, {
             method: "POST", headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ text, source_lang: src, target_lang: tgt }),
           });
-          if (r.ok) {
-            const d = await r.json();
-            $("tr-out").value = d.translated || "";
-            $("tr-engine-badge").textContent = "⚡ HyperDM Local AI";
-            return;
-          }
+          if (r.ok) { const d = await r.json(); $("tr-out").value = d.translated || ""; $("tr-engine-badge").textContent = "⚡ HyperDM Server AI"; return; }
         }
         const r = await fetch(`https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(src)}&tl=${encodeURIComponent(tgt)}&dt=t&q=${encodeURIComponent(text)}`);
         const d = await r.json();
         $("tr-out").value = (d[0] || []).map((x) => x[0]).join("");
         $("tr-engine-badge").textContent = "☁️ Online Translate";
-      } catch (e) {
-        toast("❌ Lỗi dịch: " + e.message);
-      } finally {
-        btn.disabled = false; btn.textContent = "🌐 Dịch ngay";
-      }
+      } catch (e) { toast("❌ Lỗi dịch: " + e.message); }
+      finally { btn.disabled = false; btn.textContent = "🌐 Dịch ngay"; }
     });
-
     $("btn-tr-speak").addEventListener("click", async () => {
       const text = ($("tr-out").value || $("tr-in").value || "").trim();
       if (!text) return toast("Chưa có nội dung để đọc!");
       const lang = $("tr-tgt").value;
       if (localConnected) {
         try {
-          const r = await fetch(`${LOCAL_API}/api/translate/tts`, {
+          const r = await fetch(`${API_BASE}/api/translate/tts`, {
             method: "POST", headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ text, lang, engine: "auto" }),
           });
           if (r.ok) {
             const d = await r.json();
-            const ap = $("tr-audio");
-            ap.src = d.audio_data_url;
-            ap.style.display = "block";
-            ap.play().catch(() => {});
-            toast(`🔊 Đang đọc bằng giọng ${d.voice}`);
-            return;
+            const ap = $("tr-audio"); ap.src = d.audio_data_url; ap.style.display = "block"; ap.play().catch(() => {});
+            toast(`🔊 Đang đọc bằng giọng ${d.voice}`); return;
           }
         } catch {}
       }

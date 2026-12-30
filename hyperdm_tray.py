@@ -338,8 +338,10 @@ def acquire_single_instance_mutex() -> tuple[bool, int | None]:
 
 def main() -> int:
     hidden = any(f in sys.argv for f in ("--hidden", "--tray", "--silent"))
+    online_mode = "--online" in sys.argv
     minimized = hidden or "--minimized" in sys.argv or "--no-open" in sys.argv
     url = f"http://127.0.0.1:{DEFAULT_PORT}"
+    win_url = "https://longcode2007.github.io/HyperDM/" if online_mode else url
 
     # Single-instance check: if HyperDM.exe is already running in tray, focus/reopen NATIVE desktop window!
     is_primary, _mutex = acquire_single_instance_mutex()
@@ -358,7 +360,7 @@ def main() -> int:
         pass
 
     keeper = ServerKeeper(DEFAULT_PORT)
-    desktop_win = DesktopWindowManager(keeper.python_exe, url)
+    desktop_win = DesktopWindowManager(keeper.python_exe, win_url)
     atexit.register(lambda: (desktop_win.close(), keeper.stop()))
     keeper.start()
     wait_for_server(DEFAULT_PORT, timeout=10.0)
@@ -545,10 +547,10 @@ def main() -> int:
 
     update_timer = QTimer()
     update_timer.timeout.connect(lambda: run_github_update(silent_if_latest=True))
-    update_timer.start(30 * 60 * 1000)
+    update_timer.start(15 * 60 * 1000)
 
     QTimer.singleShot(1500, refresh_status)
-    QTimer.singleShot(8000, lambda: run_github_update(silent_if_latest=True))
+    QTimer.singleShot(6000, lambda: run_github_update(silent_if_latest=True))
 
     tray.show()
     if minimized and not hidden:

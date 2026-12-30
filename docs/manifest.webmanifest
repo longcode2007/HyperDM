@@ -1,0 +1,25 @@
+{
+  "name": "HyperDM — Ứng dụng Tải Siêu Tốc & Bộ Công Cụ AI",
+  "short_name": "HyperDM",
+  "description": "Ứng dụng HyperDM Online (PWA): Tải Video/File siêu tốc qua cầu nối Local/Cloud, Rút gọn link + UTM, Xóa nhãn AI ảnh, Nén ảnh thông minh, QR/VietQR & Dịch AI — tự cập nhật online từ GitHub.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#070b14",
+  "theme_color": "#0ea5e9",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

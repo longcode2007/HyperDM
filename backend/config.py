@@ -2,7 +2,7 @@ from pathlib import Path
 import os
 
 APP_NAME = "HyperDM"
-APP_VERSION = "2.13.0"
+APP_VERSION = "2.14.0"
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = Path.home() / ".hyperdm"

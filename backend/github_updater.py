@@ -28,11 +28,13 @@ SYNCABLE_PREFIXES = (
     "backend/",
     "frontend/",
     "browser_extension/",
+    "docs/",
     ".github/",
 )
 SYNCABLE_FILES = {
     "launch_desktop.py",
     "desktop_window.py",
+    "guard_overlay.py",
     "launch.bat",
     "auto_publish.py",
     "auto_publish.bat",
@@ -40,6 +42,8 @@ SYNCABLE_FILES = {
     "build_exe.py",
     "build_exe.bat",
     "requirements.txt",
+    "Dockerfile",
+    "render.yaml",
     "README.md",
     ".gitignore",
 }
