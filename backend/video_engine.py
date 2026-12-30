@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shutil
 import tempfile
 import time
 from pathlib import Path
@@ -12,6 +13,16 @@ import yt_dlp
 
 from .config import detect_category, get_ffmpeg_path, sanitize_filename
 from .models import DownloadTask
+
+_NODE_PATH: Optional[str] = shutil.which("node")
+
+
+def _is_youtube_url(url: str) -> bool:
+    try:
+        host = (urlparse(url).hostname or "").lower()
+    except Exception:
+        return False
+    return host in ("youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be") or host.endswith(".youtube.com")
 
 # Public-first platforms where yt-dlp's native extractor works cleanly WITHOUT browser cookies
 # (sending mismatched Chrome cookies/UA often triggers 403 Forbidden WAF, e.g. TikTok).
@@ -64,12 +75,18 @@ def _extract_with_cascade(
 ) -> dict:
     """
     Resilient multi-strategy yt-dlp runner:
-    - Public-first sites (TikTok/YouTube/Pinterest/...): try clean native yt-dlp first, then cookie+browser-header fallback.
-    - Auth-often sites (FB/IG/X/Threads/...): try cookie+browser-header first when cookies exist, then clean native fallback.
+    - YouTube: tries fast `android_sdkless` first (3–12s, full 1080p/4K HTTPS, no throttling),
+      then default client (with Node.js JS runtime if available), and ONLY sends browser cookies
+      when the video explicitly requires login / age verification / members-only!
+    - Other public-first sites (TikTok/Pinterest/...): clean native yt-dlp first, then cookie+header fallback.
+    - Auth-often sites (FB/IG/X/Threads/...): cookie+header first when cookies exist, then clean fallback.
     - Always falls back to `bv*+ba/b/best` when a requested format is unavailable.
     """
     clean_opts = dict(base_opts)
-    auth_opts = dict(base_opts)
+    if _NODE_PATH and "js_runtimes" not in clean_opts:
+        clean_opts["js_runtimes"] = {"node": {"path": _NODE_PATH}}
+
+    auth_opts = dict(clean_opts)
     headers = _build_ydl_headers(referer, cookies, user_agent)
     if headers:
         auth_opts["http_headers"] = headers
@@ -79,18 +96,30 @@ def _extract_with_cascade(
     has_auth = bool(cookie_file or (cookies and cookies.strip()))
     has_extra = bool(has_auth or headers)
 
-    if _is_public_first_url(url):
-        strategies = [clean_opts, auth_opts] if has_extra else [clean_opts]
+    if _is_youtube_url(url):
+        yt_fast = dict(clean_opts)
+        yt_fast["extractor_args"] = {"youtube": {"player_client": ["android_sdkless"]}}
+        # Never force Chrome cookies on YouTube unless clean strategies hit an auth/age/private gate!
+        strategies: list[tuple[dict, bool]] = [(yt_fast, False), (clean_opts, False)]
+        if has_auth:
+            strategies.append((auth_opts, True))
+    elif _is_public_first_url(url):
+        strategies = [(clean_opts, False), (auth_opts, False)] if has_extra else [(clean_opts, False)]
     else:
         if has_auth:
-            strategies = [auth_opts, clean_opts]
+            strategies = [(auth_opts, False), (clean_opts, False)]
         elif headers:
-            strategies = [clean_opts, auth_opts]
+            strategies = [(clean_opts, False), (auth_opts, False)]
         else:
-            strategies = [clean_opts]
+            strategies = [(clean_opts, False)]
 
+    _AUTH_GATE_HINTS = ("sign in", "login", "private", "age", "members-only", "confirm you're not a bot", "confirm you’re not a bot", "401", "403")
     last_err: Optional[Exception] = None
-    for strat_opts in strategies:
+    saw_auth_gate = False
+
+    for strat_opts, only_if_auth_gate in strategies:
+        if only_if_auth_gate and not saw_auth_gate:
+            continue
         try:
             with yt_dlp.YoutubeDL(strat_opts) as ydl:
                 info = ydl.extract_info(url, download=download)
@@ -100,6 +129,8 @@ def _extract_with_cascade(
             raise
         except yt_dlp.utils.DownloadError as err:
             err_msg = str(err)
+            if any(h in err_msg.lower() for h in _AUTH_GATE_HINTS):
+                saw_auth_gate = True
             if "Requested format is not available" in err_msg and not audio_only:
                 try:
                     fb_opts = dict(strat_opts)
@@ -116,6 +147,8 @@ def _extract_with_cascade(
             last_err = err
             continue
         except Exception as err:
+            if any(h in str(err).lower() for h in _AUTH_GATE_HINTS):
+                saw_auth_gate = True
             last_err = err
             continue
 
@@ -449,6 +482,10 @@ async def run_video_download(
     last_emit = 0.0
     last_bytes_seen = 0
     last_bytes_ts = time.monotonic()
+    current_dl_file = ""
+    track_count = 0
+    completed_bytes_before = 0
+    total_bytes_before = 0
     final_filepath: list[str] = []
 
     def emit() -> None:
@@ -458,8 +495,18 @@ async def run_video_download(
         except Exception:
             pass
 
+    def postprocessor_hook(d: dict) -> None:
+        st = d.get("status")
+        if st == "started":
+            task.status = "merging"
+            task.progress = max(task.progress, 98.5)
+            task.speed = 0.0
+            task.eta = 0
+            task.updated_at = time.time()
+            emit()
+
     def progress_hook(d: dict) -> None:
-        nonlocal last_emit, last_bytes_seen, last_bytes_ts
+        nonlocal last_emit, last_bytes_seen, last_bytes_ts, current_dl_file, track_count, completed_bytes_before, total_bytes_before
         if should_cancel():
             raise VideoDownloadCanceled("Đã hủy tải xuống.")
         if should_pause():
@@ -467,6 +514,25 @@ async def run_video_download(
 
         status = d.get("status")
         now = time.monotonic()
+        fn = d.get("filename") or ""
+
+        # Update display title immediately as soon as yt-dlp knows it (instead of showing "video_download.mp4")
+        info_dict = d.get("info_dict") or {}
+        real_title = info_dict.get("title")
+        if real_title and task.filename in ("video_download.mp4", "audio_download.mp3", "download_file", ""):
+            ext = "." + ((task.audio_format or "mp3").lower().strip(".")) if task.audio_only else ".mp4"
+            task.filename = sanitize_filename(real_title) + ext
+
+        # Detect switch from Track 1 (Video) -> Track 2 (Audio) so stall watchdog & progress NEVER break or jump backwards!
+        if fn and fn != current_dl_file:
+            if current_dl_file:
+                completed_bytes_before += last_bytes_seen
+                total_bytes_before += max(last_bytes_seen, 0)
+            current_dl_file = fn
+            track_count += 1
+            last_bytes_seen = 0
+            last_bytes_ts = now
+
         if status == "downloading":
             downloaded = int(d.get("downloaded_bytes") or 0)
             total = int(d.get("total_bytes") or d.get("total_bytes_estimate") or 0)
@@ -476,21 +542,31 @@ async def run_video_download(
             if downloaded > last_bytes_seen:
                 last_bytes_seen = downloaded
                 last_bytes_ts = now
-            elif (now - last_bytes_ts) >= 28.0 and speed < 1024:
-                # Active stall watchdog: reconnect cleanly and resume from .part with fresh CDN URLs!
+            elif (now - last_bytes_ts) >= 45.0 and speed < 512:
+                # Active per-track stall watchdog: only fires if THIS track truly sends 0 bytes for 45s!
                 last_bytes_ts = now
-                raise VideoDownloadStalled("Kết nối video bị khựng quá 28s — đang tự kết nối lại và tải tiếp...")
+                raise VideoDownloadStalled("Luồng video đứng yên quá 45s — đang tự nối lại từ phần đã tải...")
 
             task.status = "downloading"
-            task.downloaded_bytes = downloaded
+            cum_dl = completed_bytes_before + downloaded
+            cum_tot = (total_bytes_before + total) if total > 0 else 0
+            task.downloaded_bytes = cum_dl
+            if cum_tot > 0:
+                task.total_bytes = max(task.total_bytes, cum_tot)
+            # Monotonic progress across Video (0->90%) and Audio (90->98.5%) tracks!
             if total > 0:
-                task.total_bytes = total
-                task.progress = min(99.5, (downloaded / total) * 100.0)
+                track_frac = min(1.0, downloaded / total)
+                if task.audio_only:
+                    pct = track_frac * 98.5
+                elif track_count <= 1:
+                    pct = track_frac * 90.0
+                else:
+                    pct = 90.0 + track_frac * 8.5
+                task.progress = max(task.progress, min(98.5, pct))
             task.speed = speed
             task.eta = int(eta) if eta is not None else None
             task.updated_at = time.time()
 
-            fn = d.get("filename")
             if fn:
                 final_filepath.clear()
                 final_filepath.append(fn)
@@ -501,24 +577,27 @@ async def run_video_download(
 
         elif status == "finished":
             last_bytes_ts = now
-            fn = d.get("filename")
             if fn:
                 final_filepath.clear()
                 final_filepath.append(fn)
-            task.status = "merging"
-            task.progress = 99.5
-            task.speed = 0.0
-            task.eta = 0
+            # Do NOT falsely switch to "merging" / 99.5% after Track 1 video finishes!
+            # Real FFmpeg merge is signaled cleanly by postprocessor_hook above.
+            if task.audio_only or track_count >= 2:
+                task.status = "merging"
+                task.progress = max(task.progress, 98.5)
+                task.speed = 0.0
+                task.eta = 0
+            else:
+                task.progress = max(task.progress, 90.0)
             task.updated_at = time.time()
             emit()
 
     def _download_sync() -> dict:
         cookie_file = _write_temp_netscape_cookies(cookie_entries)
-        # Anti-stall yt-dlp configuration:
-        # - socket_timeout=20s prevents infinite socket hang when CDN drops mid-stream
-        # - http_chunk_size=10MB defeats YouTube/CDN bandwidth throttling stalls
-        # - concurrent_fragment_downloads capped at 6 prevents CDN 429/TCP resets
-        # - retries=10 + fragment_retries=12 + continuedl=True ensures seamless recovery!
+        # Smooth continuous yt-dlp configuration:
+        # - NO artificial http_chunk_size (prevents stop-start pauses every 10MB on fast fiber connections!)
+        # - socket_timeout=25s + retries=15 + fragment_retries=15 + continuedl=True for uninterrupted streaming
+        # - concurrent_fragment_downloads capped at 6 prevents CDN 429/TCP resets on HLS/DASH
         ydl_opts: dict = {
             "outtmpl": outtmpl,
             "windowsfilenames": True,
@@ -526,18 +605,19 @@ async def run_video_download(
             "no_warnings": True,
             "noplaylist": True,
             "nocheckcertificate": True,
-            "socket_timeout": 20,
-            "http_chunk_size": 10 * 1024 * 1024,
+            "socket_timeout": 25,
+            "buffersize": 1024 * 1024,
             "concurrent_fragment_downloads": max(1, min(task.connections, 6)),
             "progress_hooks": [progress_hook],
+            "postprocessor_hooks": [postprocessor_hook],
             "continuedl": True,
-            "retries": 10,
-            "fragment_retries": 12,
-            "extractor_retries": 4,
+            "retries": 15,
+            "fragment_retries": 15,
+            "extractor_retries": 5,
             "file_access_retries": 5,
             "retry_sleep_functions": {
-                "http": lambda n: min(1.5 * n, 6.0),
-                "fragment": lambda n: min(1.2 * n, 5.0),
+                "http": lambda n: min(1.0 * n, 5.0),
+                "fragment": lambda n: min(1.0 * n, 5.0),
             },
             "merge_output_format": "mp4" if not task.audio_only else None,
         }
@@ -570,8 +650,7 @@ async def run_video_download(
                 ydl_opts["subtitlesformat"] = "srt/vtt/best"
 
         try:
-            # Up to 3 full anti-stall recovery cycles: if a signed social CDN link stalls/expires mid-download,
-            # re-extract fresh URLs and resume cleanly from the existing .part file!
+            # Up to 3 full anti-stall recovery cycles: seamlessly resumes existing .part files!
             info = None
             for recovery_try in range(3):
                 try:
