@@ -1587,7 +1587,7 @@ class SystemCleanerManager:
             "zalopc", "zalodata", "zalocallcrashdumps", "zalohelper", "telegram desktop",
             "discord", "tiktok live studio", "zoom", "google", "microsoft", "coccoc",
             "bravesoftware", "code", "antigravity", "capcut", "adobe", "xuanzhi9", "xuanzhi",
-            "temp", "packages", "crashdumps", "d3dscache", "pip", "npm-cache", "npm",
+            "temp", "packages", "programs", "crashdumps", "d3dscache", "pip", "npm-cache", "npm",
             "temporary internet files", "history", "application data", "comms", "connecteddevicesplatform",
             "peerdistrepub", "placeholderTilelogofolder", "placeholdertilelogofolder", "publishers",
             "virtualstore", "toastnotificationmanagercompat", "package cache", "squirreltemp",
