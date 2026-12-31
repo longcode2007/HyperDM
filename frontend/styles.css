@@ -1275,17 +1275,26 @@ body.low-spec-mode *, body.low-spec-mode *::before, body.low-spec-mode *::after 
 /* =========================================================================
    HYPERNOTE — STICKY NOTES, SCHEDULE, BELL TIMER & UNLIMITED REPORTS (v3.1)
    ========================================================================= */
+#tk-pane-notes {
+  overflow: hidden;
+}
 .hn-page-shell {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding-bottom: 28px;
+  overflow: hidden;
 }
 .hn-layout {
+  flex: 1;
+  min-height: 0;
   display: grid;
   grid-template-columns: 380px minmax(0, 1fr);
   gap: 12px;
-  align-items: start;
+  align-items: stretch;
+  overflow: hidden;
 }
 .hn-layout.board-expanded {
   grid-template-columns: 1fr;
@@ -1294,11 +1303,23 @@ body.low-spec-mode *, body.low-spec-mode *::before, body.low-spec-mode *::after 
   display: none;
 }
 .hn-left-rail {
+  min-height: 0;
+  max-height: 100%;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  position: sticky;
-  top: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 6px;
+  padding-bottom: 24px;
+  scrollbar-gutter: stable;
+}
+#hn-board-stage {
+  min-height: 0;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 .hn-left-tabs {
   display: grid;
@@ -1308,6 +1329,10 @@ body.low-spec-mode *, body.low-spec-mode *::before, body.low-spec-mode *::after 
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 4px;
+  flex-shrink: 0;
+  position: sticky;
+  top: 0;
+  z-index: 4;
 }
 .hn-ltab {
   border: none;
@@ -1325,10 +1350,6 @@ body.low-spec-mode *, body.low-spec-mode *::before, body.low-spec-mode *::after 
   background: var(--accent);
   color: #ffffff;
 }
-@media (max-width: 960px) {
-  .hn-layout { grid-template-columns: 1fr; }
-  .hn-left-rail { position: static; }
-}
 .hn-timer-strip {
   display: flex;
   align-items: center;
@@ -1345,11 +1366,25 @@ body.low-spec-mode *, body.low-spec-mode *::before, body.low-spec-mode *::after 
 }
 .hn-clock.is-break { color: #34d399; }
 .hn-notes-grid {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 6px;
+  padding-bottom: 20px;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
   gap: 10px;
   align-content: start;
-  min-height: 360px;
+}
+#tk-pane-notes ::-webkit-scrollbar { width: 8px; height: 8px; }
+#tk-pane-notes ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.42); border-radius: 999px; }
+#tk-pane-notes ::-webkit-scrollbar-thumb:hover { background: rgba(56, 189, 248, 0.72); }
+@media (max-width: 960px) {
+  #tk-pane-notes { overflow-y: auto; }
+  .hn-page-shell { height: auto; overflow: visible; padding-bottom: 28px; }
+  .hn-layout { grid-template-columns: 1fr; overflow: visible; flex: none; }
+  .hn-left-rail, #hn-board-stage, .hn-notes-grid { max-height: none; overflow: visible; }
 }
 .hn-note-card {
   border-radius: 12px;
