@@ -1,17 +1,7 @@
 /**
- * HyperShield MAIN-World Root AdBlocker v4.2.0
- * Zero-Conflict YouTube Chrome 159 Engine + Full Root JSON Pruners for All Social Media + Global Anti-Popunder.
- *
- * 1) YouTube (100% ZERO prototype hooks -> mathematically impossible to trigger error 282054944 on logged-in Chrome!):
- *    - window.fetch, XMLHttpRequest, JSON.parse, JSON.stringify, Response, Promise, ytInitialPlayerResponse stay 100% [native code]!
- *    - 6-Signal Instant Ad Crusher (detects yellow/gold linear-gradient progress bar, getAdState()===1, ad-showing,
- *      SSAP/AD, unlisted ad video_id, and ad DOM badges) -> locks muted + volume=0 + opacity:0 + 16x speed (locked on
- *      ratechange/volumechange) + instant Skip click + SAFE within-buffer step-jumping (never seeks past buffered.end,
- *      crushing 10s-30s YouTube Premium & pre-roll/mid-roll ads in ~0.3s silently with ZERO 282054944 errors!).
- *    - Passive read-only CaptionTracks bridge for HyperTranslate.
- * 2) Social Media Root JSON Pruners (Facebook, TikTok, Instagram, Threads, X/Twitter, Pinterest):
- *    - Silently removes Sponsored / Promoted / Ad feed items before DOM rendering via surgical Proxy hooks.
- * 3) Global Web: Anti-Popunder, Click-Hijack Blocker & Anti-Adblock Script Defuser.
+ * HyperShield MAIN-World Root AdBlocker v4.3.0
+ * True 0ms Root YouTube Ad-Pruner (Zero DNR blocks + Zero fetch/XHR/Promise hooks) + 7-Signal Instant Ad Crusher
+ * + Full Root JSON Pruners for Facebook, TikTok, Instagram, Threads, X/Twitter, Pinterest + Global Anti-Popunder.
  */
 (() => {
   if (window.__hyperShieldMainInjected) return;
@@ -29,10 +19,28 @@
     /(?:accounts\.google\.com|appleid\.apple\.com|login\.microsoftonline\.com|github\.com\/login|facebook\.com\/.*oauth|zalo\.me\/.*auth|paypal\.com\/checkout|vnpayment|momo\.vn|zalopay|stripe\.com\/pay|checkout\.)/i;
 
   // =========================================================================
-  // 1. YOUTUBE ZERO-CONFLICT 6-SIGNAL INSTANT AD CRUSHER (ZERO PROTOTYPE HOOKS!)
+  // 1. YOUTUBE 0ms ROOT AD PRUNER + 7-SIGNAL INSTANT AD CRUSHER
   // =========================================================================
   if (HOST.endsWith("youtube.com") || HOST.endsWith("youtube-nocookie.com")) {
-    document.documentElement.dataset.hsYtMode = "zero-conflict-crusher";
+    document.documentElement.dataset.hsYtMode = "root-prune-v430";
+
+    const FEED_AD_MARKERS = [
+      "adSlotRenderer",
+      "inFeedAdLayoutRenderer",
+      "promotedSparklesWebRenderer",
+      "promotedSparklesTextSearchRenderer",
+      "brandVideoSingletonRenderer",
+      "brandVideoShelfRenderer",
+      "bannerPromoRenderer",
+      "statementBannerRenderer",
+      "reelAdRenderer",
+      "shortsAdRenderer",
+      "displayAdRenderer",
+      "compactPromotedVideoRenderer",
+      "promotedVideoRenderer",
+      "searchPyvRenderer",
+      "mealbarPromoRenderer",
+    ];
 
     let lastEmittedCapKey = "";
 
@@ -59,6 +67,162 @@
         }
       } catch {}
     }
+
+    function emitTimedTextPayload(obj) {
+      try {
+        if (!obj || obj.wireMagic !== "pb3" || !Array.isArray(obj.events) || !obj.events.length) return;
+        const vid = new URLSearchParams(location.search).get("v") || "";
+        window.postMessage(
+          { __htrYtTimedText: { videoId: vid, lang: "auto", events: obj.events, ts: Date.now() } },
+          "*"
+        );
+      } catch {}
+    }
+
+    function prunePlayerResponse(pr) {
+      if (!pr || typeof pr !== "object") return 0;
+      if (!("videoDetails" in pr) && !("playabilityStatus" in pr) && !("streamingData" in pr)) return 0;
+      let n = 0;
+      for (const k of ["adPlacements", "playerAds", "adSlots", "legacyImportant"]) {
+        if (k in pr && pr[k] !== undefined) {
+          n += Array.isArray(pr[k]) ? Math.max(1, pr[k].length) : 1;
+          try { delete pr[k]; } catch { pr[k] = undefined; }
+        }
+      }
+      if (pr.auxiliaryUi?.messageRenderers?.bkaEnforcementMessageViewModel) {
+        try { delete pr.auxiliaryUi.messageRenderers.bkaEnforcementMessageViewModel; } catch {}
+        n++;
+      }
+      return n;
+    }
+
+    function isFeedAd(it) {
+      if (!it || typeof it !== "object") return false;
+      for (const mk of FEED_AD_MARKERS) {
+        if (mk in it) return true;
+      }
+      const rc = it.richItemRenderer?.content;
+      if (rc && typeof rc === "object") {
+        for (const mk of FEED_AD_MARKERS) {
+          if (mk in rc) return true;
+        }
+      }
+      return false;
+    }
+
+    function pruneYouTubeDeep(obj, depth = 0, seen = null) {
+      if (!obj || typeof obj !== "object" || depth > 11) return 0;
+      const visited = seen || new WeakSet();
+      if (visited.has(obj)) return 0;
+      visited.add(obj);
+
+      let n = 0;
+      if (Array.isArray(obj)) {
+        for (let i = obj.length - 1; i >= 0; i--) {
+          const it = obj[i];
+          if (isFeedAd(it) || it?.command?.reelWatchEndpoint?.adClientParams?.isAd) {
+            obj.splice(i, 1);
+            n++;
+          } else if (it && typeof it === "object") {
+            n += pruneYouTubeDeep(it, depth + 1, visited);
+          }
+        }
+        return n;
+      }
+
+      n += prunePlayerResponse(obj);
+      for (const k of Object.keys(obj)) {
+        const val = obj[k];
+        if (!val || typeof val !== "object") continue;
+        if (k === "streamingData" || k === "videoDetails" || k === "microformat" || k === "storyboards" || k === "captions") {
+          continue;
+        }
+        n += pruneYouTubeDeep(val, depth + 1, visited);
+      }
+      return n;
+    }
+
+    function cleanYouTubeObj(obj) {
+      if (!obj || typeof obj !== "object") return obj;
+      emitYouTubeCaptions(obj);
+      emitTimedTextPayload(obj);
+      if (isPaused()) return obj;
+      try {
+        const stripped = pruneYouTubeDeep(obj, 0, null);
+        if (stripped > 0) window.postMessage({ __hsBlocked: stripped }, "*");
+      } catch {}
+      return obj;
+    }
+
+    // Minimal surgical hooks ONLY (fetch, XHR, Promise, Map, Array, setTimeout, JSON.stringify stay 100% native!)
+    let _ytInitResp = window.ytInitialPlayerResponse;
+    if (_ytInitResp) cleanYouTubeObj(_ytInitResp);
+    try {
+      Object.defineProperty(window, "ytInitialPlayerResponse", {
+        configurable: true,
+        get() { return _ytInitResp; },
+        set(val) { _ytInitResp = cleanYouTubeObj(val); },
+      });
+    } catch {}
+
+    let _ytInitData = window.ytInitialData;
+    if (_ytInitData) cleanYouTubeObj(_ytInitData);
+    try {
+      Object.defineProperty(window, "ytInitialData", {
+        configurable: true,
+        get() { return _ytInitData; },
+        set(val) { _ytInitData = cleanYouTubeObj(val); },
+      });
+    } catch {}
+
+    JSON.parse = new Proxy(JSON.parse, {
+      apply(target, thisArg, args) {
+        const res = Reflect.apply(target, thisArg, args);
+        const text = args[0];
+        if (
+          res &&
+          typeof res === "object" &&
+          typeof text === "string" &&
+          (text.includes('"adPlacements"') ||
+            text.includes('"playerAds"') ||
+            text.includes('"adSlots"') ||
+            text.includes('"legacyImportant"') ||
+            text.includes('"adSlotRenderer"') ||
+            text.includes('"inFeedAdLayoutRenderer"') ||
+            text.includes('"mealbarPromoRenderer"') ||
+            text.includes('"captionTracks"') ||
+            text.includes('"wireMagic"'))
+        ) {
+          return cleanYouTubeObj(res);
+        }
+        return res;
+      },
+    });
+
+    Response.prototype.json = new Proxy(Response.prototype.json, {
+      apply(target, thisArg, args) {
+        return Reflect.apply(target, thisArg, args).then((data) => {
+          if (
+            data &&
+            typeof data === "object" &&
+            (Array.isArray(data) ||
+              "adPlacements" in data ||
+              "playerAds" in data ||
+              "adSlots" in data ||
+              "legacyImportant" in data ||
+              "playerResponse" in data ||
+              "captions" in data ||
+              "contents" in data ||
+              "entries" in data ||
+              "onResponseReceivedEndpoints" in data ||
+              "wireMagic" in data)
+          ) {
+            return cleanYouTubeObj(data);
+          }
+          return data;
+        });
+      },
+    });
 
     window.addEventListener("message", (ev) => {
       if (ev.source !== window || !ev.data) return;
@@ -88,7 +252,7 @@
       }
     });
 
-    // Signal 1: Yellow/Gold progress bar detector (fixed: skips transparent rgba(0,0,0,0) in linear-gradient!)
+    // --- 7-SIGNAL INSTANT AD CRUSHER (Backup for SSAI / YouTube Premium house ads!) ---
     function isYellowAdProgressBar(mp) {
       try {
         const bars = mp.querySelectorAll(
@@ -104,7 +268,6 @@
             const r = parseInt(m[1], 10);
             const g = parseInt(m[2], 10);
             const b = parseInt(m[3], 10);
-            // Yellow/Gold ad progress bar (#ffcc00 / #fc0 / #f9ab00); normal video bar is red/pink (G < 70)
             if (r >= 195 && g >= 145 && b <= 105) return true;
           }
         }
@@ -156,7 +319,6 @@
       return clicked;
     }
 
-    // Lock ratechange/volumechange on the <video> element so YouTube cannot reset 16x or unmute during an ad!
     function bindVideoLocks(mp, v) {
       if (!v || v.dataset.hsLocksBound === "1") return;
       v.dataset.hsLocksBound = "1";
@@ -190,13 +352,17 @@
       let stats = null;
       let vdata = null;
       let prog = null;
+      let pr = null;
       try { adState = typeof mp.getAdState === "function" ? mp.getAdState() : -1; } catch {}
       try { stats = mp.getStatsForNerds?.(); } catch {}
       try { vdata = mp.getVideoData?.(); } catch {}
       try { prog = mp.getProgressState?.(); } catch {}
+      try { pr = mp.getPlayerResponse?.(); } catch {}
 
       const urlVid = location.pathname === "/watch" ? (new URLSearchParams(location.search).get("v") || "") : "";
       const playingVid = vdata?.video_id || "";
+      const expectedLen = parseInt(pr?.videoDetails?.lengthSeconds || "0", 10) || 0;
+      const actualDur = v && Number.isFinite(v.duration) ? v.duration : 0;
 
       const sigAdState = adState === 1;
       const sigSsap = Boolean(stats?.debug_info?.startsWith?.("SSAP, AD"));
@@ -208,8 +374,16 @@
           ".ytp-ad-player-overlay-layout, .ytp-ad-simple-ad-badge, .ytp-ad-text, .ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern"
         )
       );
+      // Signal 7: Unobfuscatable duration mismatch (e.g. 6s/10s/26s ad inside a 232s real video!)
+      const sigDurationMismatch = Boolean(
+        location.pathname === "/watch" &&
+        expectedLen >= 45 &&
+        actualDur > 0.5 &&
+        actualDur <= 90 &&
+        actualDur < expectedLen * 0.45
+      );
 
-      const adActive = sigAdState || sigSsap || sigClass || sigYellow || sigUnlistedVid || sigAdDom;
+      const adActive = sigAdState || sigSsap || sigClass || sigYellow || sigUnlistedVid || sigAdDom || sigDurationMismatch;
 
       if (adActive) {
         if (mp.dataset.hsAdActive !== "1") {
@@ -231,17 +405,16 @@
             if (v.paused && v.readyState >= 2) v.play().catch(() => {});
           } catch {}
 
-          // Smart WITHIN-BUFFER step-jump: ONLY jumps inside already-buffered range (ZERO SABR underrun / ZERO 282054944!)
           const now = Date.now();
           if (now - lastStepJumpAt > 140) {
-            const dur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : (prog?.duration || 0);
+            const dur = actualDur > 0 ? actualDur : (prog?.duration || 0);
             if (sigSsap && prog?.duration > 0) {
               lastStepJumpAt = now;
               try { mp.seekTo?.(prog.duration, true); } catch {}
             } else if (dur > 0.3 && dur <= 240 && v.readyState >= 2 && v.buffered && v.buffered.length > 0) {
               const bufEnd = v.buffered.end(v.buffered.length - 1);
               const safeTarget = Math.min(dur - 0.05, bufEnd - 0.08);
-              if (safeTarget > v.currentTime + 0.35) {
+              if (safeTarget > v.currentTime + 0.3) {
                 lastStepJumpAt = now;
                 try { v.currentTime = safeTarget; } catch {}
               }
@@ -249,9 +422,7 @@
           }
         }
       } else {
-        if (mp.dataset.hsAdActive === "1") {
-          delete mp.dataset.hsAdActive;
-        }
+        if (mp.dataset.hsAdActive === "1") delete mp.dataset.hsAdActive;
         if (v && v.dataset.hsSavedMute !== undefined) {
           const wasMuted = v.dataset.hsSavedMute === "1";
           const prevVol = parseFloat(v.dataset.hsSavedVol || "1");
@@ -271,13 +442,6 @@
     function bootYouTubeCrusher() {
       runAdCrusher();
       setInterval(runAdCrusher, 45);
-      // Emit captions once page settles for HyperTranslate
-      setTimeout(() => {
-        try {
-          if (window.ytInitialPlayerResponse) emitYouTubeCaptions(window.ytInitialPlayerResponse);
-        } catch {}
-      }, 1500);
-
       const attachMpObs = () => {
         const mp = document.getElementById("movie_player");
         if (!mp || mp.dataset.hsMainAdObs === "1") return;
