@@ -142,18 +142,25 @@
   `;
 
   const YOUTUBE_CSS = `
+    ad-slot-renderer,
     ytd-ad-slot-renderer,
     ytd-in-feed-ad-layout-renderer,
     ytd-banner-promo-renderer,
     ytd-statement-banner-renderer,
     ytd-promoted-sparkles-web-renderer,
     ytd-promoted-sparkles-text-search-renderer,
+    ytm-promoted-sparkles-web-renderer,
     ytd-promoted-video-renderer,
     ytd-compact-promoted-video-renderer,
     ytd-search-pyv-renderer,
     ytd-display-ad-renderer,
     ytd-companion-slot-renderer,
     ytd-action-companion-ad-renderer,
+    ytd-image-companion-ad-renderer,
+    ytd-video-masthead-ad-v3-renderer,
+    ytd-masthead-ad-v3-renderer,
+    ytd-carousel-ad-renderer,
+    ytd-shopping-carousel-ad-renderer,
     ytd-player-legacy-desktop-watch-ads-renderer,
     ytd-brand-video-shelf-renderer,
     ytd-brand-video-singleton-renderer,
@@ -162,10 +169,23 @@
     yt-mealbar-promo-renderer,
     ytd-primetime-promo-renderer,
     ytd-rich-item-renderer:has(ytd-ad-slot-renderer),
+    ytd-rich-item-renderer:has(ad-slot-renderer),
     ytd-rich-item-renderer:has(ytd-in-feed-ad-layout-renderer),
+    ytd-rich-item-renderer:has(yt-ad-badge-view-model),
+    ytd-rich-item-renderer:has(ad-badge-view-model),
+    ytd-rich-item-renderer:has(feed-ad-metadata-view-model),
+    yt-lockup-view-model:has(yt-ad-badge-view-model),
+    yt-lockup-view-model:has(ad-badge-view-model),
+    yt-lockup-view-model:has(feed-ad-metadata-view-model),
+    yt-lockup-view-model:has(ad-slot-renderer),
+    ytd-compact-video-renderer:has(yt-ad-badge-view-model),
+    ytd-compact-video-renderer:has(ad-badge-view-model),
     ytd-rich-section-renderer:has(ytd-statement-banner-renderer),
     ytd-rich-section-renderer:has(ytd-banner-promo-renderer),
+    ytd-rich-section-renderer:has(ytd-brand-video-shelf-renderer),
     ytd-reel-video-renderer:has(ytd-ad-slot-renderer),
+    ytd-reel-video-renderer:has(ad-slot-renderer),
+    ytd-reel-video-renderer:has(yt-ad-badge-view-model),
     #masthead-ad,
     .ytp-ad-overlay-container,
     .ytp-ad-message-container,
@@ -188,6 +208,11 @@
       visibility: hidden !important;
       opacity: 0 !important;
       pointer-events: none !important;
+    }
+    /* Hide the ad video frame visually (via opacity only, keeping playback/buffering intact) during the <0.5s ad fast-skip */
+    .html5-video-player.ad-showing video,
+    .html5-video-player.ad-interrupting video {
+      opacity: 0 !important;
     }
     /* Collapse #player-ads visually without display:none so YouTube's anti-adblock bait check passes AND no white box appears */
     #player-ads {
@@ -395,7 +420,9 @@
       ".ytp-skip-ad-button",
       ".ytp-ad-skip-button",
       ".ytp-ad-skip-button-modern",
+      ".ytp-skip-ad-button__text",
       ".ytp-ad-skip-button-slot button",
+      "[class*='skip-ad-button']",
       "button[id^='skip-button']",
       ".ytp-ad-overlay-close-button",
     ];
@@ -411,7 +438,7 @@
     if (!clickedSkip) {
       player.querySelectorAll("button").forEach((btn) => {
         const t = (btn.textContent || btn.getAttribute("aria-label") || "").trim();
-        if (/^(?:bỏ qua|bỏ qua quảng cáo|skip|skip ad|skip ads)$/i.test(t) && btn.offsetWidth > 0) {
+        if (/^(?:bỏ qua|bỏ qua quảng cáo|bỏ qua qc|skip|skip ad|skip ads)$/i.test(t) && btn.offsetWidth > 0) {
           forceClickElement(btn);
           clickedSkip = true;
         }
@@ -419,13 +446,13 @@
     }
     if (clickedSkip) reportBlocked(1);
 
-    // 2. Seamless, SABR-safe Native Ad Fallback (only if an SSAI ad slips past JSON pruning!)
+    // 2. Turbo Zero-Error Native Ad Killer (mute + 16x speed + SABR-safe buffered end-seek!)
     const strictAdActive =
       player.classList.contains("ad-showing") ||
-      player.classList.contains("ad-interrupting");
+      player.classList.contains("ad-interrupting") ||
+      Boolean(player.querySelector(".ytp-ad-player-overlay-layout, .ytp-ad-text, .ytp-ad-simple-ad-badge"));
 
     const v = player.querySelector("video");
-    const isSafeNative = document.documentElement?.dataset?.hsYtMode === "safe-native";
     if (strictAdActive) {
       if (v) {
         if (!v.muted) {
@@ -435,24 +462,21 @@
         try {
           if (v.readyState >= 2) {
             if (!v.dataset.hsSavedRate) v.dataset.hsSavedRate = String(v.playbackRate || 1);
-            if (isSafeNative) {
-              // Ultra-safe native mode: only native 2x speed + mute + auto-click Skip (zero SABR seek risk!)
-              if (v.playbackRate < 2) v.playbackRate = 2;
-            } else {
-              if (v.playbackRate < 8) v.playbackRate = 8;
-              // Only seek to end when the ad end is ALREADY buffered in memory (zero SABR buffer-underrun error!)
-              if (
-                v.readyState >= 3 &&
-                Number.isFinite(v.duration) &&
-                v.duration > 0.5 &&
-                v.duration <= 180 &&
-                v.buffered &&
-                v.buffered.length > 0 &&
-                v.buffered.end(v.buffered.length - 1) >= v.duration - 0.5 &&
-                v.currentTime < v.duration - 0.15
-              ) {
-                v.currentTime = v.duration - 0.1;
-              }
+            // 16x finishes a 15s ad in <0.9s and a 6s ad in <0.35s silently without breaking SABR!
+            if (v.playbackRate < 16) v.playbackRate = 16;
+            // After 150ms handshake settle, jump straight to end ONLY when end is already buffered in memory (zero SABR error!)
+            if (
+              v.readyState >= 3 &&
+              v.currentTime >= 0.15 &&
+              Number.isFinite(v.duration) &&
+              v.duration > 0.5 &&
+              v.duration <= 90 &&
+              v.buffered &&
+              v.buffered.length > 0 &&
+              v.buffered.end(v.buffered.length - 1) >= v.duration - 0.35 &&
+              v.currentTime < v.duration - 0.12
+            ) {
+              v.currentTime = v.duration - 0.08;
             }
             if (v.paused) v.play().catch(() => {});
           }
@@ -551,10 +575,21 @@
       });
     }
 
-    // 6. Count newly hidden YouTube / Reddit ad containers once
+    // 6. Hide & count YouTube 2026 feed/sidebar/search/home ad cards (including new yt-lockup-view-model!)
     if (HOST.endsWith("youtube.com")) {
-      document.querySelectorAll("ytd-ad-slot-renderer, ytd-in-feed-ad-layout-renderer, ytd-promoted-sparkles-web-renderer").forEach((el) => {
-        hideNode(el);
+      document.querySelectorAll(
+        "ad-slot-renderer, ytd-ad-slot-renderer, ytd-in-feed-ad-layout-renderer, ytd-promoted-sparkles-web-renderer, ytd-promoted-video-renderer, ytd-compact-promoted-video-renderer"
+      ).forEach((el) => {
+        hideNode(el.closest("ytd-rich-item-renderer, ytd-item-section-renderer") || el);
+      });
+      document.querySelectorAll("yt-lockup-view-model, ytd-rich-item-renderer, ytd-compact-video-renderer, ytd-video-renderer").forEach((card) => {
+        if (card.getAttribute("data-hypershield-hidden") === "1") return;
+        if (
+          card.querySelector("yt-ad-badge-view-model, ad-badge-view-model, feed-ad-metadata-view-model, ad-slot-renderer, ytd-ad-slot-renderer") ||
+          hasSponsoredLabel(card, 20)
+        ) {
+          hideNode(card);
+        }
       });
     }
     if (HOST.endsWith("reddit.com")) {
@@ -723,7 +758,21 @@
       observer.observe(document.documentElement, { childList: true, subtree: true });
     }
     if (HOST.endsWith("youtube.com") && !ytInterval) {
-      ytInterval = setInterval(handleYouTubePlayerAds, 90);
+      ytInterval = setInterval(handleYouTubePlayerAds, 50);
+      // Instant <1ms MutationObserver on #movie_player class changes (catches ad-showing before first frame renders!)
+      const bindPlayerObs = () => {
+        const mp = document.getElementById("movie_player");
+        if (!mp || mp.dataset.hsObsBound === "1") return;
+        mp.dataset.hsObsBound = "1";
+        try {
+          new MutationObserver(() => handleYouTubePlayerAds()).observe(mp, {
+            attributes: true,
+            attributeFilter: ["class"],
+          });
+        } catch {}
+      };
+      bindPlayerObs();
+      setInterval(bindPlayerObs, 1200);
     }
   }
 

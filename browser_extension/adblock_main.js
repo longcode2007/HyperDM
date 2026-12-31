@@ -36,8 +36,8 @@
   // 1. YOUTUBE 2026 NATIVE ENGINE (ZERO fetch/XHR OVERRIDES!)
   // =========================================================================
   if (HOST.endsWith("youtube.com") || HOST.endsWith("youtube-nocookie.com")) {
-    const SAFE_MODE_KEY = "__hsYtSafeNoPruneUntil";
-    const SAFE_RELOAD_KEY = "__hsYtSafeReloadedVid";
+    const SAFE_MODE_KEY = "__hsYtSafeNoPruneUntil_v398";
+    const SAFE_RELOAD_KEY = "__hsYtSafeReloadedVid_v398";
 
     function isSafeNoPruneMode() {
       try {
@@ -120,6 +120,18 @@
             if (window.ytInitialPlayerResponse) emitYouTubeCaptions(window.ytInitialPlayerResponse);
           } catch {}
         }, 1200);
+        // Zero-prototype-hook passive SSAP (Server-Side Ad) skipper
+        setInterval(() => {
+          if (isPaused()) return;
+          try {
+            const mp = document.getElementById("movie_player");
+            const st = mp?.getStatsForNerds?.();
+            if (st?.debug_info?.startsWith?.("SSAP, AD")) {
+              const prog = mp?.getProgressState?.();
+              if (prog?.duration > 0) mp.seekTo?.(prog.duration);
+            }
+          } catch {}
+        }, 350);
       });
       return;
     }
