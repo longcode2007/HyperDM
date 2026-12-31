@@ -1,9 +1,10 @@
 """
-HyperNote Desktop Sticky Note Board (PyQt6 Frameless Native Windows Widget).
-- Displays tasks, schedules, progress bars, work/break bell timer (with Reset!),
-  in-widget Time-Scheduled Task Composer, in-widget Settings (work/break minutes,
-  custom notification sounds upload, opacity), and 8 rich visual Note Templates
-  DIRECTLY on the Windows Desktop!
+HyperNote Desktop Sticky Note Board (PyQt6 Frameless Native Windows Widget — Flexible & Resizable).
+- Freely resizable (drag corner QSizeGrip or click ⤢ to toggle Compact / Medium / Wide!)
+- 3 clean non-cramped tabs:
+  1) 📝 Nhiệm vụ (Full-height scrollable task list + instant quick-add)
+  2) ➕ Thêm & Hẹn giờ (Spacious scrollable schedule & task creator: date, start/end time, quick slots, stickers, colors, notes)
+  3) ⚙️ Cài đặt & Chuông (Spacious scrollable Settings: work/break mins, 8 themes, 7 built-in + custom audio upload, opacity)
 """
 from __future__ import annotations
 
@@ -26,17 +27,19 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QScrollArea,
+    QSizeGrip,
     QSlider,
     QSpinBox,
+    QStackedWidget,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
-# 8 Rich Visual Themes for the Desktop Sticky Note Board (both dark & light paper templates!)
 THEMES: dict[str, dict[str, str]] = {
     "dark_note": {
         "name": "🌙 Midnight Gold",
-        "card_bg": "rgba(15, 23, 42, 240)",
+        "card_bg": "rgba(15, 23, 42, 242)",
         "card_border": "rgba(250, 204, 21, 0.62)",
         "title_fg": "#fef08a",
         "text_fg": "#f8fafc",
@@ -58,7 +61,7 @@ THEMES: dict[str, dict[str, str]] = {
     },
     "warm_paper": {
         "name": "📜 Giấy Post-it Vàng",
-        "card_bg": "rgba(254, 243, 199, 246)",
+        "card_bg": "rgba(254, 243, 199, 248)",
         "card_border": "rgba(217, 119, 6, 0.72)",
         "title_fg": "#78350f",
         "text_fg": "#292524",
@@ -80,7 +83,7 @@ THEMES: dict[str, dict[str, str]] = {
     },
     "sakura": {
         "name": "🌸 Sakura Pastel",
-        "card_bg": "rgba(255, 241, 242, 246)",
+        "card_bg": "rgba(255, 241, 242, 248)",
         "card_border": "rgba(244, 63, 94, 0.58)",
         "title_fg": "#9f1239",
         "text_fg": "#4c0519",
@@ -102,7 +105,7 @@ THEMES: dict[str, dict[str, str]] = {
     },
     "matcha": {
         "name": "🍵 Matcha Zen",
-        "card_bg": "rgba(236, 253, 245, 246)",
+        "card_bg": "rgba(236, 253, 245, 248)",
         "card_border": "rgba(16, 185, 129, 0.62)",
         "title_fg": "#065f46",
         "text_fg": "#064e3b",
@@ -124,7 +127,7 @@ THEMES: dict[str, dict[str, str]] = {
     },
     "cyber_neon": {
         "name": "⚡ Cyber Neon",
-        "card_bg": "rgba(18, 7, 38, 242)",
+        "card_bg": "rgba(18, 7, 38, 244)",
         "card_border": "rgba(34, 211, 238, 0.80)",
         "title_fg": "#22d3ee",
         "text_fg": "#f5f3ff",
@@ -146,7 +149,7 @@ THEMES: dict[str, dict[str, str]] = {
     },
     "ocean_glass": {
         "name": "🌊 Ocean Glass",
-        "card_bg": "rgba(8, 32, 50, 238)",
+        "card_bg": "rgba(8, 32, 50, 240)",
         "card_border": "rgba(56, 189, 248, 0.68)",
         "title_fg": "#7dd3fc",
         "text_fg": "#f0f9ff",
@@ -168,7 +171,7 @@ THEMES: dict[str, dict[str, str]] = {
     },
     "cork_board": {
         "name": "📌 Bảng Ghim Gỗ",
-        "card_bg": "rgba(59, 35, 20, 244)",
+        "card_bg": "rgba(59, 35, 20, 246)",
         "card_border": "rgba(251, 191, 36, 0.72)",
         "title_fg": "#fde68a",
         "text_fg": "#fef3c7",
@@ -190,7 +193,7 @@ THEMES: dict[str, dict[str, str]] = {
     },
     "retro_pixel": {
         "name": "🕹️ Retro Terminal",
-        "card_bg": "rgba(4, 18, 8, 244)",
+        "card_bg": "rgba(4, 18, 8, 246)",
         "card_border": "rgba(74, 222, 128, 0.78)",
         "title_fg": "#4ade80",
         "text_fg": "#dcfce7",
@@ -248,6 +251,7 @@ COLOR_DOT_HEX = [
 ]
 
 STICKERS = ["📌", "🔥", "📚", "💼", "🎯", "💡", "🎵", "☕", "🚀", "⭐"]
+SIZE_PRESETS = [(380, 560), (460, 620), (580, 660)]
 
 
 def fmt_mmss(sec: int) -> str:
@@ -267,25 +271,24 @@ class DesktopStickyNoteBoard(QWidget):
         self._last_tasks_sig = ""
         self._last_sounds_sig = ""
         self._theme_id = "dark_note"
-        self._expanded_height = 590
+        self._size_idx = 0
+        self._expanded_size = SIZE_PRESETS[0]
         self._timer_running = False
         self._selected_color = "yellow"
         self._settings_dirty = False
-        self._settings_open = False
-        self._composer_extra_open = False
-        self._last_config: dict = {}
+        self._active_tab = 0
 
         self.setWindowTitle("HyperNote — Giấy Note HyperDM")
         self._apply_window_flags(True)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.setFixedWidth(366)
-        self.setMinimumHeight(420)
-        self.resize(366, self._expanded_height)
+        self.setMinimumSize(360, 420)
+        self.setMaximumSize(820, 880)
+        self.resize(*self._expanded_size)
 
         screen = QGuiApplication.primaryScreen()
         if screen:
             avail = screen.availableGeometry()
-            x = max(avail.left() + 12, avail.right() - 386)
+            x = max(avail.left() + 12, avail.right() - self.width() - 18)
             y = max(avail.top() + 12, avail.top() + 24)
             self.move(x, y)
 
@@ -297,13 +300,13 @@ class DesktopStickyNoteBoard(QWidget):
         outer.addWidget(self.card)
 
         root = QVBoxLayout(self.card)
-        root.setContentsMargins(12, 10, 12, 10)
+        root.setContentsMargins(12, 10, 12, 8)
         root.setSpacing(7)
 
         # ---- 1. TOP DRAG HEADER BAR ----
         hdr = QHBoxLayout()
         hdr.setSpacing(4)
-        self.title_lbl = QLabel("📝 Giấy Note HyperDM")
+        self.title_lbl = QLabel("📝 Giấy Note")
         self.title_lbl.setFont(QFont("Segoe UI", 11, QFont.Weight.Bold))
         hdr.addWidget(self.title_lbl, 1)
 
@@ -315,10 +318,10 @@ class DesktopStickyNoteBoard(QWidget):
         self.btn_theme.clicked.connect(self._cycle_theme)
         hdr.addWidget(self.btn_theme)
 
-        self.btn_settings = QPushButton("⚙️")
-        self.btn_settings.setToolTip("Cài đặt thời gian, chuông, âm thanh & mẫu Note")
-        self.btn_settings.clicked.connect(self._toggle_settings_drawer)
-        hdr.addWidget(self.btn_settings)
+        self.btn_size = QPushButton("⤢")
+        self.btn_size.setToolTip("Đổi nhanh kích thước: Nhỏ / Vừa / Rộng (hoặc kéo góc dưới phải)")
+        self.btn_size.clicked.connect(self._cycle_size)
+        hdr.addWidget(self.btn_size)
 
         self.btn_pin = QPushButton("📌")
         self.btn_pin.setToolTip("Bật / Tắt luôn hiện trên cùng")
@@ -349,7 +352,7 @@ class DesktopStickyNoteBoard(QWidget):
         self.alert_lbl.hide()
         body_lay.addWidget(self.alert_lbl)
 
-        # ---- 3. TIMER STRIP (WITH RESET BUTTON!) ----
+        # ---- 3. TIMER STRIP (ALWAYS VISIBLE + RESET BUTTON) ----
         self.timer_box = QFrame()
         t_lay = QHBoxLayout(self.timer_box)
         t_lay.setContentsMargins(8, 6, 8, 6)
@@ -359,7 +362,6 @@ class DesktopStickyNoteBoard(QWidget):
         self.timer_lbl.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
         t_lay.addWidget(self.timer_lbl, 1)
 
-        self.timer_btns: list[QPushButton] = []
         self.btn_work = QPushButton("▶")
         self.btn_work.setToolTip("Bắt đầu phiên làm việc")
         self.btn_work.clicked.connect(lambda: self._send_action({"action": "timer", "cmd": "start_work"}))
@@ -369,7 +371,7 @@ class DesktopStickyNoteBoard(QWidget):
         self.btn_break.clicked.connect(lambda: self._send_action({"action": "timer", "cmd": "start_break"}))
 
         self.btn_pause = QPushButton("⏸")
-        self.btn_pause.setToolTip("Tạm dừng / Tiếp tục đồng hồ")
+        self.btn_pause.setToolTip("Tạm dừng / Tiếp tục")
         self.btn_pause.clicked.connect(self._toggle_pause_resume)
 
         self.btn_reset = QPushButton("↺")
@@ -380,103 +382,237 @@ class DesktopStickyNoteBoard(QWidget):
         self.btn_bell.setToolTip("Nghe thử chuông thông báo")
         self.btn_bell.clicked.connect(lambda: self._send_action({"action": "timer", "cmd": "test_bell"}))
 
-        for b in (self.btn_work, self.btn_break, self.btn_pause, self.btn_reset, self.btn_bell):
-            self.timer_btns.append(b)
+        self.timer_btns = [self.btn_work, self.btn_break, self.btn_pause, self.btn_reset, self.btn_bell]
+        for b in self.timer_btns:
             t_lay.addWidget(b)
         body_lay.addWidget(self.timer_box)
 
-        # ---- 4. IN-WIDGET SETTINGS DRAWER (LIKE INSIDE THE APP!) ----
-        self.settings_box = QFrame()
-        s_lay = QVBoxLayout(self.settings_box)
-        s_lay.setContentsMargins(9, 8, 9, 8)
-        s_lay.setSpacing(6)
+        # ---- 4. CLEAN 3-TAB NAVIGATION BAR (NO MORE CRAMPING OR CLIPPING!) ----
+        tab_row = QHBoxLayout()
+        tab_row.setSpacing(5)
+        self.tab_btns: list[QPushButton] = []
+        for idx, label in enumerate(["📝 Nhiệm vụ", "➕ Thêm & Hẹn giờ", "⚙️ Cài đặt"]):
+            tb = QPushButton(label)
+            tb.clicked.connect(lambda _=False, i=idx: self._switch_tab(i))
+            self.tab_btns.append(tb)
+            tab_row.addWidget(tb, 1)
+        body_lay.addLayout(tab_row)
 
-        s_hdr = QHBoxLayout()
-        self.s_title = QLabel("⚙️ Cài đặt Giấy Note & Chuông")
-        self.s_title.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
-        s_hdr.addWidget(self.s_title, 1)
-        self.btn_close_settings = QPushButton("✕")
-        self.btn_close_settings.setToolTip("Đóng cài đặt")
-        self.btn_close_settings.clicked.connect(self._toggle_settings_drawer)
-        s_hdr.addWidget(self.btn_close_settings)
-        s_lay.addLayout(s_hdr)
+        # ---- 5. STACKED FLEXIBLE PAGES (EVERY PAGE SCROLLS CLEANLY!) ----
+        self.stack = QStackedWidget()
+        body_lay.addWidget(self.stack, 1)
 
-        # Row: Work min + Break min
+        # === PAGE 0: TASK LIST + QUICK ADD ===
+        page_tasks = QWidget()
+        p0_lay = QVBoxLayout(page_tasks)
+        p0_lay.setContentsMargins(0, 0, 0, 0)
+        p0_lay.setSpacing(7)
+
+        self.scroll_tasks = QScrollArea()
+        self.scroll_tasks.setWidgetResizable(True)
+        self.scroll_tasks.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll_tasks.setStyleSheet("QScrollArea { background: transparent; } QWidget { background: transparent; }")
+        self.tasks_container = QWidget()
+        self.tasks_lay = QVBoxLayout(self.tasks_container)
+        self.tasks_lay.setContentsMargins(0, 0, 4, 0)
+        self.tasks_lay.setSpacing(6)
+        self.tasks_lay.addStretch()
+        self.scroll_tasks.setWidget(self.tasks_container)
+        p0_lay.addWidget(self.scroll_tasks, 1)
+
+        self.quick_box = QFrame()
+        q_lay = QHBoxLayout(self.quick_box)
+        q_lay.setContentsMargins(6, 6, 6, 6)
+        q_lay.setSpacing(5)
+        self.quick_inp = QLineEdit()
+        self.quick_inp.setPlaceholderText("+ Gõ nhanh nhiệm vụ rồi Enter...")
+        self.quick_inp.returnPressed.connect(self._quick_add_simple)
+        q_lay.addWidget(self.quick_inp, 1)
+
+        self.btn_goto_add = QPushButton("🕒")
+        self.btn_goto_add.setToolTip("Mở form hẹn giờ & tùy chỉnh chi tiết")
+        self.btn_goto_add.clicked.connect(self._open_detailed_add_from_quick)
+        q_lay.addWidget(self.btn_goto_add)
+
+        self.btn_quick_add = QPushButton("➕")
+        self.btn_quick_add.setToolTip("Thêm nhanh ngay")
+        self.btn_quick_add.clicked.connect(self._quick_add_simple)
+        q_lay.addWidget(self.btn_quick_add)
+        p0_lay.addWidget(self.quick_box)
+        self.stack.addWidget(page_tasks)
+
+        # === PAGE 1: SPACIOUS SCHEDULE & TASK COMPOSER (SCROLLABLE!) ===
+        scroll_add = QScrollArea()
+        scroll_add.setWidgetResizable(True)
+        scroll_add.setFrameShape(QFrame.Shape.NoFrame)
+        scroll_add.setStyleSheet("QScrollArea { background: transparent; } QWidget { background: transparent; }")
+        self.add_box = QFrame()
+        a_lay = QVBoxLayout(self.add_box)
+        a_lay.setContentsMargins(10, 10, 10, 10)
+        a_lay.setSpacing(8)
+
+        self.lbl_add_title = QLabel("Tên nhiệm vụ *")
+        self.inp_title = QLineEdit()
+        self.inp_title.setPlaceholderText("VD: Hoàn thiện báo cáo, học tiếng Anh...")
+        a_lay.addWidget(self.lbl_add_title)
+        a_lay.addWidget(self.inp_title)
+
+        # Date + Time rows (spacious, never clipped!)
+        row_dt = QHBoxLayout()
+        row_dt.setSpacing(6)
+        self.lbl_date = QLabel("Ngày:")
+        self.inp_date = QLineEdit()
+        self.inp_date.setText(datetime.date.today().isoformat())
+        self.inp_date.setPlaceholderText("YYYY-MM-DD")
+        row_dt.addWidget(self.lbl_date)
+        row_dt.addWidget(self.inp_date, 1)
+        a_lay.addLayout(row_dt)
+
         row_tm = QHBoxLayout()
         row_tm.setSpacing(6)
-        self.lbl_work_m = QLabel("Làm (p):")
+        self.lbl_from = QLabel("Từ giờ:")
+        self.inp_start = QLineEdit()
+        self.inp_start.setPlaceholderText("09:00")
+        self.inp_start.setMaxLength(5)
+        self.lbl_to = QLabel("Đến:")
+        self.inp_end = QLineEdit()
+        self.inp_end.setPlaceholderText("10:30")
+        self.inp_end.setMaxLength(5)
+        row_tm.addWidget(self.lbl_from)
+        row_tm.addWidget(self.inp_start, 1)
+        row_tm.addWidget(self.lbl_to)
+        row_tm.addWidget(self.inp_end, 1)
+        a_lay.addLayout(row_tm)
+
+        # Quick Time Presets
+        row_slots = QHBoxLayout()
+        row_slots.setSpacing(4)
+        self.quick_dur_btns: list[QPushButton] = []
+        for label, mode in [("+30p", 30), ("+1h", 60), ("+2h", 120), ("🌅 Sáng", "morning"), ("☀️ Chiều", "afternoon"), ("✕", "clear")]:
+            qb = QPushButton(label)
+            qb.clicked.connect(lambda _=False, m=mode: self._fill_quick_slot(m))
+            self.quick_dur_btns.append(qb)
+            row_slots.addWidget(qb)
+        a_lay.addLayout(row_slots)
+
+        # Sticker + Priority
+        row_meta = QHBoxLayout()
+        row_meta.setSpacing(6)
+        self.lbl_st = QLabel("Sticker:")
+        self.cb_sticker = QComboBox()
+        for st in STICKERS:
+            self.cb_sticker.addItem(st, st)
+        self.lbl_pr = QLabel("Ưu tiên:")
+        self.cb_prio = QComboBox()
+        self.cb_prio.addItem("🟡 Trung bình", "medium")
+        self.cb_prio.addItem("🔴 Cao (Gấp)", "high")
+        self.cb_prio.addItem("🟢 Nhẹ nhàng", "low")
+        row_meta.addWidget(self.lbl_st)
+        row_meta.addWidget(self.cb_sticker)
+        row_meta.addWidget(self.lbl_pr)
+        row_meta.addWidget(self.cb_prio, 1)
+        a_lay.addLayout(row_meta)
+
+        # 8 Color Dots
+        row_col = QHBoxLayout()
+        row_col.setSpacing(6)
+        self.lbl_col = QLabel("Màu thẻ:")
+        row_col.addWidget(self.lbl_col)
+        self.color_btns: dict[str, QPushButton] = {}
+        for col_id, hex_col, tip in COLOR_DOT_HEX:
+            db = QPushButton("")
+            db.setFixedSize(21, 21)
+            db.setToolTip(tip)
+            db.clicked.connect(lambda _=False, c=col_id: self._select_card_color(c))
+            self.color_btns[col_id] = db
+            row_col.addWidget(db)
+        row_col.addStretch()
+        a_lay.addLayout(row_col)
+
+        self.lbl_notes = QLabel("Ghi chú chi tiết (tùy chọn)")
+        self.inp_notes = QTextEdit()
+        self.inp_notes.setPlaceholderText("Các bước thực hiện, tài liệu cần nhớ...")
+        self.inp_notes.setFixedHeight(64)
+        a_lay.addWidget(self.lbl_notes)
+        a_lay.addWidget(self.inp_notes)
+
+        self.btn_submit_task = QPushButton("➕ Ghim nhiệm vụ vào Giấy Note")
+        self.btn_submit_task.clicked.connect(self._submit_detailed_task)
+        a_lay.addWidget(self.btn_submit_task)
+        a_lay.addStretch()
+        scroll_add.setWidget(self.add_box)
+        self.stack.addWidget(scroll_add)
+
+        # === PAGE 2: SPACIOUS SETTINGS & SOUND STUDIO (SCROLLABLE!) ===
+        scroll_cfg = QScrollArea()
+        scroll_cfg.setWidgetResizable(True)
+        scroll_cfg.setFrameShape(QFrame.Shape.NoFrame)
+        scroll_cfg.setStyleSheet("QScrollArea { background: transparent; } QWidget { background: transparent; }")
+        self.settings_box = QFrame()
+        s_lay = QVBoxLayout(self.settings_box)
+        s_lay.setContentsMargins(10, 10, 10, 10)
+        s_lay.setSpacing(8)
+
+        row_wb = QHBoxLayout()
+        row_wb.setSpacing(8)
+        self.lbl_work_m = QLabel("Làm việc (phút):")
         self.sp_work = QSpinBox()
         self.sp_work.setRange(1, 240)
         self.sp_work.setValue(45)
         self.sp_work.valueChanged.connect(self._mark_settings_dirty)
 
-        self.lbl_break_m = QLabel("Nghỉ (p):")
+        self.lbl_break_m = QLabel("Nghỉ (phút):")
         self.sp_break = QSpinBox()
         self.sp_break.setRange(1, 90)
         self.sp_break.setValue(10)
         self.sp_break.valueChanged.connect(self._mark_settings_dirty)
 
-        row_tm.addWidget(self.lbl_work_m)
-        row_tm.addWidget(self.sp_work, 1)
-        row_tm.addWidget(self.lbl_break_m)
-        row_tm.addWidget(self.sp_break, 1)
-        s_lay.addLayout(row_tm)
+        row_wb.addWidget(self.lbl_work_m)
+        row_wb.addWidget(self.sp_work, 1)
+        row_wb.addWidget(self.lbl_break_m)
+        row_wb.addWidget(self.sp_break, 1)
+        s_lay.addLayout(row_wb)
 
-        # Row: Theme Selector (8 visual templates!)
-        row_th = QHBoxLayout()
-        row_th.setSpacing(6)
-        self.lbl_theme = QLabel("Mẫu Note:")
+        self.lbl_theme = QLabel("🎨 Mẫu mã Giấy Note (8 giao diện):")
         self.cb_theme = QComboBox()
         for tid in THEME_ORDER:
             self.cb_theme.addItem(THEMES[tid]["name"], tid)
         self.cb_theme.currentIndexChanged.connect(self._on_theme_combo_changed)
-        row_th.addWidget(self.lbl_theme)
-        row_th.addWidget(self.cb_theme, 1)
-        s_lay.addLayout(row_th)
+        s_lay.addWidget(self.lbl_theme)
+        s_lay.addWidget(self.cb_theme)
 
-        # Row: Sound Selector + Test + Upload Custom Sound + Delete Custom Sound
+        self.lbl_snd = QLabel("🔔 Âm thanh thông báo (chọn sẵn hoặc thêm tùy ý):")
+        s_lay.addWidget(self.lbl_snd)
         row_snd = QHBoxLayout()
-        row_snd.setSpacing(4)
-        self.lbl_snd = QLabel("Chuông:")
+        row_snd.setSpacing(5)
         self.cb_sound = QComboBox()
         self.cb_sound.currentIndexChanged.connect(self._on_sound_combo_changed)
-
-        self.btn_snd_test = QPushButton("🔊")
-        self.btn_snd_test.setToolTip("Nghe thử âm thanh đang chọn")
+        self.btn_snd_test = QPushButton("🔊 Thử")
         self.btn_snd_test.clicked.connect(self._test_selected_sound)
-
-        self.btn_snd_add = QPushButton("📂+")
-        self.btn_snd_add.setToolTip("Thêm âm thanh thông báo tùy ý (.mp3 / .wav / .ogg / .m4a)")
-        self.btn_snd_add.clicked.connect(self._pick_custom_sound)
-
         self.btn_snd_del = QPushButton("🗑️")
         self.btn_snd_del.setToolTip("Xóa âm thanh tùy chỉnh đang chọn")
         self.btn_snd_del.clicked.connect(self._delete_selected_sound)
         self.btn_snd_del.hide()
-
-        row_snd.addWidget(self.lbl_snd)
         row_snd.addWidget(self.cb_sound, 1)
         row_snd.addWidget(self.btn_snd_test)
-        row_snd.addWidget(self.btn_snd_add)
         row_snd.addWidget(self.btn_snd_del)
         s_lay.addLayout(row_snd)
 
-        # Row: Checkboxes + Opacity Slider
-        row_chk = QHBoxLayout()
-        row_chk.setSpacing(8)
-        self.chk_bell = QCheckBox("Bật chuông")
+        self.btn_snd_add = QPushButton("📂 Thêm âm thanh tùy ý (.mp3 / .wav / .ogg / .m4a)")
+        self.btn_snd_add.clicked.connect(self._pick_custom_sound)
+        s_lay.addWidget(self.btn_snd_add)
+
+        self.chk_bell = QCheckBox("Bật chuông cảnh báo khi đến giờ làm / giờ nghỉ")
         self.chk_bell.setChecked(True)
         self.chk_bell.stateChanged.connect(self._mark_settings_dirty)
-
-        self.chk_autobreak = QCheckBox("Tự chuyển nghỉ")
+        self.chk_autobreak = QCheckBox("Hết phiên làm việc tự chuyển sang giờ nghỉ")
         self.chk_autobreak.setChecked(True)
         self.chk_autobreak.stateChanged.connect(self._mark_settings_dirty)
-        row_chk.addWidget(self.chk_bell)
-        row_chk.addWidget(self.chk_autobreak)
-        s_lay.addLayout(row_chk)
+        s_lay.addWidget(self.chk_bell)
+        s_lay.addWidget(self.chk_autobreak)
 
         row_op = QHBoxLayout()
-        row_op.setSpacing(6)
+        row_op.setSpacing(8)
         self.lbl_opacity = QLabel("Độ mờ: 94%")
         self.sl_opacity = QSlider(Qt.Orientation.Horizontal)
         self.sl_opacity.setRange(55, 100)
@@ -489,119 +625,23 @@ class DesktopStickyNoteBoard(QWidget):
         self.btn_save_cfg = QPushButton("💾 Lưu cài đặt & Đồng bộ App")
         self.btn_save_cfg.clicked.connect(self._save_settings)
         s_lay.addWidget(self.btn_save_cfg)
+        s_lay.addStretch()
+        scroll_cfg.setWidget(self.settings_box)
+        self.stack.addWidget(scroll_cfg)
 
-        self.settings_box.hide()
-        body_lay.addWidget(self.settings_box)
-
-        # ---- 5. SCROLLABLE TASK LIST ----
-        self.scroll = QScrollArea()
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.scroll.setStyleSheet("QScrollArea { background: transparent; } QWidget { background: transparent; }")
-        self.tasks_container = QWidget()
-        self.tasks_lay = QVBoxLayout(self.tasks_container)
-        self.tasks_lay.setContentsMargins(0, 0, 2, 0)
-        self.tasks_lay.setSpacing(6)
-        self.tasks_lay.addStretch()
-        self.scroll.setWidget(self.tasks_container)
-        body_lay.addWidget(self.scroll, 1)
-
-        # ---- 6. TASK COMPOSER WITH CUSTOM SCHEDULE TIME, STICKER, PRIORITY & COLOR ----
-        self.composer_box = QFrame()
-        c_lay = QVBoxLayout(self.composer_box)
-        c_lay.setContentsMargins(7, 7, 7, 7)
-        c_lay.setSpacing(6)
-
-        add_row = QHBoxLayout()
-        add_row.setSpacing(4)
-        self.quick_inp = QLineEdit()
-        self.quick_inp.setPlaceholderText("+ Thêm nhiệm vụ (bấm 🕒 để hẹn giờ)...")
-        self.quick_inp.returnPressed.connect(self._quick_add)
-        add_row.addWidget(self.quick_inp, 1)
-
-        self.btn_time_toggle = QPushButton("🕒")
-        self.btn_time_toggle.setToolTip("Tùy chỉnh thời gian, màu giấy, sticker & ưu tiên")
-        self.btn_time_toggle.clicked.connect(self._toggle_composer_extra)
-        add_row.addWidget(self.btn_time_toggle)
-
-        self.btn_add = QPushButton("➕")
-        self.btn_add.setToolTip("Thêm nhiệm vụ lên Giấy Note")
-        self.btn_add.clicked.connect(self._quick_add)
-        add_row.addWidget(self.btn_add)
-        c_lay.addLayout(add_row)
-
-        # Expandable Time & Style Controls
-        self.composer_extra = QWidget()
-        ce_lay = QVBoxLayout(self.composer_extra)
-        ce_lay.setContentsMargins(0, 2, 0, 0)
-        ce_lay.setSpacing(5)
-
-        t_row = QHBoxLayout()
-        t_row.setSpacing(4)
-        self.inp_start = QLineEdit()
-        self.inp_start.setPlaceholderText("Từ HH:MM")
-        self.inp_start.setMaxLength(5)
-        self.inp_start.setFixedWidth(68)
-
-        self.lbl_arrow = QLabel("→")
-        self.inp_end = QLineEdit()
-        self.inp_end.setPlaceholderText("Đến HH:MM")
-        self.inp_end.setMaxLength(5)
-        self.inp_end.setFixedWidth(72)
-
-        self.quick_dur_btns: list[QPushButton] = []
-        for label, mins in [("+30p", 30), ("+1h", 60), ("+2h", 120)]:
-            qb = QPushButton(label)
-            qb.setToolTip(f"Hẹn từ bây giờ đến {label} nữa")
-            qb.clicked.connect(lambda _=False, m=mins: self._fill_quick_slot(m))
-            self.quick_dur_btns.append(qb)
-
-        self.btn_clear_time = QPushButton("✕")
-        self.btn_clear_time.setToolTip("Xóa giờ hẹn")
-        self.btn_clear_time.clicked.connect(self._clear_time_slot)
-        self.quick_dur_btns.append(self.btn_clear_time)
-
-        t_row.addWidget(self.inp_start)
-        t_row.addWidget(self.lbl_arrow)
-        t_row.addWidget(self.inp_end)
-        for qb in self.quick_dur_btns:
-            t_row.addWidget(qb)
-        ce_lay.addLayout(t_row)
-
-        # Row: Sticker + Priority + 8 Color Dots
-        meta_row = QHBoxLayout()
-        meta_row.setSpacing(4)
-        self.cb_sticker = QComboBox()
-        for st in STICKERS:
-            self.cb_sticker.addItem(st, st)
-        self.cb_sticker.setFixedWidth(52)
-
-        self.cb_prio = QComboBox()
-        self.cb_prio.addItem("🟡 Vừa", "medium")
-        self.cb_prio.addItem("🔴 Gấp", "high")
-        self.cb_prio.addItem("🟢 Nhẹ", "low")
-        self.cb_prio.setFixedWidth(76)
-
-        meta_row.addWidget(self.cb_sticker)
-        meta_row.addWidget(self.cb_prio)
-        meta_row.addStretch()
-
-        self.color_btns: dict[str, QPushButton] = {}
-        for col_id, hex_col, tip in COLOR_DOT_HEX:
-            db = QPushButton("")
-            db.setFixedSize(18, 18)
-            db.setToolTip(tip)
-            db.clicked.connect(lambda _=False, c=col_id: self._select_card_color(c))
-            self.color_btns[col_id] = db
-            meta_row.addWidget(db)
-        ce_lay.addLayout(meta_row)
-
-        self.composer_extra.hide()
-        c_lay.addWidget(self.composer_extra)
-        body_lay.addWidget(self.composer_box)
+        # ---- 6. BOTTOM RESIZE HANDLE BAR (DRAG CORNER TO RESIZE FREELY!) ----
+        foot = QHBoxLayout()
+        foot.setContentsMargins(2, 0, 0, 0)
+        self.foot_hint = QLabel("💡 Kéo góc phải dưới để chỉnh cỡ Giấy Note tùy ý")
+        foot.addWidget(self.foot_hint, 1)
+        self.grip = QSizeGrip(self)
+        self.grip.setFixedSize(16, 16)
+        foot.addWidget(self.grip, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom)
+        body_lay.addLayout(foot)
 
         self._apply_theme("dark_note")
         self._refresh_color_dots()
+        self._switch_tab(0)
 
         self.poll_timer = QTimer(self)
         self.poll_timer.timeout.connect(self._poll_state)
@@ -620,6 +660,26 @@ class DesktopStickyNoteBoard(QWidget):
             self.move(pos)
             self.show()
 
+    def _switch_tab(self, idx: int) -> None:
+        self._active_tab = idx
+        self.stack.setCurrentIndex(idx)
+        self._style_tab_buttons()
+
+    def _style_tab_buttons(self) -> None:
+        th = THEMES[self._theme_id]
+        for i, tb in enumerate(self.tab_btns):
+            if i == self._active_tab:
+                tb.setStyleSheet(
+                    f"QPushButton {{ background: {th['primary_bg']}; color: {th['primary_fg']}; border: none;"
+                    f" border-radius: 8px; padding: 5px 6px; font-size: 11px; font-weight: 700; }}"
+                )
+            else:
+                tb.setStyleSheet(
+                    f"QPushButton {{ background: {th['btn_bg']}; color: {th['btn_fg']}; border: 1px solid {th['btn_border']};"
+                    f" border-radius: 8px; padding: 5px 6px; font-size: 11px; font-weight: 600; }}"
+                    f"QPushButton:hover {{ background: {th['btn_hover']}; }}"
+                )
+
     def _apply_theme(self, theme_id: str) -> None:
         if theme_id not in THEMES:
             theme_id = "dark_note"
@@ -636,65 +696,92 @@ class DesktopStickyNoteBoard(QWidget):
             f"background: {th['panel_bg']}; color: {th['accent']}; border: 1px solid {th['panel_border']};"
             f"border-radius: 9px; padding: 2px 7px; font-size: 10px; font-weight: 700;"
         )
+        self.foot_hint.setStyleSheet(f"color: {th['muted_fg']}; font-size: 9.5px; border: none;")
 
         btn_css = (
             f"QPushButton {{ background: {th['btn_bg']}; color: {th['btn_fg']}; border: 1px solid {th['btn_border']};"
-            f" border-radius: 6px; padding: 2px 6px; font-size: 11px; font-weight: 700; }}"
+            f" border-radius: 6px; padding: 3px 7px; font-size: 11px; font-weight: 700; }}"
             f"QPushButton:hover {{ background: {th['btn_hover']}; border-color: {th['accent']}; }}"
         )
         for b in (
-            self.btn_theme, self.btn_settings, self.btn_pin, self.btn_min, self.btn_close,
-            self.btn_close_settings, self.btn_snd_test, self.btn_snd_add, self.btn_snd_del,
-            self.btn_time_toggle, *self.timer_btns, *self.quick_dur_btns,
+            self.btn_theme, self.btn_size, self.btn_pin, self.btn_min, self.btn_close,
+            self.btn_goto_add, self.btn_snd_test, self.btn_snd_add, self.btn_snd_del,
+            *self.timer_btns, *self.quick_dur_btns,
         ):
             b.setStyleSheet(btn_css)
 
         primary_css = (
             f"QPushButton {{ background: {th['primary_bg']}; color: {th['primary_fg']}; border: none;"
-            f" border-radius: 8px; padding: 5px 10px; font-size: 11.5px; font-weight: 700; }}"
+            f" border-radius: 8px; padding: 6px 11px; font-size: 11.5px; font-weight: 700; }}"
             f"QPushButton:hover {{ opacity: 0.9; }}"
         )
-        self.btn_add.setStyleSheet(primary_css)
+        self.btn_quick_add.setStyleSheet(primary_css)
+        self.btn_submit_task.setStyleSheet(primary_css)
         self.btn_save_cfg.setStyleSheet(primary_css)
+        self._style_tab_buttons()
 
         panel_css = f"QFrame {{ background: {th['panel_bg']}; border: 1px solid {th['panel_border']}; border-radius: 10px; }}"
         self.timer_box.setStyleSheet(panel_css)
+        self.quick_box.setStyleSheet(panel_css)
+        self.add_box.setStyleSheet(panel_css)
         self.settings_box.setStyleSheet(panel_css)
-        self.composer_box.setStyleSheet(panel_css)
 
         self.alert_lbl.setStyleSheet(
             f"background: rgba(245, 158, 11, 0.22); color: {th['title_fg']}; border: 1px solid {th['card_border']};"
             f"border-radius: 8px; padding: 6px 8px; font-size: 11px; font-weight: 700;"
         )
 
-        lbl_css = f"color: {th['text_fg']}; font-size: 11px; border: none;"
-        for lb in (self.s_title, self.lbl_work_m, self.lbl_break_m, self.lbl_theme, self.lbl_snd, self.lbl_opacity, self.lbl_arrow):
+        lbl_css = f"color: {th['text_fg']}; font-size: 11px; font-weight: 600; border: none;"
+        for lb in (
+            self.lbl_add_title, self.lbl_date, self.lbl_from, self.lbl_to,
+            self.lbl_st, self.lbl_pr, self.lbl_col, self.lbl_notes,
+            self.lbl_work_m, self.lbl_break_m, self.lbl_theme, self.lbl_snd, self.lbl_opacity,
+        ):
             lb.setStyleSheet(lbl_css)
+
         chk_css = f"QCheckBox {{ color: {th['text_fg']}; font-size: 11px; border: none; }}"
         self.chk_bell.setStyleSheet(chk_css)
         self.chk_autobreak.setStyleSheet(chk_css)
 
         inp_css = (
-            f"QLineEdit, QSpinBox, QComboBox {{ background: {th['input_bg']}; color: {th['input_fg']};"
-            f" border: 1px solid {th['panel_border']}; border-radius: 7px; padding: 4px 7px; font-size: 11px; }}"
-            f"QLineEdit:focus, QSpinBox:focus, QComboBox:focus {{ border-color: {th['accent']}; }}"
+            f"QLineEdit, QTextEdit, QSpinBox, QComboBox {{ background: {th['input_bg']}; color: {th['input_fg']};"
+            f" border: 1px solid {th['panel_border']}; border-radius: 7px; padding: 5px 8px; font-size: 11.5px; }}"
+            f"QLineEdit:focus, QTextEdit:focus, QSpinBox:focus, QComboBox:focus {{ border-color: {th['accent']}; }}"
             f"QComboBox QAbstractItemView {{ background: {th['input_bg']}; color: {th['input_fg']}; selection-background-color: {th['primary_bg']}; }}"
         )
-        for w in (self.quick_inp, self.inp_start, self.inp_end, self.sp_work, self.sp_break, self.cb_theme, self.cb_sound, self.cb_sticker, self.cb_prio):
+        for w in (
+            self.quick_inp, self.inp_title, self.inp_date, self.inp_start, self.inp_end,
+            self.inp_notes, self.sp_work, self.sp_break, self.cb_theme, self.cb_sound,
+            self.cb_sticker, self.cb_prio,
+        ):
             w.setStyleSheet(inp_css)
 
-        self._last_tasks_sig = ""  # force task rows to re-tint cleanly for light/dark theme!
+        self._last_tasks_sig = ""
 
     def _refresh_color_dots(self) -> None:
         border_active = "#ffffff" if THEMES[self._theme_id]["is_light"] == "0" else "#111827"
         for col_id, hex_col, _ in COLOR_DOT_HEX:
             b = self.color_btns[col_id]
             brd = f"2.5px solid {border_active}" if col_id == self._selected_color else "1px solid rgba(128,128,128,0.45)"
-            b.setStyleSheet(f"QPushButton {{ background: {hex_col}; border: {brd}; border-radius: 9px; padding: 0; }}")
+            b.setStyleSheet(f"QPushButton {{ background: {hex_col}; border: {brd}; border-radius: 10px; padding: 0; }}")
 
     def _select_card_color(self, col_id: str) -> None:
         self._selected_color = col_id
         self._refresh_color_dots()
+
+    def _cycle_size(self) -> None:
+        if self._collapsed:
+            self._toggle_collapse()
+        self._size_idx = (self._size_idx + 1) % len(SIZE_PRESETS)
+        w, h = SIZE_PRESETS[self._size_idx]
+        self._expanded_size = (w, h)
+        self.resize(w, h)
+        screen = QGuiApplication.primaryScreen()
+        if screen:
+            avail = screen.availableGeometry()
+            nx = min(self.x(), avail.right() - w - 12)
+            ny = min(self.y(), avail.bottom() - h - 12)
+            self.move(max(avail.left() + 8, nx), max(avail.top() + 8, ny))
 
     def _toggle_pin(self) -> None:
         self._apply_window_flags(not self._always_on_top)
@@ -704,37 +791,44 @@ class DesktopStickyNoteBoard(QWidget):
     def _toggle_collapse(self) -> None:
         self._collapsed = not self._collapsed
         if self._collapsed:
-            self._expanded_height = self.height()
+            self._expanded_size = (self.width(), self.height())
             self.body.hide()
             self.setMinimumHeight(54)
-            self.setFixedHeight(54)
+            self.setMaximumHeight(54)
+            self.resize(self.width(), 54)
             self.btn_min.setText("➕")
         else:
             self.body.show()
-            self.setMinimumHeight(420)
-            self.setMaximumHeight(920)
-            self.resize(366, max(540, self._expanded_height))
+            self.setMinimumSize(360, 420)
+            self.setMaximumSize(820, 880)
+            self.resize(max(360, self._expanded_size[0]), max(460, self._expanded_size[1]))
             self.btn_min.setText("➖")
 
-    def _toggle_settings_drawer(self) -> None:
-        self._settings_open = not self._settings_open
-        self.settings_box.setVisible(self._settings_open)
-        if self._settings_open and self.height() < 640 and not self._collapsed:
-            self.resize(366, 650)
+    def _open_detailed_add_from_quick(self) -> None:
+        txt = self.quick_inp.text().strip()
+        if txt:
+            self.inp_title.setText(txt)
+            self.quick_inp.clear()
+        self.inp_date.setText(datetime.date.today().isoformat())
+        self._switch_tab(1)
 
-    def _toggle_composer_extra(self) -> None:
-        self._composer_extra_open = not self._composer_extra_open
-        self.composer_extra.setVisible(self._composer_extra_open)
-
-    def _fill_quick_slot(self, minutes: int) -> None:
+    def _fill_quick_slot(self, mode) -> None:
+        if mode == "clear":
+            self.inp_start.clear()
+            self.inp_end.clear()
+            return
+        if mode == "morning":
+            self.inp_start.setText("08:00")
+            self.inp_end.setText("11:30")
+            return
+        if mode == "afternoon":
+            self.inp_start.setText("13:30")
+            self.inp_end.setText("17:30")
+            return
         now = datetime.datetime.now()
-        end = now + datetime.timedelta(minutes=minutes)
+        end = now + datetime.timedelta(minutes=int(mode))
         self.inp_start.setText(now.strftime("%H:%M"))
         self.inp_end.setText(end.strftime("%H:%M"))
-
-    def _clear_time_slot(self) -> None:
-        self.inp_start.clear()
-        self.inp_end.clear()
 
     def _cycle_theme(self) -> None:
         idx = (THEME_ORDER.index(self._theme_id) + 1) % len(THEME_ORDER) if self._theme_id in THEME_ORDER else 0
@@ -802,7 +896,7 @@ class DesktopStickyNoteBoard(QWidget):
         }
         self._settings_dirty = False
         self._send_action({"action": "update_config", "config": cfg})
-        self._toggle_settings_drawer()
+        self._switch_tab(0)
 
     def _toggle_pause_resume(self) -> None:
         cmd = "pause" if self._timer_running else "resume"
@@ -819,21 +913,32 @@ class DesktopStickyNoteBoard(QWidget):
             except Exception:
                 pass
 
-    def _quick_add(self) -> None:
+    def _quick_add_simple(self) -> None:
         txt = self.quick_inp.text().strip()
         if not txt:
             return
         self.quick_inp.clear()
+        self._send_action({"action": "quick_add", "title": txt, "color": self._selected_color, "sticker": "📌"})
+
+    def _submit_detailed_task(self) -> None:
+        txt = self.inp_title.text().strip()
+        if not txt:
+            return
         payload = {
             "action": "quick_add",
             "title": txt,
+            "date": self.inp_date.text().strip()[:10] or datetime.date.today().isoformat(),
             "start_time": self.inp_start.text().strip()[:5],
             "end_time": self.inp_end.text().strip()[:5],
             "color": self._selected_color,
             "sticker": str(self.cb_sticker.currentData() or "📌"),
             "priority": str(self.cb_prio.currentData() or "medium"),
+            "notes": self.inp_notes.toPlainText().strip()[:1000],
         }
+        self.inp_title.clear()
+        self.inp_notes.clear()
         self._send_action(payload)
+        self._switch_tab(0)
 
     def _sync_sounds_combo(self, sounds_obj: dict, active_sound: str) -> None:
         sig = json.dumps([sounds_obj, active_sound], ensure_ascii=False)
@@ -861,8 +966,6 @@ class DesktopStickyNoteBoard(QWidget):
             return
 
         cfg = data.get("config") or {}
-        self._last_config = cfg
-
         if not self._settings_dirty:
             op = float(cfg.get("widget_opacity", 0.94))
             self.setWindowOpacity(op)
@@ -952,16 +1055,16 @@ class DesktopStickyNoteBoard(QWidget):
         palette = COLOR_ACCENTS_LIGHT if is_light else COLOR_ACCENTS_DARK
 
         if not tasks:
-            empty = QLabel("Chưa có nhiệm vụ nào trên giấy Note.\nGõ nhiệm vụ ở ô bên dưới (bấm 🕒 để hẹn giờ) hoặc thêm trong HyperDM!")
+            empty = QLabel("Chưa có nhiệm vụ nào trên giấy Note.\nGõ nhanh ở dưới hoặc chuyển sang tab '➕ Thêm & Hẹn giờ'!")
             empty.setWordWrap(True)
             empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            empty.setStyleSheet(f"color: {th['muted_fg']}; font-size: 11px; padding: 24px 8px;")
+            empty.setStyleSheet(f"color: {th['muted_fg']}; font-size: 11.5px; padding: 28px 10px;")
             self.tasks_lay.addWidget(empty)
             self.tasks_lay.addStretch()
             return
 
         prio_dot = {"high": "🔴", "medium": "🟡", "low": "🟢"}
-        for t in tasks[:40]:
+        for t in tasks[:50]:
             done = t.get("status") == "done"
             col_key = str(t.get("color") or "yellow")
             fg, bg, brd = palette.get(col_key, palette["yellow"])

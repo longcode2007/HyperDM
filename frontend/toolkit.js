@@ -4085,6 +4085,23 @@
   function initNotesWorkspace() {
     if (!hnInitialized) {
       hnInitialized = true;
+      // Left Studio Tabs (Add Task vs Bell & Sound Settings — prevents awkward scrolling/clipping!)
+      document.querySelectorAll(".hn-left-tabs [data-hn-ltab]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const mode = btn.dataset.hnLtab || "create";
+          document.querySelectorAll(".hn-left-tabs [data-hn-ltab]").forEach((x) => x.classList.toggle("active", x === btn));
+          $("hn-left-create")?.classList.toggle("hidden", mode !== "create");
+          $("hn-left-settings")?.classList.toggle("hidden", mode !== "settings");
+        });
+      });
+      // Full-Width Board Expand Toggle
+      $("hn-btn-expand-board")?.addEventListener("click", () => {
+        const lay = $("hn-layout");
+        if (!lay) return;
+        const expanded = lay.classList.toggle("board-expanded");
+        const b = $("hn-btn-expand-board");
+        if (b) b.textContent = expanded ? "⤡ Hiện bảng thêm" : "⤢ Toàn màn hình";
+      });
       document.querySelectorAll("#hn-color-picker .hn-cdot").forEach((dot) => {
         dot.addEventListener("click", () => {
           hnSelectedColor = dot.dataset.col || "yellow";

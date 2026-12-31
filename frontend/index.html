@@ -1902,7 +1902,7 @@
              WORKSPACE 8: HYPERNOTE — DESKTOP STICKY NOTES, SCHEDULE, BELL & UNLIMITED REPORTS
              ================================================================ -->
         <div class="tk-ws-pane hidden" id="tk-pane-notes">
-          <div style="display:flex;flex-direction:column;gap:10px;height:100%">
+          <div class="hn-page-shell">
             <!-- Top Live Work/Break Bell Timer + Desktop Sticky Widget Toggle + Stats -->
             <div class="tk-card" style="padding:11px 14px">
               <div class="hn-timer-strip">
@@ -1928,20 +1928,35 @@
               </div>
             </div>
 
-            <!-- 2-Pane Main Studio: Left Creator & Bell Settings | Right Sticky Note Board & Unlimited Reports -->
-            <div class="hn-layout">
-              <!-- LEFT RAIL: Create Task + Schedule + PC Auto-Check + Bell Config -->
-              <div style="display:flex;flex-direction:column;gap:10px">
-                <div class="tk-card">
-                  <div class="tk-card-title" style="margin:0">➕ Thêm Nhiệm vụ &amp; Phân bổ Lịch trình</div>
+            <!-- 2-Pane Flexible Studio: Left Tabbed Drawer (Add Task | Bell & Sound Settings) | Right Unclipped Sticky Board -->
+            <div class="hn-layout" id="hn-layout">
+              <!-- LEFT RAIL: Clean Tab Switcher so NOTHING overflows or clips on 1366x768 screens! -->
+              <div class="hn-left-rail" id="hn-left-rail">
+                <div class="hn-left-tabs">
+                  <button type="button" class="hn-ltab active" data-hn-ltab="create">➕ Thêm Nhiệm vụ</button>
+                  <button type="button" class="hn-ltab" data-hn-ltab="settings">🔔 Chuông &amp; Cài đặt</button>
+                </div>
+
+                <div class="tk-card" id="hn-left-create">
                   <label class="field">
                     <span>Tên nhiệm vụ / Công việc *</span>
                     <input type="text" id="hn-title" placeholder="VD: Hoàn thiện báo cáo tuần, học tiếng Anh..." />
                   </label>
-                  <div class="grid-3">
-                    <label class="field"><span>Ngày</span><input type="date" id="hn-date" /></label>
-                    <label class="field"><span>Từ giờ</span><input type="time" id="hn-start" /></label>
-                    <label class="field"><span>Đến giờ</span><input type="time" id="hn-end" /></label>
+                  <div class="grid-2">
+                    <label class="field"><span>📅 Ngày</span><input type="date" id="hn-date" /></label>
+                    <label class="field">
+                      <span>Nhóm công việc</span>
+                      <select id="hn-cat">
+                        <option value="Công việc" selected>💼 Công việc</option>
+                        <option value="Học tập">📚 Học tập</option>
+                        <option value="Dự án">🚀 Dự án</option>
+                        <option value="Cá nhân">🏠 Cá nhân</option>
+                      </select>
+                    </label>
+                  </div>
+                  <div class="grid-2">
+                    <label class="field"><span>🕒 Từ giờ</span><input type="time" id="hn-start" /></label>
+                    <label class="field"><span>🕒 Đến giờ</span><input type="time" id="hn-end" /></label>
                   </div>
                   <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center" id="hn-quick-slots">
                     <span style="font-size:10.5px;color:var(--text-muted)">Hẹn nhanh:</span>
@@ -1952,25 +1967,14 @@
                     <button type="button" class="cld-pill" data-hn-slot="afternoon">☀️ Chiều</button>
                     <button type="button" class="cld-pill" data-hn-slot="evening">🌙 Tối</button>
                   </div>
-                  <div class="grid-2">
-                    <label class="field">
-                      <span>Nhóm công việc</span>
-                      <select id="hn-cat">
-                        <option value="Công việc" selected>💼 Công việc</option>
-                        <option value="Học tập">📚 Học tập</option>
-                        <option value="Dự án">🚀 Dự án</option>
-                        <option value="Cá nhân">🏠 Cá nhân</option>
-                      </select>
-                    </label>
-                    <label class="field">
-                      <span>Độ ưu tiên</span>
-                      <select id="hn-prio">
-                        <option value="high">🔴 Cao (Gấp)</option>
-                        <option value="medium" selected>🟡 Trung bình</option>
-                        <option value="low">🟢 Nhẹ nhàng</option>
-                      </select>
-                    </label>
-                  </div>
+                  <label class="field">
+                    <span>Độ ưu tiên</span>
+                    <select id="hn-prio">
+                      <option value="high">🔴 Cao (Gấp)</option>
+                      <option value="medium" selected>🟡 Trung bình</option>
+                      <option value="low">🟢 Nhẹ nhàng</option>
+                    </select>
+                  </label>
                   <div style="display:flex;flex-direction:column;gap:6px">
                     <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
                       <span style="font-size:11.5px;color:var(--text-muted)">Màu thẻ:</span>
@@ -2028,8 +2032,8 @@
                   <button class="btn btn-primary" id="hn-btn-add" style="justify-content:center;font-weight:700">➕ Ghim vào Giấy Note &amp; Lịch trình</button>
                 </div>
 
-                <!-- Work/Break Bell & Custom Sound Studio -->
-                <div class="tk-card">
+                <!-- Work/Break Bell & Custom Sound Studio (Tab 2 — 100% unclipped!) -->
+                <div class="tk-card hidden" id="hn-left-settings">
                   <div class="tk-card-title" style="margin:0">🔔 Cài đặt Chuông, Âm thanh &amp; Nhịp Làm việc</div>
                   <div class="grid-2">
                     <label class="field"><span>Làm việc (phút)</span><input type="number" id="hn-cfg-work" min="1" max="240" value="45" /></label>
@@ -2071,12 +2075,15 @@
                     <button class="cld-pill" data-hn-f="done">✅ Đã xong</button>
                     <button class="cld-pill" data-hn-f="auto">🤖 Tự kiểm tra PC</button>
                   </div>
-                  <input type="text" id="hn-search" placeholder="🔎 Tìm nhiệm vụ hoặc nội dung báo cáo..." style="width:230px;padding:5px 9px;font-size:12px" />
+                  <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                    <input type="text" id="hn-search" placeholder="🔎 Tìm nhiệm vụ hoặc báo cáo..." style="width:210px;padding:5px 9px;font-size:12px" />
+                    <button type="button" class="btn" id="hn-btn-expand-board" style="padding:5px 9px;font-size:11.5px" title="Mở rộng bảng Note toàn chiều ngang">⤢ Toàn màn hình</button>
+                  </div>
                 </div>
 
                 <div id="hn-alerts-bar" class="hidden" style="padding:7px 11px;border-radius:9px;background:rgba(245,158,11,0.14);border:1px solid rgba(251,191,36,0.5);font-size:12px;color:#fef08a"></div>
 
-                <div id="hn-notes-grid" class="hn-notes-grid" style="flex:1;overflow:auto;max-height:570px;padding-right:2px">
+                <div id="hn-notes-grid" class="hn-notes-grid">
                   <div class="tk-queue-empty">Chưa có nhiệm vụ nào — thêm công việc ở cột bên trái hoặc bật <strong>📌 Bảng Giấy Note trên Desktop</strong> để ghi nhanh ngay trên màn hình!</div>
                 </div>
               </div>
