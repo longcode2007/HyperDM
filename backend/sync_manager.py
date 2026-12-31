@@ -116,11 +116,11 @@ class SyncManager:
             except Exception:
                 pass
 
-        # Also mirror updated files into any existing unpacked HyperDM-Extension-* folder (including Downloads\HyperDM-Extension-latest!)
+        # Also mirror updated files into any existing unpacked HyperDM-Extension-* folder (including Downloads\HyperDM-Extension-latest*)
         mirror_targets = list(BASE_DIR.glob("HyperDM-Extension-v*"))
-        dl_latest = BASE_DIR.parent / "HyperDM-Extension-latest"
-        if dl_latest.is_dir():
-            mirror_targets.append(dl_latest)
+        for dl_latest in BASE_DIR.parent.glob("HyperDM-Extension-latest*"):
+            if dl_latest.is_dir():
+                mirror_targets.append(dl_latest)
         for unpacked_dir in mirror_targets:
             if unpacked_dir.is_dir():
                 try:
