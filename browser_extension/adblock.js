@@ -472,15 +472,17 @@
     }
     if (clickedSkip) reportBlocked(1);
 
-    // 2. Turbo Zero-Error Native Ad Killer (mute + 16x speed + SABR-safe buffered end-seek!)
+    // 2. Defer <video> mute/16x/within-buffer step-jump to MAIN-world 6-signal ad crusher when active (avoids race!)
     const strictAdActive =
       player.classList.contains("ad-showing") ||
       player.classList.contains("ad-interrupting") ||
+      player.dataset.hsAdActive === "1" ||
       Boolean(player.querySelector(".ytp-ad-player-overlay-layout, .ytp-ad-text, .ytp-ad-simple-ad-badge"));
 
     const v = player.querySelector("video");
+    const mainCrusherActive = player.dataset.hsMainAdObs === "1";
     if (strictAdActive) {
-      if (v) {
+      if (v && !mainCrusherActive) {
         if (!v.muted) {
           v.dataset.hsWasUnmuted = "1";
           v.muted = true;
