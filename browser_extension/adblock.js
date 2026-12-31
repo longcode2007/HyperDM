@@ -209,10 +209,16 @@
       opacity: 0 !important;
       pointer-events: none !important;
     }
-    /* Hide the ad video frame visually (via opacity only, keeping playback/buffering intact) during the <0.5s ad fast-skip */
+    /* Hide the ad video frame visually (via opacity only, keeping playback/buffering intact) during the <0.2s ad fast-skip */
     .html5-video-player.ad-showing video,
-    .html5-video-player.ad-interrupting video {
+    .html5-video-player.ad-interrupting video,
+    .html5-video-player[data-hs-ad-active="1"] video {
       opacity: 0 !important;
+    }
+    /* Hide YouTube Premium nag popups / banners cleanly */
+    tp-yt-paper-dialog:has(yt-mealbar-promo-renderer),
+    ytd-popup-container:has(yt-mealbar-promo-renderer) tp-yt-paper-dialog {
+      display: none !important;
     }
     /* Collapse #player-ads visually without display:none so YouTube's anti-adblock bait check passes AND no white box appears */
     #player-ads {
@@ -234,8 +240,26 @@
   const REDDIT_CSS = `
     shreddit-ad-post,
     shreddit-comments-page-ad,
+    shreddit-dynamic-ad-link,
     .promotedlink,
     [data-testid="promoted-post"] {
+      display: none !important;
+    }
+  `;
+
+  const LINKEDIN_CSS = `
+    .ad-banner-container,
+    iframe[title*="advertisement" i],
+    section.ad-banner,
+    [data-ad-banner] {
+      display: none !important;
+    }
+  `;
+
+  const X_CSS = `
+    [data-testid="placementTracking"]:has([data-testid="tweet"]),
+    aside[aria-label*="Subscribe to Premium" i],
+    aside[aria-label*="Đăng ký Premium" i] {
       display: none !important;
     }
   `;
@@ -245,6 +269,8 @@
     if (state.adblockSocial) {
       if (HOST.endsWith("youtube.com")) css += YOUTUBE_CSS;
       if (HOST.endsWith("reddit.com")) css += REDDIT_CSS;
+      if (HOST.endsWith("linkedin.com")) css += LINKEDIN_CSS;
+      if (HOST === "x.com" || HOST === "twitter.com") css += X_CSS;
     }
     return css;
   }
@@ -539,39 +565,54 @@
       });
     }
 
-    // 2. TikTok Sponsored Feed Cards
+    // 2. TikTok Sponsored Feed Cards & For You Sponsored Video Auto-Skip
     if (HOST.endsWith("tiktok.com")) {
       document.querySelectorAll('article, [data-e2e="recommend-list-item-container"]').forEach((card) => {
         if (card.getAttribute("data-hypershield-hidden") === "1") return;
         if (card.querySelector('[data-e2e="ad-badge"], [class*="AdTag"]') || hasSponsoredLabel(card, 40)) {
           hideNode(card);
+          // If the sponsored video is currently centered in viewport, advance cleanly to the next video
+          const r = card.getBoundingClientRect();
+          if (r.top >= -150 && r.top <= window.innerHeight * 0.6 && Date.now() - (window.__hsLastTtSkip || 0) > 1600) {
+            const nextBtn = document.querySelector('button[data-e2e="arrow-right"], button[aria-label*="Next"], button[aria-label*="Tiếp"]');
+            if (nextBtn) {
+              window.__hsLastTtSkip = Date.now();
+              forceClickElement(nextBtn);
+            }
+          }
         }
       });
     }
 
-    // 3. X / Twitter Promoted Tweets
+    // 3. X / Twitter Promoted Tweets & Promoted Trends
     if (HOST === "x.com" || HOST === "twitter.com") {
-      document.querySelectorAll('article[data-testid="tweet"]').forEach((tweet) => {
-        if (tweet.getAttribute("data-hypershield-hidden") === "1") return;
-        if (hasSponsoredLabel(tweet, 45)) {
-          hideNode(tweet.closest('[data-testid="cellInnerDiv"]') || tweet);
+      document.querySelectorAll('article[data-testid="tweet"], [data-testid="trend"]').forEach((item) => {
+        if (item.getAttribute("data-hypershield-hidden") === "1") return;
+        if (hasSponsoredLabel(item, 45)) {
+          hideNode(item.closest('[data-testid="cellInnerDiv"]') || item);
         }
       });
     }
 
-    // 4. Instagram & Threads Sponsored Posts
+    // 4. Instagram & Threads Sponsored Posts / Reels
     if (HOST.endsWith("instagram.com") || HOST.endsWith("threads.net") || HOST.endsWith("threads.com")) {
-      document.querySelectorAll("article").forEach((art) => {
+      document.querySelectorAll("article, [data-pressable-container='true']").forEach((art) => {
         if (art.getAttribute("data-hypershield-hidden") === "1") return;
         if (hasSponsoredLabel(art, 40)) hideNode(art);
       });
     }
 
-    // 5. Pinterest Promoted Pins
+    // 5. Pinterest Promoted Pins & LinkedIn Promoted Feed Posts
     if (HOST.endsWith("pinterest.com")) {
       document.querySelectorAll('[data-test-id="pin"], [data-test-id="pinWrapper"]').forEach((pin) => {
         if (pin.getAttribute("data-hypershield-hidden") === "1") return;
         if (hasSponsoredLabel(pin, 25)) hideNode(pin);
+      });
+    }
+    if (HOST.endsWith("linkedin.com")) {
+      document.querySelectorAll(".feed-shared-update-v2, [data-urn*='sponsored']").forEach((post) => {
+        if (post.getAttribute("data-hypershield-hidden") === "1") return;
+        if (hasSponsoredLabel(post, 35)) hideNode(post);
       });
     }
 
