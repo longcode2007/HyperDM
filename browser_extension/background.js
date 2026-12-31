@@ -265,7 +265,7 @@ async function applyAdblockDnrRules(cfg) {
           action: { type: "allow" },
           condition: {
             initiatorDomains: [host],
-            resourceTypes: ["script", "image", "sub_frame", "xmlhttprequest", "media", "other", "ping"],
+            resourceTypes: ["main_frame", "script", "image", "sub_frame", "xmlhttprequest", "media", "other", "ping"],
           },
         });
       });

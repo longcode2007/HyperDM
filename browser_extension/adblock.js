@@ -75,6 +75,7 @@
     .banner-qc, .qc-float, .qc-bottom, [id*="catfish"], [class*="catfish"],
     [data-ad-slot], [data-google-query-id] > iframe[title*="Advertisement"],
     .fc-ab-root, .fc-dialog-overlay, .fc-consent-root:has(.fc-ab-dialog),
+    [id*="adblock-modal"], [class*="adblock-notice"], [class*="adblock-wall"],
     ytd-enforcement-message-view-model, tp-yt-paper-dialog:has(ytd-enforcement-message-view-model),
     [data-hypershield-hidden="1"] {
       display: none !important;
@@ -149,14 +150,21 @@
     ytd-promoted-sparkles-text-search-renderer,
     ytd-promoted-video-renderer,
     ytd-compact-promoted-video-renderer,
+    ytd-search-pyv-renderer,
     ytd-display-ad-renderer,
     ytd-companion-slot-renderer,
+    ytd-action-companion-ad-renderer,
     ytd-player-legacy-desktop-watch-ads-renderer,
     ytd-brand-video-shelf-renderer,
     ytd-brand-video-singleton-renderer,
     ytd-merch-shelf-renderer,
+    ytd-mealbar-promo-renderer,
+    yt-mealbar-promo-renderer,
+    ytd-primetime-promo-renderer,
     ytd-rich-item-renderer:has(ytd-ad-slot-renderer),
+    ytd-rich-item-renderer:has(ytd-in-feed-ad-layout-renderer),
     ytd-rich-section-renderer:has(ytd-statement-banner-renderer),
+    ytd-rich-section-renderer:has(ytd-banner-promo-renderer),
     ytd-reel-video-renderer:has(ytd-ad-slot-renderer),
     #player-ads,
     #masthead-ad,
@@ -174,6 +182,7 @@
     .ytp-ad-progress-list,
     .ytp-ad-preview-container,
     .ytp-pause-overlay,
+    .ytp-featured-product,
     .ytp-suggested-action,
     ytd-engagement-panel-section-list-renderer[target-id="engagement-panel-ads"] {
       display: none !important;
@@ -181,7 +190,12 @@
       opacity: 0 !important;
       pointer-events: none !important;
     }
-    /* Keep skip button container clickable in DOM so instant auto-skip always fires */
+    /* Instant blackout curtain during sub-second SSAI ad fast-forward so ad frames never flash */
+    .html5-video-player.ad-showing video,
+    .html5-video-player.ad-interrupting video {
+      visibility: hidden !important;
+    }
+    /* Keep skip button clickable in DOM so auto-skip fires reliably */
     .ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern {
       opacity: 0.01 !important;
       pointer-events: auto !important;
@@ -276,7 +290,18 @@
   function hasSponsoredLabel(container, maxCheck = 75) {
     // Fast direct markers used by Facebook 2025/2026 & modern social feeds
     if (HOST.endsWith("facebook.com")) {
-      if (container.querySelector('a[href*="/ads/about"], a[href*="ad_id="], a[href*="ads/library"]')) return true;
+      if (container.querySelector('a[href*="/ads/about"], a[href*="ad_id="], a[href*="ads/library"], a[href*="campaign_id="]')) return true;
+      // Resolve Facebook SVG <use href="#..."> hidden Sponsored text!
+      const uses = container.querySelectorAll("svg use");
+      const uLim = Math.min(uses.length, 14);
+      for (let i = 0; i < uLim; i++) {
+        const ref = uses[i].getAttribute("href") || uses[i].getAttribute("xlink:href") || "";
+        if (ref.startsWith("#")) {
+          const target = document.getElementById(ref.slice(1));
+          const txt = (target?.textContent || "").trim();
+          if (txt && (SPONSORED_EXACT_RE.test(txt) || SPONSORED_PREFIX_RE.test(txt))) return true;
+        }
+      }
     }
     const nodes = container.querySelectorAll("span, a, div[role='button'], p");
     const lim = Math.min(nodes.length, maxCheck);
@@ -388,24 +413,21 @@
     }
     if (clickedSkip) reportBlocked(1);
 
-    // 2. Detect ANY in-stream ad OR War-Thunder-style post-ad interstitial end-card!
-    const hasInterstitial = Boolean(
-      player.querySelector(".ytp-ad-action-interstitial, .ytp-ad-player-overlay-layout, .ytp-ad-survey-player-overlay-layout")
-    );
-    const isAdShowing =
+    // 2. STRICTLY detect real in-stream ad (NEVER seek on lingering overlay alone — prevents skipping user's real video!)
+    const strictAdActive =
       player.classList.contains("ad-showing") ||
-      player.classList.contains("ad-interrupting") ||
-      hasInterstitial;
+      player.classList.contains("ad-interrupting");
 
     const v = player.querySelector("video");
-    if (isAdShowing) {
+    if (strictAdActive) {
       if (v) {
         if (!v.muted) {
           v.dataset.hsWasUnmuted = "1";
           v.muted = true;
         }
         try {
-          if (Number.isFinite(v.duration) && v.duration > 0 && v.duration < 600) {
+          // Only jump to end if duration is finite & short ad (<=240s) so livestreams/real videos are NEVER skipped!
+          if (Number.isFinite(v.duration) && v.duration > 0.3 && v.duration <= 240) {
             v.currentTime = Math.max(v.currentTime, v.duration - 0.02);
           }
           v.playbackRate = 16;
@@ -415,26 +437,27 @@
       player.querySelectorAll(".ytp-ad-action-interstitial, .ytp-ad-action-interstitial-background-container, .ytp-ad-player-overlay-layout").forEach((n) => {
         n.style.setProperty("display", "none", "important");
       });
-      window.postMessage({ __hsRecoverYtPlayback: 1 }, "*");
-    } else if (v && v.dataset.hsWasUnmuted === "1") {
+      window.postMessage({ __hsRecoverYtPlayback: 1, inAd: true }, "*");
+    } else if (v && (v.dataset.hsWasUnmuted === "1" || v.playbackRate > 4)) {
       delete v.dataset.hsWasUnmuted;
       v.muted = false;
       if (v.playbackRate > 4) v.playbackRate = 1;
     }
 
-    // 3. Auto-skip YouTube Shorts sponsored ads
-    if (location.pathname.startsWith("/shorts/")) {
+    // 3. Auto-skip YouTube Shorts sponsored ads (with 1500ms cooldown so real Shorts are NEVER double-skipped!)
+    if (location.pathname.startsWith("/shorts/") && Date.now() - (window.__hsLastShortSkip || 0) > 1500) {
       const activeShort = document.querySelector("ytd-reel-video-renderer[is-active]");
       if (activeShort && (activeShort.querySelector("ytd-ad-slot-renderer") || hasSponsoredLabel(activeShort, 30))) {
         const nextBtn = document.querySelector("#navigation-button-down button, button[aria-label*='Next'], button[aria-label*='Tiếp theo']");
         if (nextBtn) {
+          window.__hsLastShortSkip = Date.now();
           forceClickElement(nextBtn);
           reportBlocked(1);
         }
       }
     }
 
-    // 4. Auto-dismiss YouTube anti-adblock enforcement popup & restore playback immediately
+    // 4. Auto-dismiss YouTube anti-adblock enforcement popup & restore playback cleanly
     const enf = document.querySelector("ytd-enforcement-message-view-model, tp-yt-paper-dialog:has(ytd-enforcement-message-view-model)");
     if (enf) {
       const dlg = enf.closest("tp-yt-paper-dialog") || enf;
@@ -443,7 +466,7 @@
       document.body?.style?.removeProperty("overflow");
       document.documentElement?.style?.removeProperty("overflow");
       if (v && v.paused) v.play().catch(() => {});
-      window.postMessage({ __hsRecoverYtPlayback: 1 }, "*");
+      window.postMessage({ __hsRecoverYtPlayback: 1, inAd: false }, "*");
       reportBlocked(1);
     }
   }
