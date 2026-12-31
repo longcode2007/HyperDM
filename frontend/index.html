@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>HyperDM — Trình Quản Lý Tải Xuống Siêu Tốc &amp; Chỉnh Sửa</title>
-  <link rel="stylesheet" href="/static/styles.css?v=192" />
+  <link rel="stylesheet" href="/static/styles.css?v=193" />
 </head>
 <body>
   <div class="app-shell">
@@ -132,6 +132,10 @@
         <button class="nav-item toolkit-nav-item" data-toolkit-tab="devices">
           <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12.55a11 11 0 0114.08 0"/><path d="M1.42 9a16 16 0 0121.16 0"/><path d="M8.53 16.11a6 6 0 016.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg></span>
           <span>Quản lý Thiết bị Nhà</span>
+        </button>
+        <button class="nav-item toolkit-nav-item" data-toolkit-tab="wifi">
+          <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0120 0"/><path d="M5 12.859a10 10 0 0114 0"/><path d="M8.5 16.429a5 5 0 017 0"/></svg></span>
+          <span>Tự động Kết nối Wi-Fi</span>
         </button>
       </nav>
 
@@ -280,6 +284,10 @@
               <button class="tk-seg-tab" data-tk-tab="devices">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12.55a11 11 0 0114.08 0"/><path d="M8.53 16.11a6 6 0 016.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
                 <span>Thiết bị Nhà</span>
+              </button>
+              <button class="tk-seg-tab" data-tk-tab="wifi">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0120 0"/><path d="M5 12.859a10 10 0 0114 0"/><path d="M8.5 16.429a5 5 0 017 0"/></svg>
+                <span>Auto Wi-Fi</span>
               </button>
             </div>
           </div>
@@ -2229,6 +2237,125 @@
             </div>
           </div>
         </div>
+
+        <!-- ================================================================
+             WORKSPACE 10: HYPERWIFI — SMART WI-FI AUTO-CONNECTOR & STABILITY MONITOR
+             ================================================================ -->
+        <div class="tk-ws-pane hidden" id="tk-pane-wifi">
+          <div class="hd-page-shell">
+            <!-- Top Live Wi-Fi Radar Banner -->
+            <div class="tk-card hw-hero-card" style="padding:12px 15px;flex-shrink:0">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap">
+                <div style="display:flex;align-items:center;gap:12px">
+                  <div class="hw-radar" id="hw-radar">
+                    <span class="hw-radar-ring"></span>
+                    <span class="hw-radar-core">📶</span>
+                  </div>
+                  <div style="display:flex;flex-direction:column;gap:3px">
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                      <span style="font-size:15px;font-weight:800;color:#f8fafc" id="hw-cur-ssid">Đang kiểm tra Wi-Fi...</span>
+                      <span class="tk-tag clean" id="hw-cur-sig">--%</span>
+                      <span class="tk-tag" id="hw-cur-inet">🌐 Đang đo Internet...</span>
+                      <span class="tk-tag" id="hw-monitor-badge">⏸️ Theo dõi nền: Tắt</span>
+                    </div>
+                    <div id="hw-cur-meta" style="font-size:11.8px;color:#94a3b8">Card Wi-Fi: -- • Băng tần: -- • Tốc độ: -- • Quét gần nhất: --</div>
+                  </div>
+                </div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+                  <button class="btn btn-primary" id="hw-btn-monitor-toggle">🤖 Bật Tự động Kết nối nền</button>
+                  <button class="btn" id="hw-btn-scan">📡 Quét Wi-Fi</button>
+                  <button class="btn btn-accent-soft" id="hw-btn-auto-now">⚡ Chuyển mạng tối ưu</button>
+                  <button class="btn" id="hw-btn-dryrun">🧪 Chạy thử</button>
+                  <button class="btn" id="hw-btn-disconnect" title="Ngắt Wi-Fi hiện tại & làm mới DNS">🔌 Ngắt</button>
+                </div>
+              </div>
+              <div id="hw-action-banner" class="hidden" style="margin-top:8px;padding:7px 11px;border-radius:9px;background:rgba(14,165,233,0.14);border:1px solid rgba(56,189,248,0.45);font-size:12px;color:#e0f2fe"></div>
+            </div>
+
+            <!-- 2-Pane Smooth Independent-Scroll Studio -->
+            <div class="hd-layout">
+              <!-- LEFT RAIL: Auto-Connect Rules & Live Activity Log -->
+              <div class="hd-left-rail">
+                <div class="hn-left-tabs">
+                  <button type="button" class="hn-ltab active" data-hw-ltab="rules">⚙️ Quy tắc Tự động</button>
+                  <button type="button" class="hn-ltab" data-hw-ltab="logs">📜 Nhật ký Wi-Fi</button>
+                </div>
+
+                <div class="tk-card" id="hw-left-rules">
+                  <div class="tk-card-title" style="margin:0">⚙️ Cấu hình Tự động Chuyển &amp; Ổn định Wi-Fi</div>
+                  <label class="tk-switch">
+                    <input type="checkbox" id="hw-cfg-monitor" />
+                    <span class="tk-switch-track"></span>
+                    <span class="tk-switch-text"><strong>🤖 Tự động theo dõi &amp; chuyển Wi-Fi chạy nền</strong></span>
+                  </label>
+                  <label class="tk-switch">
+                    <input type="checkbox" id="hw-cfg-inet" checked />
+                    <span class="tk-switch-track"></span>
+                    <span class="tk-switch-text"><strong>🌐 Tự chuyển mạng khi mất Internet</strong> (dù sóng Wi-Fi vẫn còn)</span>
+                  </label>
+                  <label class="tk-switch">
+                    <input type="checkbox" id="hw-cfg-open" />
+                    <span class="tk-switch-track"></span>
+                    <span class="tk-switch-text"><strong>🔓 Cho phép Wi-Fi công cộng không mật khẩu (Open)</strong> nếu không có mạng đã lưu</span>
+                  </label>
+                  <div class="grid-2">
+                    <label class="field">
+                      <span>Tín hiệu tối thiểu (%)</span>
+                      <input type="number" id="hw-cfg-minsig" min="5" max="95" value="25" />
+                    </label>
+                    <label class="field">
+                      <span>Chuyển khi sóng yếu &lt; (%)</span>
+                      <input type="number" id="hw-cfg-swbelow" min="10" max="90" value="35" />
+                    </label>
+                  </div>
+                  <div class="grid-2">
+                    <label class="field">
+                      <span>Mạnh hơn tối thiểu (%)</span>
+                      <input type="number" id="hw-cfg-margin" min="5" max="60" value="15" />
+                    </label>
+                    <label class="field">
+                      <span>Chu kỳ quét lại (giây)</span>
+                      <input type="number" id="hw-cfg-interval" min="5" max="300" value="15" />
+                    </label>
+                  </div>
+                  <div style="font-size:11.5px;color:#94a3b8;line-height:1.5;background:rgba(7,11,20,0.62);padding:8px 10px;border-radius:8px;border:1px solid rgba(148,163,184,0.2)">
+                    <div><strong style="color:#facc15">⭐ Ưu tiên:</strong> <span id="hw-pref-summary">Chưa chọn (bấm ⭐ ở danh sách bên phải)</span></div>
+                    <div style="margin-top:3px"><strong style="color:#f87171">🚫 Loại trừ:</strong> <span id="hw-excl-summary">Không có</span></div>
+                  </div>
+                  <button class="btn btn-primary" id="hw-cfg-save" style="justify-content:center;font-weight:700">💾 Lưu cấu hình Auto Wi-Fi</button>
+                  <div class="tk-hint" style="font-size:11px">🛡️ Lưu ý: Công cụ chỉ kết nối hợp pháp tới mạng đã lưu, mạng bạn tự nhập mật khẩu hoặc Wi-Fi công cộng mở (Open).</div>
+                </div>
+
+                <div class="tk-card hidden" id="hw-left-logs" style="flex:1">
+                  <div class="tk-card-head">
+                    <span class="tk-card-title">📜 Nhật ký quét &amp; chuyển Wi-Fi</span>
+                    <button class="btn-link" id="hw-btn-clear-logs">Xóa nhật ký</button>
+                  </div>
+                  <div id="hw-logs-list" style="display:flex;flex-direction:column;gap:6px">
+                    <div class="tk-queue-empty">Chưa có nhật ký hoạt động nào.</div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- RIGHT STAGE: Live Surrounding Wi-Fi Networks Cards -->
+              <div class="tk-card hd-right-stage">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;flex-shrink:0">
+                  <div class="cld-cat-tabs" id="hw-filters">
+                    <button class="cld-pill active" data-hw-f="all">Tất cả (<span id="hw-cnt-all">0</span>)</button>
+                    <button class="cld-pill" data-hw-f="saved">💾 Đã lưu (<span id="hw-cnt-saved">0</span>)</button>
+                    <button class="cld-pill" data-hw-f="open">🔓 Công cộng Open (<span id="hw-cnt-open">0</span>)</button>
+                    <button class="cld-pill" data-hw-f="prefer">⭐ Ưu tiên</button>
+                  </div>
+                  <input type="text" id="hw-search" placeholder="🔎 Tìm tên Wi-Fi (SSID)..." style="width:220px;padding:5px 9px;font-size:12px" />
+                </div>
+
+                <div id="hw-networks-list" class="hd-devices-list">
+                  <div class="tk-queue-empty">Đang quét các mạng Wi-Fi xung quanh...</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
       </section>
 
       <!-- Status Bar -->
@@ -2876,6 +3003,6 @@
 
   <div class="toast-container" id="toasts"></div>
   <script src="/static/app.js?v=310"></script>
-  <script src="/static/toolkit.js?v=312"></script>
+  <script src="/static/toolkit.js?v=313"></script>
 </body>
 </html>

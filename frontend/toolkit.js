@@ -205,7 +205,7 @@
     document.querySelectorAll(".toolkit-nav-item").forEach((b) => {
       b.classList.toggle("active", b.dataset.toolkitTab === tab);
     });
-    ["remove-ai", "qr", "compress", "guard", "translate", "shortener", "cleaner", "notes", "devices"].forEach((t) => {
+    ["remove-ai", "qr", "compress", "guard", "translate", "shortener", "cleaner", "notes", "devices", "wifi"].forEach((t) => {
       $(`tk-pane-${t}`)?.classList.toggle("hidden", t !== tab);
     });
     if (tab === "qr") {
@@ -229,6 +229,9 @@
     }
     if (tab === "devices") {
       initDevicesWorkspace();
+    }
+    if (tab === "wifi") {
+      initWifiWorkspace();
     }
   }
 
@@ -4703,6 +4706,346 @@
       }, 4000);
     }
     refreshDevicesState(false);
+  }
+
+  // =========================================================================
+  // WORKSPACE 10: HYPERWIFI — SMART WI-FI AUTO-CONNECTOR & STABILITY MONITOR
+  // =========================================================================
+  let hwInitialized = false;
+  let hwState = null;
+  let hwFilter = "all";
+  let hwOpenPwSsid = "";
+  let hwPollId = null;
+
+  function renderSignalBars(sig) {
+    const n = Number(sig) || 0;
+    const cls = n >= 70 ? "sig-high" : n >= 40 ? "sig-mid" : "sig-low";
+    const lvl = n >= 75 ? 4 : n >= 50 ? 3 : n >= 25 ? 2 : n > 0 ? 1 : 0;
+    return `<span class="hw-sig-bars ${cls}" title="Tín hiệu ${n}%">${[1, 2, 3, 4].map((i) => `<span class="${i <= lvl ? "on" : ""}"></span>`).join("")}</span>`;
+  }
+
+  function showWifiBanner(msg) {
+    const el = $("hw-action-banner");
+    if (!el) return;
+    if (!msg) { el.classList.add("hidden"); return; }
+    el.textContent = msg;
+    el.classList.remove("hidden");
+  }
+
+  function renderWifiState(data, isPoll = false) {
+    if (!data) return;
+    hwState = data;
+    const st = data.status || {};
+    const cfg = data.config || {};
+    const nets = data.networks || [];
+
+    const radar = $("hw-radar");
+    if (radar) radar.classList.toggle("is-offline", !st.connected);
+    if ($("hw-cur-ssid")) $("hw-cur-ssid").textContent = st.connected ? `📶 ${st.ssid}` : "⚠️ Chưa kết nối Wi-Fi";
+    if ($("hw-cur-sig")) {
+      const sig = Number(st.signal) || 0;
+      $("hw-cur-sig").textContent = st.connected ? `${sig}% sóng` : "0%";
+      $("hw-cur-sig").className = sig >= 60 ? "tk-tag clean" : sig >= 35 ? "tk-tag warn" : "tk-tag ai";
+    }
+    if ($("hw-cur-inet")) {
+      if (!st.connected) { $("hw-cur-inet").textContent = "○ Ngoại tuyến"; $("hw-cur-inet").className = "tk-tag"; }
+      else if (data.internet_ok === true) { $("hw-cur-inet").textContent = "🌐 Internet OK"; $("hw-cur-inet").className = "tk-tag clean"; }
+      else if (data.internet_ok === false) { $("hw-cur-inet").textContent = "⚠️ Mất Internet"; $("hw-cur-inet").className = "tk-tag ai"; }
+      else { $("hw-cur-inet").textContent = "🌐 Chưa đo"; $("hw-cur-inet").className = "tk-tag"; }
+    }
+    if ($("hw-monitor-badge")) {
+      $("hw-monitor-badge").textContent = cfg.auto_monitor ? `🤖 Theo dõi nền: BẬT (${cfg.interval_sec || 15}s)` : "⏸️ Theo dõi nền: Tắt";
+      $("hw-monitor-badge").className = cfg.auto_monitor ? "tk-tag clean" : "tk-tag";
+    }
+    if ($("hw-btn-monitor-toggle")) {
+      $("hw-btn-monitor-toggle").textContent = cfg.auto_monitor ? "⏸️ Tắt Tự động Kết nối nền" : "🤖 Bật Tự động Kết nối nền";
+      $("hw-btn-monitor-toggle").className = cfg.auto_monitor ? "btn" : "btn btn-primary";
+    }
+    if ($("hw-cur-meta")) {
+      $("hw-cur-meta").textContent = `Card: ${st.interface || "Wi-Fi"} • Băng tần: ${st.band || "--"} • Tốc độ: ${st.rx_mbps ? st.rx_mbps + " Mbps" : "--"} • Quét lúc: ${data.last_scan_at || "--"}`;
+    }
+
+    if ($("hw-cnt-all")) $("hw-cnt-all").textContent = String(nets.length);
+    if ($("hw-cnt-saved")) $("hw-cnt-saved").textContent = String(nets.filter((n) => n.is_saved).length);
+    if ($("hw-cnt-open")) $("hw-cnt-open").textContent = String(nets.filter((n) => n.is_open).length);
+
+    if ($("hw-pref-summary")) $("hw-pref-summary").textContent = (cfg.prefer || []).length ? cfg.prefer.join(" → ") : "Chưa chọn (bấm ⭐ ở danh sách bên phải)";
+    if ($("hw-excl-summary")) $("hw-excl-summary").textContent = (cfg.exclude || []).length ? cfg.exclude.join(", ") : "Không có";
+
+    if (!isPoll) {
+      if ($("hw-cfg-monitor")) $("hw-cfg-monitor").checked = !!cfg.auto_monitor;
+      if ($("hw-cfg-inet")) $("hw-cfg-inet").checked = cfg.check_internet !== false;
+      if ($("hw-cfg-open")) $("hw-cfg-open").checked = !!cfg.allow_open;
+      if ($("hw-cfg-minsig")) $("hw-cfg-minsig").value = cfg.min_signal ?? 25;
+      if ($("hw-cfg-swbelow")) $("hw-cfg-swbelow").value = cfg.switch_below ?? 35;
+      if ($("hw-cfg-margin")) $("hw-cfg-margin").value = cfg.switch_margin ?? 15;
+      if ($("hw-cfg-interval")) $("hw-cfg-interval").value = cfg.interval_sec ?? 15;
+    }
+
+    const logBox = $("hw-logs-list");
+    if (logBox) {
+      const logs = data.logs || [];
+      logBox.innerHTML = logs.length
+        ? logs.map((l) => `<div class="hd-ev-item"><strong style="color:#38bdf8">[${esc(l.time)}]</strong> ${esc(l.message)}</div>`).join("")
+        : `<div class="tk-queue-empty">Chưa có nhật ký hoạt động nào.</div>`;
+    }
+
+    const ae = document.activeElement;
+    if (isPoll && ae && ae.closest("#hw-networks-list") && ae.tagName === "INPUT") return;
+    renderWifiNetworks();
+  }
+
+  function renderWifiNetworks() {
+    const box = $("hw-networks-list");
+    if (!box || !hwState) return;
+    const q = ($("hw-search")?.value || "").trim().toLowerCase();
+    const nets = (hwState.networks || []).filter((n) => {
+      if (hwFilter === "saved" && !n.is_saved) return false;
+      if (hwFilter === "open" && !n.is_open) return false;
+      if (hwFilter === "prefer" && !(n.prefer_rank > 0)) return false;
+      if (q && !n.ssid.toLowerCase().includes(q)) return false;
+      return true;
+    });
+
+    if (!nets.length) {
+      box.innerHTML = `<div class="tk-queue-empty">Không tìm thấy mạng Wi-Fi nào khớp bộ lọc — bấm <strong>📡 Quét Wi-Fi</strong> để làm mới!</div>`;
+      return;
+    }
+
+    box.innerHTML = nets
+      .map((n) => {
+        const sig = Number(n.signal) || 0;
+        const barCol = sig >= 70 ? "#34d399" : sig >= 40 ? "#fbbf24" : "#f87171";
+        const pwOpen = hwOpenPwSsid === n.ssid;
+        return `
+          <div class="hw-net-card ${n.is_current ? "is-current" : ""} ${n.is_excluded ? "is-excluded" : ""}">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+              <div style="display:flex;align-items:center;gap:9px;min-width:0;flex:1">
+                ${renderSignalBars(sig)}
+                <div style="min-width:0;flex:1">
+                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                    <strong style="font-size:13.5px;color:#f8fafc">${esc(n.ssid)}</strong>
+                    ${n.is_current ? `<span class="tk-tag clean" style="font-size:10px">★ ĐANG DÙNG</span>` : ""}
+                    ${n.prefer_rank > 0 ? `<span class="tk-tag warn" style="font-size:10px">⭐ Ưu tiên #${n.prefer_rank}</span>` : ""}
+                    ${n.is_excluded ? `<span class="tk-tag ai" style="font-size:10px">🚫 Đã loại trừ</span>` : ""}
+                  </div>
+                  <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:3px;font-size:11px;color:#94a3b8">
+                    <span class="tk-tag ${n.is_saved ? "clean" : n.is_open ? "warn" : ""}" style="font-size:10px;padding:1px 6px">${n.is_saved ? "💾 Đã lưu" : n.is_open ? "🔓 Open (Không MK)" : "🔒 Cần mật khẩu"}</span>
+                    <span class="tk-tag" style="font-size:10px;padding:1px 6px">${esc(n.authentication || "?")} / ${esc(n.encryption || "?")}</span>
+                    ${n.band ? `<span class="tk-tag" style="font-size:10px;padding:1px 6px">${esc(n.band)}</span>` : ""}
+                    ${n.bssid_count > 1 ? `<span class="tk-tag" style="font-size:10px;padding:1px 6px">${n.bssid_count} điểm phát</span>` : ""}
+                  </div>
+                </div>
+              </div>
+              <strong style="font-size:14px;color:${barCol};font-variant-numeric:tabular-nums">${sig}%</strong>
+            </div>
+            <div class="hw-sig-track"><div class="hw-sig-fill" style="width:${sig}%;background:${barCol}"></div></div>
+            <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">
+              ${!n.is_current ? `<button class="btn ${n.is_saved || n.is_open ? "btn-primary" : ""}" data-hw-conn="${esc(n.ssid)}" data-hw-needpw="${n.is_saved || n.is_open ? "0" : "1"}" style="padding:4px 10px;font-size:11.3px">${n.is_saved || n.is_open ? "🔌 Kết nối ngay" : "🔑 Nhập MK kết nối"}</button>` : `<span style="font-size:11px;color:#34d399;font-weight:700">✅ Đang kết nối mạng này</span>`}
+              <button class="btn" data-hw-pref="${esc(n.ssid)}" style="padding:4px 8px;font-size:11px">${n.prefer_rank > 0 ? "★ Bỏ ưu tiên" : "⭐ Ưu tiên"}</button>
+              <button class="btn" data-hw-excl="${esc(n.ssid)}" style="padding:4px 8px;font-size:11px">${n.is_excluded ? "↩️ Bỏ loại trừ" : "🚫 Loại trừ"}</button>
+              ${n.is_saved ? `<button class="btn" data-hw-forget="${esc(n.ssid)}" style="padding:4px 8px;font-size:11px;color:#f87171" title="Xóa profile Wi-Fi khỏi Windows">🗑️ Quên</button>` : ""}
+            </div>
+            ${pwOpen ? `
+              <div style="display:flex;gap:6px;align-items:center;padding-top:4px;border-top:1px dashed rgba(148,163,184,0.25)">
+                <input type="password" data-hw-pwinp="${esc(n.ssid)}" placeholder="Nhập mật khẩu hợp lệ của mạng '${esc(n.ssid)}'..." style="flex:1;padding:6px 9px;font-size:12px" />
+                <button class="btn btn-primary" data-hw-pwgo="${esc(n.ssid)}" style="padding:6px 12px;font-size:11.5px">Kết nối</button>
+                <button class="btn" data-hw-pwcancel="1" style="padding:6px 8px;font-size:11.5px">Hủy</button>
+              </div>` : ""}
+          </div>`;
+      })
+      .join("");
+
+    box.querySelectorAll("[data-hw-conn]").forEach((b) => {
+      b.addEventListener("click", async () => {
+        const ssid = b.dataset.hwConn;
+        if (b.dataset.hwNeedpw === "1") {
+          hwOpenPwSsid = hwOpenPwSsid === ssid ? "" : ssid;
+          renderWifiNetworks();
+          return;
+        }
+        b.disabled = true;
+        showWifiBanner(`⏳ Đang kết nối tới Wi-Fi "${ssid}"...`);
+        const r = await fetch("/api/wifi/connect", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ssid }),
+        });
+        const d = await r.json();
+        b.disabled = false;
+        showWifiBanner(d.message || "");
+        if (d.state) renderWifiState(d.state, false);
+        tkToast(d.message || "Hoàn tất", d.ok ? "success" : "error");
+      });
+    });
+    box.querySelectorAll("[data-hw-pwgo]").forEach((b) => {
+      b.addEventListener("click", async () => {
+        const ssid = b.dataset.hwPwgo;
+        const pw = box.querySelector(`[data-hw-pwinp="${CSS.escape(ssid)}"]`)?.value || "";
+        if (!pw) return tkToast("Hãy nhập mật khẩu Wi-Fi!", "error");
+        b.disabled = true;
+        showWifiBanner(`⏳ Đang tạo profile & kết nối tới "${ssid}"...`);
+        const r = await fetch("/api/wifi/connect", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ssid, password: pw }),
+        });
+        const d = await r.json();
+        b.disabled = false;
+        hwOpenPwSsid = "";
+        showWifiBanner(d.message || "");
+        if (d.state) renderWifiState(d.state, false);
+        tkToast(d.message || "Hoàn tất", d.ok ? "success" : "error");
+      });
+    });
+    box.querySelectorAll("[data-hw-pwcancel]").forEach((b) => {
+      b.addEventListener("click", () => { hwOpenPwSsid = ""; renderWifiNetworks(); });
+    });
+    box.querySelectorAll("[data-hw-pref]").forEach((b) => {
+      b.addEventListener("click", async () => {
+        const r = await fetch("/api/wifi/list-toggle", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ list: "prefer", ssid: b.dataset.hwPref }),
+        });
+        if (r.ok) renderWifiState(await r.json(), false);
+      });
+    });
+    box.querySelectorAll("[data-hw-excl]").forEach((b) => {
+      b.addEventListener("click", async () => {
+        const r = await fetch("/api/wifi/list-toggle", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ list: "exclude", ssid: b.dataset.hwExcl }),
+        });
+        if (r.ok) renderWifiState(await r.json(), false);
+      });
+    });
+    box.querySelectorAll("[data-hw-forget]").forEach((b) => {
+      b.addEventListener("click", async () => {
+        const ssid = b.dataset.hwForget;
+        if (!confirm(`Xóa profile Wi-Fi "${ssid}" khỏi Windows?`)) return;
+        const r = await fetch("/api/wifi/forget", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ssid }),
+        });
+        if (r.ok) { renderWifiState(await r.json(), false); tkToast(`🗑️ Đã quên mạng "${ssid}".`, "info"); }
+      });
+    });
+  }
+
+  async function refreshWifiState(isPoll = false) {
+    try {
+      const r = await fetch("/api/wifi/state");
+      if (r.ok) renderWifiState(await r.json(), isPoll);
+    } catch {}
+  }
+
+  function initWifiWorkspace() {
+    if (!hwInitialized) {
+      hwInitialized = true;
+      document.querySelectorAll("#tk-pane-wifi [data-hw-ltab]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const m = btn.dataset.hwLtab || "rules";
+          document.querySelectorAll("#tk-pane-wifi [data-hw-ltab]").forEach((x) => x.classList.toggle("active", x === btn));
+          $("hw-left-rules")?.classList.toggle("hidden", m !== "rules");
+          $("hw-left-logs")?.classList.toggle("hidden", m !== "logs");
+        });
+      });
+      document.querySelectorAll("#hw-filters [data-hw-f]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          hwFilter = btn.dataset.hwF || "all";
+          document.querySelectorAll("#hw-filters [data-hw-f]").forEach((x) => x.classList.toggle("active", x === btn));
+          renderWifiNetworks();
+        });
+      });
+      $("hw-search")?.addEventListener("input", renderWifiNetworks);
+
+      $("hw-btn-scan")?.addEventListener("click", async () => {
+        const b = $("hw-btn-scan");
+        if (b) b.disabled = true;
+        showWifiBanner("📡 Đang quét các mạng Wi-Fi xung quanh & kiểm tra Internet...");
+        try {
+          const r = await fetch("/api/wifi/scan", { method: "POST", headers: { "Content-Type": "application/json" }, body: '{"check_internet":true}' });
+          if (r.ok) {
+            const d = await r.json();
+            renderWifiState(d, false);
+            showWifiBanner(`✅ Đã quét xong: phát hiện ${(d.networks || []).length} mạng Wi-Fi xung quanh!`);
+          }
+        } finally { if (b) b.disabled = false; }
+      });
+
+      $("hw-btn-monitor-toggle")?.addEventListener("click", async () => {
+        const want = !(hwState?.config?.auto_monitor);
+        const r = await fetch("/api/wifi/config", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ auto_monitor: want }),
+        });
+        if (r.ok) {
+          renderWifiState(await r.json(), false);
+          tkToast(want ? "🤖 Đã BẬT Tự động theo dõi & chuyển Wi-Fi chạy nền!" : "⏸️ Đã TẮT theo dõi nền.", "success");
+        }
+      });
+
+      $("hw-btn-auto-now")?.addEventListener("click", async () => {
+        const b = $("hw-btn-auto-now");
+        if (b) b.disabled = true;
+        showWifiBanner("⚡ Đang chọn mạng Wi-Fi tốt nhất theo quy tắc...");
+        try {
+          const r = await fetch("/api/wifi/auto-cycle", { method: "POST", headers: { "Content-Type": "application/json" }, body: '{"dry_run":false,"force_best":true}' });
+          const d = await r.json();
+          if (d.state) renderWifiState(d.state, false);
+          showWifiBanner(d.message || "");
+          tkToast(d.message || "Hoàn tất!", d.ok ? "success" : "info");
+        } finally { if (b) b.disabled = false; }
+      });
+
+      $("hw-btn-dryrun")?.addEventListener("click", async () => {
+        const r = await fetch("/api/wifi/auto-cycle", { method: "POST", headers: { "Content-Type": "application/json" }, body: '{"dry_run":true,"force_best":true}' });
+        const d = await r.json();
+        if (d.state) renderWifiState(d.state, false);
+        showWifiBanner(d.message || "");
+        tkToast(d.message || "Đã chạy thử!", "info");
+      });
+
+      $("hw-btn-disconnect")?.addEventListener("click", async () => {
+        if (!confirm("Ngắt kết nối Wi-Fi hiện tại và làm mới bộ đệm DNS?")) return;
+        const r = await fetch("/api/wifi/disconnect", { method: "POST", headers: { "Content-Type": "application/json" }, body: '{"flush_dns":true}' });
+        if (r.ok) { renderWifiState(await r.json(), false); showWifiBanner("🔌 Đã ngắt Wi-Fi hiện tại & flush DNS."); }
+      });
+
+      $("hw-cfg-save")?.addEventListener("click", async () => {
+        const r = await fetch("/api/wifi/config", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            auto_monitor: !!$("hw-cfg-monitor")?.checked,
+            check_internet: !!$("hw-cfg-inet")?.checked,
+            allow_open: !!$("hw-cfg-open")?.checked,
+            min_signal: Number($("hw-cfg-minsig")?.value || 25),
+            switch_below: Number($("hw-cfg-swbelow")?.value || 35),
+            switch_margin: Number($("hw-cfg-margin")?.value || 15),
+            interval_sec: Number($("hw-cfg-interval")?.value || 15),
+          }),
+        });
+        if (r.ok) { renderWifiState(await r.json(), false); tkToast("💾 Đã lưu cấu hình Auto Wi-Fi!", "success"); }
+      });
+
+      $("hw-btn-clear-logs")?.addEventListener("click", async () => {
+        const r = await fetch("/api/wifi/logs/clear", { method: "POST" });
+        if (r.ok) renderWifiState(await r.json(), false);
+      });
+
+      hwPollId = setInterval(() => {
+        if (tk.open && tk.activeTab === "wifi") refreshWifiState(true);
+      }, 5000);
+    }
+    fetch("/api/wifi/scan", { method: "POST", headers: { "Content-Type": "application/json" }, body: '{"check_internet":true}' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (d) renderWifiState(d, false); })
+      .catch(() => refreshWifiState(false));
   }
 
   // Init default QR fields

@@ -1671,8 +1671,91 @@ body.low-spec-mode *, body.low-spec-mode *::before, body.low-spec-mode *::after 
 #tk-pane-devices ::-webkit-scrollbar { width: 8px; height: 8px; }
 #tk-pane-devices ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.42); border-radius: 999px; }
 @media (max-width: 960px) {
-  #tk-pane-devices { overflow-y: auto; }
+  #tk-pane-devices, #tk-pane-wifi { overflow-y: auto; }
   .hd-page-shell { height: auto; overflow: visible; padding-bottom: 24px; }
   .hd-layout { grid-template-columns: 1fr; overflow: visible; flex: none; }
   .hd-left-rail, .hd-right-stage, .hd-devices-list { max-height: none; overflow: visible; }
+}
+
+/* =========================================================================
+   HYPERWIFI — LIVE WI-FI AUTO-CONNECTOR RADAR & SIGNAL BARS
+   ========================================================================= */
+#tk-pane-wifi { overflow: hidden; }
+#tk-pane-wifi ::-webkit-scrollbar { width: 8px; height: 8px; }
+#tk-pane-wifi ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.42); border-radius: 999px; }
+.hw-hero-card {
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.14), rgba(15, 23, 42, 0.92));
+  border-color: rgba(56, 189, 248, 0.42);
+}
+.hw-radar {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: rgba(14, 165, 233, 0.18);
+  border: 1.5px solid rgba(56, 189, 248, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.hw-radar-core { font-size: 20px; position: relative; z-index: 2; }
+.hw-radar-ring {
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  border: 2px solid rgba(56, 189, 248, 0.55);
+  animation: hwPulse 2.2s ease-out infinite;
+}
+.hw-radar.is-offline { background: rgba(239, 68, 68, 0.15); border-color: rgba(248, 113, 113, 0.5); }
+.hw-radar.is-offline .hw-radar-ring { animation: none; opacity: 0; }
+@keyframes hwPulse {
+  0% { transform: scale(0.92); opacity: 0.75; }
+  100% { transform: scale(1.42); opacity: 0; }
+}
+.hw-net-card {
+  border-radius: 11px;
+  padding: 10px 12px;
+  background: rgba(15, 23, 42, 0.74);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color 0.14s, background 0.14s;
+}
+.hw-net-card:hover { border-color: rgba(56, 189, 248, 0.52); }
+.hw-net-card.is-current {
+  border-color: rgba(52, 211, 153, 0.72);
+  background: rgba(16, 185, 129, 0.09);
+}
+.hw-net-card.is-excluded { opacity: 0.58; }
+.hw-sig-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2.5px;
+  height: 18px;
+  padding: 0 2px;
+}
+.hw-sig-bars span {
+  width: 4px;
+  border-radius: 2px;
+  background: rgba(148, 163, 184, 0.25);
+}
+.hw-sig-bars span:nth-child(1) { height: 5px; }
+.hw-sig-bars span:nth-child(2) { height: 9px; }
+.hw-sig-bars span:nth-child(3) { height: 13px; }
+.hw-sig-bars span:nth-child(4) { height: 18px; }
+.hw-sig-bars.sig-high span.on { background: #34d399; }
+.hw-sig-bars.sig-mid span.on { background: #fbbf24; }
+.hw-sig-bars.sig-low span.on { background: #f87171; }
+.hw-sig-track {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.18);
+  overflow: hidden;
+}
+.hw-sig-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.25s ease;
 }

@@ -33,6 +33,7 @@ from .manager import DownloadManager
 from .privacy_guard import INTRUDER_DIR, OWNER_VOICE_WAV_FILE, PrivacyGuardManager
 from .home_devices import HomeDevicesManager
 from .sticky_notes import StickyNotesManager
+from .wifi_autoconnect import WifiAutoConnectorManager
 from .sync_manager import SyncManager
 from .system_cleaner import SystemCleanerManager
 from .translator import (
@@ -125,6 +126,7 @@ home_devices = HomeDevicesManager(
     on_remote_download=_handle_remote_device_download,
     get_notes_tasks=lambda: sticky_notes.get_state().get("tasks", []),
 )
+wifi_autoconnect = WifiAutoConnectorManager()
 ws_clients: Set[WebSocket] = set()
 _loop: asyncio.AbstractEventLoop | None = None
 _watch_task: asyncio.Task | None = None
@@ -172,6 +174,7 @@ async def _on_startup() -> None:
     await system_cleaner.start_scheduler()
     await sticky_notes.start_monitor()
     await home_devices.start_monitor()
+    await wifi_autoconnect.start_monitor()
 
 
 @app.on_event("shutdown")
@@ -184,6 +187,7 @@ async def _on_shutdown() -> None:
     await system_cleaner.stop_scheduler()
     await sticky_notes.stop_monitor()
     await home_devices.stop_monitor()
+    await wifi_autoconnect.stop_monitor()
 
 
 @app.get("/api/health")
@@ -1188,6 +1192,78 @@ async def devices_hub_qr():
 @app.post("/api/devices/events/clear")
 async def devices_clear_events():
     return home_devices.clear_events()
+
+
+# --- HyperWiFi: Smart Legitimate Wi-Fi Auto-Connector & Stability Monitor ---
+@app.get("/api/wifi/state")
+async def wifi_get_state():
+    return wifi_autoconnect.get_state()
+
+
+@app.post("/api/wifi/scan")
+async def wifi_scan(payload: dict = Body(default_factory=dict)):
+    check_inet = bool(payload.get("check_internet", True))
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(None, wifi_autoconnect.scan_sync, check_inet)
+
+
+@app.post("/api/wifi/auto-cycle")
+async def wifi_auto_cycle(payload: dict = Body(default_factory=dict)):
+    dry_run = bool(payload.get("dry_run", False))
+    force_best = bool(payload.get("force_best", False))
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(None, wifi_autoconnect.run_auto_cycle_sync, dry_run, force_best)
+
+
+@app.post("/api/wifi/connect")
+async def wifi_connect(payload: dict = Body(...)):
+    loop = asyncio.get_running_loop()
+    try:
+        return await loop.run_in_executor(
+            None,
+            wifi_autoconnect.connect_ssid_sync,
+            str(payload.get("ssid") or ""),
+            str(payload.get("password") or ""),
+            bool(payload.get("dry_run", False)),
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/wifi/disconnect")
+async def wifi_disconnect(payload: dict = Body(default_factory=dict)):
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(None, wifi_autoconnect.disconnect_sync, bool(payload.get("flush_dns", True)))
+
+
+@app.post("/api/wifi/forget")
+async def wifi_forget(payload: dict = Body(...)):
+    loop = asyncio.get_running_loop()
+    try:
+        return await loop.run_in_executor(None, wifi_autoconnect.forget_profile_sync, str(payload.get("ssid") or ""))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/wifi/list-toggle")
+async def wifi_list_toggle(payload: dict = Body(...)):
+    try:
+        return wifi_autoconnect.toggle_list_item(str(payload.get("list") or ""), str(payload.get("ssid") or ""))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.put("/api/wifi/config")
+async def wifi_update_config(payload: dict = Body(...)):
+    try:
+        return wifi_autoconnect.update_config(payload)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/wifi/logs/clear")
+async def wifi_clear_logs():
+    return wifi_autoconnect.clear_logs()
 
 
 # --- HyperDM URL Shortener Pro API (UTM + Custom Alias + Seeding Batch + QR + CSV) ---
