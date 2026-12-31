@@ -190,66 +190,11 @@
       opacity: 0 !important;
       pointer-events: none !important;
     }
-    /* Instant blackout curtain during ad mute/skip so ad frames never flash */
-    .html5-video-player.ad-showing video,
-    .html5-video-player.ad-interrupting video {
-      visibility: hidden !important;
-    }
-    /* Keep skip button clickable in DOM so auto-skip fires reliably */
+    /* Keep skip button clickable in DOM so instant auto-skip fires reliably */
     .ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern {
       opacity: 0.01 !important;
       pointer-events: auto !important;
     }
-    /* HyperShield Clean No-Cookie Player Overlay & Toggle Pill */
-    #hs-clean-yt-wrap {
-      position: absolute !important;
-      inset: 0 !important;
-      z-index: 9999 !important;
-      background: #000 !important;
-      display: flex !important;
-      flex-direction: column !important;
-    }
-    #hs-clean-yt-wrap iframe {
-      width: 100% !important;
-      height: 100% !important;
-      border: 0 !important;
-      flex: 1 !important;
-    }
-    #hs-clean-yt-bar {
-      position: absolute !important;
-      top: 10px !important;
-      right: 12px !important;
-      z-index: 10002 !important;
-      display: flex !important;
-      gap: 6px !important;
-      align-items: center !important;
-      opacity: 0.35;
-      transition: opacity 0.18s ease !important;
-    }
-    #hs-clean-yt-bar:hover { opacity: 1 !important; }
-    .hs-yt-pill-btn {
-      background: rgba(15, 23, 42, 0.88) !important;
-      color: #f8fafc !important;
-      border: 1px solid rgba(56, 189, 248, 0.65) !important;
-      border-radius: 999px !important;
-      padding: 5px 11px !important;
-      font-family: "Segoe UI", system-ui, sans-serif !important;
-      font-size: 11.5px !important;
-      font-weight: 700 !important;
-      cursor: pointer !important;
-      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45) !important;
-    }
-    .hs-yt-pill-btn:hover { background: #0284c7 !important; color: #fff !important; }
-    #hs-yt-clean-trigger {
-      position: absolute !important;
-      top: 10px !important;
-      left: 12px !important;
-      z-index: 60 !important;
-      opacity: 0.28;
-      transition: opacity 0.18s ease !important;
-    }
-    .html5-video-player:hover #hs-yt-clean-trigger,
-    #hs-yt-clean-trigger:hover { opacity: 0.98 !important; }
   `;
 
   const REDDIT_CSS = `
@@ -431,126 +376,12 @@
     }
   }
 
-  let hsCleanVideoId = "";
-  let hsErrorSeenSince = 0;
-
-  function getYouTubeWatchVideoId() {
-    if (location.pathname !== "/watch") return "";
-    return (new URLSearchParams(location.search).get("v") || "").trim();
-  }
-
-  function removeCleanYouTubePlayer() {
-    hsCleanVideoId = "";
-    const old = document.getElementById("hs-clean-yt-wrap");
-    if (old) old.remove();
-  }
-
-  function mountCleanYouTubePlayer(reason = "manual") {
-    const vid = getYouTubeWatchVideoId();
-    if (!vid) return;
-    const hostPlayer = document.getElementById("movie_player") || document.querySelector(".html5-video-player");
-    if (!hostPlayer) return;
-
-    // Pause original player silently so audio never doubles
-    let startSec = 0;
-    try {
-      const origV = hostPlayer.querySelector("video");
-      if (origV) {
-        if (Number.isFinite(origV.currentTime) && origV.currentTime > 2 && !hostPlayer.classList.contains("ad-showing")) {
-          startSec = Math.floor(origV.currentTime);
-        }
-        origV.pause();
-        origV.muted = true;
-      }
-    } catch {}
-
-    removeCleanYouTubePlayer();
-    hsCleanVideoId = vid;
-
-    const wrap = document.createElement("div");
-    wrap.id = "hs-clean-yt-wrap";
-    const startParam = startSec > 0 ? `&start=${startSec}` : "";
-    const originParam = `&origin=${encodeURIComponent(location.origin)}`;
-    const embedUrl = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(vid)}?autoplay=1&rel=0&modestbranding=1&enablejsapi=1${originParam}${startParam}`;
-
-    wrap.innerHTML = `
-      <div id="hs-clean-yt-bar">
-        <span class="hs-yt-pill-btn" style="cursor:default;border-color:rgba(52,211,153,0.7);color:#6ee7b7">
-          ${reason === "error" ? "🛡️ Đã tự phục hồi lỗi YouTube — Chế độ Sạch Không QC" : "⚡ Chế độ Sạch Không QC (No-Cookie)"}
-        </span>
-        <button type="button" class="hs-yt-pill-btn" id="hs-clean-yt-back">↩️ Trình phát gốc</button>
-      </div>
-      <iframe src="${embedUrl}" referrerpolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen" allowfullscreen></iframe>
-    `;
-    wrap.querySelector("#hs-clean-yt-back")?.addEventListener("click", () => {
-      removeCleanYouTubePlayer();
-      const origV = hostPlayer.querySelector("video");
-      if (origV) {
-        origV.muted = false;
-        origV.play().catch(() => {});
-      }
-    });
-    hostPlayer.appendChild(wrap);
-    reportBlocked(1);
-  }
-
-  function ensureCleanPlayerTrigger(player) {
-    const vid = getYouTubeWatchVideoId();
-    if (!vid) {
-      document.getElementById("hs-yt-clean-trigger")?.remove();
-      removeCleanYouTubePlayer();
-      return;
-    }
-    if (hsCleanVideoId && hsCleanVideoId !== vid) {
-      removeCleanYouTubePlayer();
-    }
-    if (!document.getElementById("hs-yt-clean-trigger") && !document.getElementById("hs-clean-yt-wrap")) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.id = "hs-yt-clean-trigger";
-      btn.className = "hs-yt-pill-btn";
-      btn.textContent = "⚡ Xem sạch không QC";
-      btn.title = "Chuyển sang trình phát YouTube No-Cookie sạch 100% không quảng cáo & không dính lỗi phát lại";
-      btn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        mountCleanYouTubePlayer("manual");
-      });
-      player.appendChild(btn);
-    }
-  }
-
   function handleYouTubePlayerAds() {
     if (!isActive || !state.adblockSocial || !HOST.endsWith("youtube.com")) return;
     const player = document.querySelector(".html5-video-player");
     if (!player) return;
 
-    ensureCleanPlayerTrigger(player);
-
-    // If Clean No-Cookie Player is currently mounted, keep original video paused silently
-    if (document.getElementById("hs-clean-yt-wrap")) {
-      const origV = player.querySelector(":scope > .html5-video-container video");
-      if (origV && !origV.paused) {
-        origV.pause();
-        origV.muted = true;
-      }
-      return;
-    }
-
-    // 0. Auto-recover immediately if YouTube displays "Đã xảy ra lỗi. Vui lòng thử lại sau." (Error 282054944)!
-    const errScreen = document.querySelector(".ytp-error, yt-playability-error-supported-renderers .yt-player-error-message-renderer");
-    const errVisible = Boolean(errScreen && errScreen.offsetWidth > 0 && errScreen.offsetHeight > 0);
-    if (errVisible && getYouTubeWatchVideoId()) {
-      if (!hsErrorSeenSince) hsErrorSeenSince = Date.now();
-      else if (Date.now() - hsErrorSeenSince > 900) {
-        hsErrorSeenSince = 0;
-        mountCleanYouTubePlayer("error");
-        return;
-      }
-    } else {
-      hsErrorSeenSince = 0;
-    }
-
-    // 1. Immediately click ANY YouTube skip/dismiss ad button as soon as available
+    // 1. Click ANY visible YouTube skip/dismiss ad button immediately
     const skipSelectors = [
       ".ytp-skip-ad-button",
       ".ytp-ad-skip-button",
@@ -579,7 +410,7 @@
     }
     if (clickedSkip) reportBlocked(1);
 
-    // 2. SABR-SAFE Ad Neutralizer: Mute + native 2x speed ONLY (NEVER seek currentTime or 16x — zero Error 282054944!)
+    // 2. Seamless, SABR-safe Native Ad Fallback (only if an SSAI ad slips past JSON pruning!)
     const strictAdActive =
       player.classList.contains("ad-showing") ||
       player.classList.contains("ad-interrupting");
@@ -592,9 +423,23 @@
           v.muted = true;
         }
         try {
-          if (v.readyState >= 2 && v.playbackRate < 2) {
-            v.dataset.hsSavedRate = String(v.playbackRate || 1);
-            v.playbackRate = 2;
+          if (v.readyState >= 2) {
+            if (!v.dataset.hsSavedRate) v.dataset.hsSavedRate = String(v.playbackRate || 1);
+            if (v.playbackRate < 8) v.playbackRate = 8;
+            // Only seek to end when the ad end is ALREADY buffered in memory (zero SABR buffer-underrun error!)
+            if (
+              v.readyState >= 3 &&
+              Number.isFinite(v.duration) &&
+              v.duration > 0.5 &&
+              v.duration <= 180 &&
+              v.buffered &&
+              v.buffered.length > 0 &&
+              v.buffered.end(v.buffered.length - 1) >= v.duration - 0.5 &&
+              v.currentTime < v.duration - 0.15
+            ) {
+              v.currentTime = v.duration - 0.1;
+            }
+            if (v.paused) v.play().catch(() => {});
           }
         } catch {}
       }
@@ -613,7 +458,7 @@
       }
     }
 
-    // 3. Auto-skip YouTube Shorts sponsored ads (with 1500ms cooldown so real Shorts are NEVER double-skipped!)
+    // 3. Auto-skip YouTube Shorts sponsored ads (with 1500ms cooldown so real Shorts are never double-skipped)
     if (location.pathname.startsWith("/shorts/") && Date.now() - (window.__hsLastShortSkip || 0) > 1500) {
       const activeShort = document.querySelector("ytd-reel-video-renderer[is-active]");
       if (activeShort && (activeShort.querySelector("ytd-ad-slot-renderer") || hasSponsoredLabel(activeShort, 30))) {
@@ -626,7 +471,7 @@
       }
     }
 
-    // 4. Auto-dismiss YouTube anti-adblock enforcement popup & recover cleanly
+    // 4. Auto-dismiss YouTube anti-adblock enforcement popup & resume cleanly
     const enf = document.querySelector("ytd-enforcement-message-view-model, tp-yt-paper-dialog:has(ytd-enforcement-message-view-model)");
     if (enf) {
       const dlg = enf.closest("tp-yt-paper-dialog") || enf;

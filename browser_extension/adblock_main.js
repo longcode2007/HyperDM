@@ -1,11 +1,12 @@
 /**
- * HyperShield MAIN-World Root AdBlocker v3.9.2
- * - On YouTube: 100% ZERO-TAMPER / READ-ONLY mode! Never mutates ytInitialPlayerResponse, JSON.parse,
- *   fetch, Response, or XHR on youtube.com (completely eliminates YouTube Error 282054944 / SABR crashes!).
- *   Passively bridges captionTracks & /api/timedtext to HyperTranslate while adblock.js handles
- *   SABR-safe ad muting/skipping, cosmetic cleanup & 1-click Clean No-Cookie Player recovery!
- * - On all other websites: Full Anti-Popunder, Click-Hijack Blocker & Anti-Adblock Script Defuser
- *   (Funding Choices, Admiral, BlockAdBlock, FuckAdBlock, canRunAds) with OAuth/Payment safety allowlist.
+ * HyperShield MAIN-World Root AdBlocker v3.9.4 (Clean Native YouTube In-Place Pruner + Anti-Popunder + Caption Bridge)
+ * Runs at document_start in MAIN world BEFORE site scripts execute:
+ * 1) Clean Native YouTube Ad Pruner (zero extra buttons, zero embed iframes, zero fetch/XHR tampering!):
+ *    - Surgical in-place pruning of `adPlacements` / `playerAds` / `adSlots` on genuine `playerResponse` objects
+ *      and feed/sidebar `adSlotRenderer` cards in `ytInitialData` — leaves `streamingData`, `adBreakParams`,
+ *      `playbackTracking`, `videoDetails`, `fetch`, `XHR` and `Response.prototype.text` 100% untouched!
+ * 2) Passive YouTube CaptionTracks & /api/timedtext Bridge for HyperTranslate.
+ * 3) Global Anti-Popunder, Click-Hijack Blocker & Anti-Adblock Script Defuser on non-YouTube sites.
  */
 (() => {
   if (window.__hyperShieldMainInjected) return;
@@ -22,8 +23,44 @@
   const AUTH_ALLOW_RE =
     /(?:accounts\.google\.com|appleid\.apple\.com|login\.microsoftonline\.com|github\.com\/login|facebook\.com\/.*oauth|zalo\.me\/.*auth|paypal\.com\/checkout|vnpayment|momo\.vn|zalopay|stripe\.com\/pay|checkout\.)/i;
 
-  // 1. On YouTube: STRICTLY READ-ONLY Caption Bridge ONLY (zero mutation of YouTube globals/fetch/JSON!)
-  if (HOST.endsWith("youtube.com") || HOST.endsWith("youtube-nocookie.com")) {
+  // 1. Clean Native YouTube In-Place Pruner + Passive Caption Bridge
+  if (HOST.endsWith("youtube.com")) {
+    const FEED_AD_MARKERS = [
+      "adSlotRenderer",
+      "inFeedAdLayoutRenderer",
+      "promotedSparklesWebRenderer",
+      "promotedSparklesTextSearchRenderer",
+      "brandVideoSingletonRenderer",
+      "brandVideoShelfRenderer",
+      "bannerPromoRenderer",
+      "statementBannerRenderer",
+      "reelAdRenderer",
+      "shortsAdRenderer",
+      "displayAdRenderer",
+      "compactPromotedVideoRenderer",
+      "promotedVideoRenderer",
+      "searchPyvRenderer",
+    ];
+    const FEED_WALK_KEYS = new Set([
+      "contents",
+      "onResponseReceivedEndpoints",
+      "onResponseReceivedActions",
+      "twoColumnWatchNextResults",
+      "twoColumnBrowseResultsRenderer",
+      "secondaryResults",
+      "results",
+      "tabs",
+      "tabRenderer",
+      "content",
+      "richGridRenderer",
+      "sectionListRenderer",
+      "itemSectionRenderer",
+      "appendContinuationItemsAction",
+      "reloadContinuationItemsCommand",
+      "continuationItems",
+      "entries",
+    ]);
+
     let lastEmittedCapKey = "";
 
     function emitYouTubeCaptions(obj) {
@@ -48,6 +85,90 @@
           window.postMessage({ __htrYtCaptions: { videoId: vid, title, tracks: cleanTracks } }, "*");
         }
       } catch {}
+    }
+
+    function prunePlayerResponse(pr) {
+      if (!pr || typeof pr !== "object") return 0;
+      if (!("videoDetails" in pr) && !("playabilityStatus" in pr) && !("streamingData" in pr)) return 0;
+      let n = 0;
+      if (Array.isArray(pr.adPlacements) && pr.adPlacements.length > 0) {
+        n += pr.adPlacements.length;
+        pr.adPlacements = [];
+      }
+      if (Array.isArray(pr.playerAds) && pr.playerAds.length > 0) {
+        n += pr.playerAds.length;
+        pr.playerAds = [];
+      }
+      if (Array.isArray(pr.adSlots) && pr.adSlots.length > 0) {
+        n += pr.adSlots.length;
+        pr.adSlots = [];
+      }
+      if (pr.auxiliaryUi?.messageRenderers?.bkaEnforcementMessageViewModel) {
+        delete pr.auxiliaryUi.messageRenderers.bkaEnforcementMessageViewModel;
+        n++;
+      }
+      return n;
+    }
+
+    function isFeedAd(it) {
+      if (!it || typeof it !== "object") return false;
+      for (const mk of FEED_AD_MARKERS) {
+        if (mk in it) return true;
+      }
+      const rc = it.richItemRenderer?.content;
+      if (rc && typeof rc === "object") {
+        for (const mk of FEED_AD_MARKERS) {
+          if (mk in rc) return true;
+        }
+      }
+      return false;
+    }
+
+    function pruneFeedAds(obj, depth = 0, seen = null) {
+      if (!obj || typeof obj !== "object" || depth > 10) return 0;
+      const visited = seen || new WeakSet();
+      if (visited.has(obj)) return 0;
+      visited.add(obj);
+
+      let n = 0;
+      if (Array.isArray(obj)) {
+        for (let i = obj.length - 1; i >= 0; i--) {
+          const it = obj[i];
+          if (isFeedAd(it)) {
+            obj.splice(i, 1);
+            n++;
+          } else if (it && typeof it === "object") {
+            n += pruneFeedAds(it, depth + 1, visited);
+          }
+        }
+        return n;
+      }
+      if (obj.playerResponse && typeof obj.playerResponse === "object") {
+        n += prunePlayerResponse(obj.playerResponse);
+      }
+      for (const k of Object.keys(obj)) {
+        if (FEED_WALK_KEYS.has(k) && obj[k] && typeof obj[k] === "object") {
+          n += pruneFeedAds(obj[k], depth + 1, visited);
+        }
+      }
+      return n;
+    }
+
+    function cleanYouTubeObj(obj) {
+      if (!obj || typeof obj !== "object") return obj;
+      emitYouTubeCaptions(obj);
+      if (isPaused()) return obj;
+      try {
+        let stripped = prunePlayerResponse(obj);
+        if (obj.playerResponse && typeof obj.playerResponse === "object") {
+          stripped += prunePlayerResponse(obj.playerResponse);
+        }
+        if ("contents" in obj || "onResponseReceivedEndpoints" in obj || "onResponseReceivedActions" in obj) {
+          stripped += pruneFeedAds(obj, 0, null);
+        }
+        if (stripped > 0) window.postMessage({ __hsBlocked: stripped }, "*");
+      } catch {}
+      return obj;
     }
 
     function emitInterceptedTimedText(urlStr, jsonData) {
@@ -91,7 +212,66 @@
       }
     });
 
-    // Passive read-only listener strictly for /api/timedtext subtitles (NEVER alters YouTube requests/responses!)
+    // In-place property hooks (no fetch/XHR replacement!)
+    let _ytInitResp = window.ytInitialPlayerResponse;
+    if (_ytInitResp) cleanYouTubeObj(_ytInitResp);
+    try {
+      Object.defineProperty(window, "ytInitialPlayerResponse", {
+        configurable: true,
+        get() { return _ytInitResp; },
+        set(val) { _ytInitResp = cleanYouTubeObj(val); },
+      });
+    } catch {}
+
+    let _ytInitData = window.ytInitialData;
+    if (_ytInitData) cleanYouTubeObj(_ytInitData);
+    try {
+      Object.defineProperty(window, "ytInitialData", {
+        configurable: true,
+        get() { return _ytInitData; },
+        set(val) { _ytInitData = cleanYouTubeObj(val); },
+      });
+    } catch {}
+
+    const origParse = JSON.parse;
+    JSON.parse = function (text) {
+      const res = origParse.apply(this, arguments);
+      if (
+        res &&
+        typeof res === "object" &&
+        typeof text === "string" &&
+        (text.includes('"adPlacements"') ||
+          text.includes('"playerAds"') ||
+          text.includes('"adSlots"') ||
+          text.includes('"adSlotRenderer"') ||
+          text.includes('"inFeedAdLayoutRenderer"') ||
+          text.includes('"captionTracks"'))
+      ) {
+        return cleanYouTubeObj(res);
+      }
+      return res;
+    };
+
+    const origRespJson = Response.prototype.json;
+    Response.prototype.json = async function () {
+      const data = await origRespJson.apply(this, arguments);
+      if (
+        data &&
+        typeof data === "object" &&
+        ("adPlacements" in data ||
+          "playerAds" in data ||
+          "adSlots" in data ||
+          "playerResponse" in data ||
+          "captions" in data ||
+          "contents" in data ||
+          "onResponseReceivedEndpoints" in data)
+      ) {
+        return cleanYouTubeObj(data);
+      }
+      return data;
+    };
+
+    // 100% PASSIVE fetch & XHR strictly for /api/timedtext subtitles (NEVER alters YouTube requests/responses!)
     const origFetch = window.fetch;
     window.fetch = function (input) {
       const p = origFetch.apply(this, arguments);
@@ -116,7 +296,7 @@
         this.addEventListener("load", () => {
           try {
             if (this.responseText && this.responseText.trim().startsWith("{")) {
-              emitInterceptedTimedText(capUrl, JSON.parse(this.responseText));
+              emitInterceptedTimedText(capUrl, origParse(this.responseText));
             }
           } catch {}
         });

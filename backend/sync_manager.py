@@ -18,7 +18,7 @@ BACKEND_DIR = BASE_DIR / "backend"
 FRONTEND_DIR = BASE_DIR / "frontend"
 
 
-def _hash_directory(directory: Path, ignore_dirs: tuple[str, ...] = ("__pycache__", ".git")) -> str:
+def _hash_directory(directory: Path, ignore_dirs: tuple[str, ...] = ("__pycache__", ".git", "_metadata")) -> str:
     if not directory.exists():
         return "missing"
     h = hashlib.sha256()
@@ -90,7 +90,7 @@ class SyncManager:
         tmp_zip = out_dir / f".HyperDM-Extension-v{version}.zip.tmp"
         with zipfile.ZipFile(tmp_zip, "w", zipfile.ZIP_DEFLATED) as zf:
             for p in sorted(EXT_DIR.rglob("*")):
-                if p.is_file() and "__pycache__" not in p.parts:
+                if p.is_file() and "__pycache__" not in p.parts and "_metadata" not in p.parts:
                     zf.write(p, p.relative_to(EXT_DIR))
         tmp_zip.replace(target_zip)
 
@@ -116,12 +116,16 @@ class SyncManager:
             except Exception:
                 pass
 
-        # Also mirror updated files into any existing unpacked HyperDM-Extension-v* folder so Chrome/Edge auto-reloads cleanly
-        for unpacked_dir in BASE_DIR.glob("HyperDM-Extension-v*"):
+        # Also mirror updated files into any existing unpacked HyperDM-Extension-* folder (including Downloads\HyperDM-Extension-latest!)
+        mirror_targets = list(BASE_DIR.glob("HyperDM-Extension-v*"))
+        dl_latest = BASE_DIR.parent / "HyperDM-Extension-latest"
+        if dl_latest.is_dir():
+            mirror_targets.append(dl_latest)
+        for unpacked_dir in mirror_targets:
             if unpacked_dir.is_dir():
                 try:
                     for p in EXT_DIR.rglob("*"):
-                        if p.is_file() and "__pycache__" not in p.parts:
+                        if p.is_file() and "__pycache__" not in p.parts and "_metadata" not in p.parts:
                             dst = unpacked_dir / p.relative_to(EXT_DIR)
                             dst.parent.mkdir(parents=True, exist_ok=True)
                             shutil.copy2(p, dst)
