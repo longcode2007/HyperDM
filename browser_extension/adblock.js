@@ -189,6 +189,16 @@
       opacity: 0 !important;
       pointer-events: none !important;
     }
+    /* Collapse #player-ads visually without display:none so YouTube's anti-adblock bait check passes AND no white box appears */
+    #player-ads {
+      background: transparent !important;
+      min-height: 0 !important;
+      max-height: 0 !important;
+      overflow: hidden !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      border: 0 !important;
+    }
     /* Keep skip button clickable in DOM so instant auto-skip fires reliably */
     .ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern {
       opacity: 0.01 !important;
@@ -415,6 +425,7 @@
       player.classList.contains("ad-interrupting");
 
     const v = player.querySelector("video");
+    const isSafeNative = document.documentElement?.dataset?.hsYtMode === "safe-native";
     if (strictAdActive) {
       if (v) {
         if (!v.muted) {
@@ -424,19 +435,24 @@
         try {
           if (v.readyState >= 2) {
             if (!v.dataset.hsSavedRate) v.dataset.hsSavedRate = String(v.playbackRate || 1);
-            if (v.playbackRate < 8) v.playbackRate = 8;
-            // Only seek to end when the ad end is ALREADY buffered in memory (zero SABR buffer-underrun error!)
-            if (
-              v.readyState >= 3 &&
-              Number.isFinite(v.duration) &&
-              v.duration > 0.5 &&
-              v.duration <= 180 &&
-              v.buffered &&
-              v.buffered.length > 0 &&
-              v.buffered.end(v.buffered.length - 1) >= v.duration - 0.5 &&
-              v.currentTime < v.duration - 0.15
-            ) {
-              v.currentTime = v.duration - 0.1;
+            if (isSafeNative) {
+              // Ultra-safe native mode: only native 2x speed + mute + auto-click Skip (zero SABR seek risk!)
+              if (v.playbackRate < 2) v.playbackRate = 2;
+            } else {
+              if (v.playbackRate < 8) v.playbackRate = 8;
+              // Only seek to end when the ad end is ALREADY buffered in memory (zero SABR buffer-underrun error!)
+              if (
+                v.readyState >= 3 &&
+                Number.isFinite(v.duration) &&
+                v.duration > 0.5 &&
+                v.duration <= 180 &&
+                v.buffered &&
+                v.buffered.length > 0 &&
+                v.buffered.end(v.buffered.length - 1) >= v.duration - 0.5 &&
+                v.currentTime < v.duration - 0.15
+              ) {
+                v.currentTime = v.duration - 0.1;
+              }
             }
             if (v.paused) v.play().catch(() => {});
           }

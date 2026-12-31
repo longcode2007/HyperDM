@@ -41,9 +41,15 @@
 
     function isSafeNoPruneMode() {
       try {
-        const until = parseInt(sessionStorage.getItem(SAFE_MODE_KEY) || "0", 10);
+        const until = Math.max(
+          parseInt(sessionStorage.getItem(SAFE_MODE_KEY) || "0", 10) || 0,
+          parseInt(localStorage.getItem(SAFE_MODE_KEY) || "0", 10) || 0
+        );
         if (until > Date.now()) return true;
-        if (until > 0) sessionStorage.removeItem(SAFE_MODE_KEY);
+        if (until > 0) {
+          sessionStorage.removeItem(SAFE_MODE_KEY);
+          localStorage.removeItem(SAFE_MODE_KEY);
+        }
       } catch {}
       return false;
     }
@@ -531,28 +537,30 @@
       /(?:đã xảy ra lỗi|vui lòng thử lại|an error occurred|please try again later|playback id|282054944)/i;
 
     function hasVisiblePlaybackError() {
-      // Check ALL YouTube error hosts: BOTH sibling #error-screen (where 282054944 lives!) AND inner .ytp-error
+      // Check ALL matching YouTube error hosts via querySelectorAll + visible innerText (never hidden templates!)
       const selectors = [
         "#error-screen",
         "#player-error-message-container",
         "yt-playability-error-supported-renderers",
         "ytd-player-error-message-renderer",
         "#movie_player .ytp-error",
+        ".ytp-error-content-wrap",
       ];
       for (const sel of selectors) {
-        const el = document.querySelector(sel);
-        if (!el) continue;
-        const st = getComputedStyle(el);
-        if (st.display === "none" || st.visibility === "hidden" || el.offsetHeight <= 0) continue;
-        const txt = (el.textContent || "").trim();
-        if (!txt) continue;
-        if (PERMANENT_UNAVAILABLE_RE.test(txt)) return false;
-        if (
-          ADBLOCK_ERROR_TEXT_RE.test(txt) ||
-          Boolean(el.querySelector('a[href*="3037019"]')) ||
-          /\b\d{8,10}\b/.test(txt)
-        ) {
-          return true;
+        const nodes = document.querySelectorAll(sel);
+        for (const el of nodes) {
+          const st = getComputedStyle(el);
+          if (st.display === "none" || st.visibility === "hidden" || el.offsetHeight <= 0) continue;
+          const txt = (el.innerText || el.textContent || "").trim();
+          if (!txt) continue;
+          if (PERMANENT_UNAVAILABLE_RE.test(txt)) continue;
+          if (
+            ADBLOCK_ERROR_TEXT_RE.test(txt) ||
+            Boolean(el.querySelector('a[href*="3037019"]')) ||
+            /\b\d{8,10}\b/.test(txt)
+          ) {
+            return true;
+          }
         }
       }
       return false;
@@ -562,11 +570,12 @@
       bypassPruning = true;
       setClientTag("");
       document.documentElement.dataset.hsYtMode = "safe-native";
+      const until = String(Date.now() + 20 * 60 * 1000);
       try {
-        sessionStorage.setItem(SAFE_MODE_KEY, String(Date.now() + 45 * 60 * 1000));
+        sessionStorage.setItem(SAFE_MODE_KEY, until);
+        localStorage.setItem(SAFE_MODE_KEY, until);
       } catch {}
 
-      // If #error-screen replaced the player or loadVideoById isn't available, perform ONE clean reload into Safe Native Mode
       let alreadyReloaded = false;
       try {
         alreadyReloaded = sessionStorage.getItem(SAFE_RELOAD_KEY) === vid;
@@ -576,14 +585,13 @@
         try {
           player.loadVideoById(vid, startSec);
         } catch {}
-        // Verify after 2.4s: if error still persists on screen, do a single clean reload into zero-footprint Safe Mode
         if (!alreadyReloaded) {
           setTimeout(() => {
             if (hasVisiblePlaybackError()) {
               try { sessionStorage.setItem(SAFE_RELOAD_KEY, vid); } catch {}
               location.reload();
             }
-          }, 2400);
+          }, 1800);
         }
       } else if (!alreadyReloaded) {
         try { sessionStorage.setItem(SAFE_RELOAD_KEY, vid); } catch {}
@@ -651,7 +659,7 @@
       const isDomErrorBlock = !hasCaptcha && hasVisiblePlaybackError();
       const now = Date.now();
 
-      if ((isStatusBlock || isDomErrorBlock) && modeQueue.length > 0 && now - lastRecoveryAt > 2200) {
+      if ((isStatusBlock || isDomErrorBlock) && modeQueue.length > 0 && now - lastRecoveryAt > 1500) {
         const nextMode = modeQueue[0];
         modeQueue = modeQueue.slice(1);
         lastRecoveryAt = now;
