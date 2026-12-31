@@ -1113,6 +1113,14 @@
         "sub_frame",
         "xmlhttprequest",
         "other"
+      ],
+      "excludedInitiatorDomains": [
+        "youtube.com",
+        "www.youtube.com",
+        "m.youtube.com",
+        "music.youtube.com",
+        "youtube-nocookie.com",
+        "www.youtube-nocookie.com"
       ]
     }
   },
@@ -1184,6 +1192,14 @@
         "image",
         "xmlhttprequest",
         "ping"
+      ],
+      "excludedInitiatorDomains": [
+        "youtube.com",
+        "www.youtube.com",
+        "m.youtube.com",
+        "music.youtube.com",
+        "youtube-nocookie.com",
+        "www.youtube-nocookie.com"
       ]
     }
   },

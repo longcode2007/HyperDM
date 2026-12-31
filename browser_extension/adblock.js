@@ -166,7 +166,6 @@
     ytd-rich-section-renderer:has(ytd-statement-banner-renderer),
     ytd-rich-section-renderer:has(ytd-banner-promo-renderer),
     ytd-reel-video-renderer:has(ytd-ad-slot-renderer),
-    #player-ads,
     #masthead-ad,
     .ytp-ad-overlay-container,
     .ytp-ad-message-container,

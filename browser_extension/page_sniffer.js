@@ -9,6 +9,12 @@
   if (window.__hyperdmMainSniffer) return;
   window.__hyperdmMainSniffer = true;
 
+  // Never hook fetch/XHR on YouTube (YouTube 2026 checks window.fetch integrity against clean iframes!)
+  const _snifferHost = (location.hostname || "").toLowerCase();
+  if (_snifferHost === "youtube.com" || _snifferHost.endsWith(".youtube.com") || _snifferHost.endsWith(".youtube-nocookie.com")) {
+    return;
+  }
+
   const STREAM_RE = /(\.m3u8|\.mpd)(?:[?#]|$)|format=(?:m3u8|mpd)|\/hls\/|\/dash\//i;
   const DIRECT_VIDEO_RE = /\.(mp4|webm|mov|m4v)(?:[?#]|$)/i;
   const SKIP_CHUNK_RE = /([?&](?:bytestart|byteend|range|sq|seg)=|googlevideo\.com|\.m4s(?:[?#]|$)|\.ts(?:[?#]|$))/i;
