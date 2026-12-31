@@ -1584,3 +1584,95 @@ body.low-spec-mode *, body.low-spec-mode *::before, body.low-spec-mode *::after 
   gap: 6px;
   align-items: flex-start;
 }
+
+/* =========================================================================
+   HYPERNET — HOME CONNECTED DEVICES MANAGER & TWO-WAY PERMISSIONS (v3.2)
+   ========================================================================= */
+#tk-pane-devices { overflow: hidden; }
+.hd-page-shell {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: hidden;
+}
+.hd-layout {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 360px minmax(0, 1fr);
+  gap: 12px;
+  align-items: stretch;
+  overflow: hidden;
+}
+.hd-left-rail {
+  min-height: 0;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 6px;
+  padding-bottom: 24px;
+}
+.hd-right-stage {
+  min-height: 0;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: hidden;
+}
+.hd-devices-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 6px;
+  padding-bottom: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.hd-dev-card {
+  border-radius: 11px;
+  padding: 10px 12px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  transition: 0.14s;
+}
+.hd-dev-card.trust-trusted { border-color: rgba(52, 211, 153, 0.45); }
+.hd-dev-card.trust-pending { border-color: rgba(251, 191, 36, 0.58); background: rgba(245, 158, 11, 0.07); }
+.hd-dev-card.trust-blocked { border-color: rgba(248, 113, 113, 0.52); background: rgba(239, 68, 68, 0.06); opacity: 0.84; }
+.hd-dev-perm-panel {
+  margin-top: 4px;
+  padding: 9px 10px;
+  border-radius: 9px;
+  background: rgba(7, 11, 20, 0.72);
+  border: 1px dashed rgba(56, 189, 248, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.hd-ev-item {
+  font-size: 11.5px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: rgba(7, 11, 20, 0.65);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  line-height: 1.45;
+}
+#tk-pane-devices ::-webkit-scrollbar { width: 8px; height: 8px; }
+#tk-pane-devices ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.42); border-radius: 999px; }
+@media (max-width: 960px) {
+  #tk-pane-devices { overflow-y: auto; }
+  .hd-page-shell { height: auto; overflow: visible; padding-bottom: 24px; }
+  .hd-layout { grid-template-columns: 1fr; overflow: visible; flex: none; }
+  .hd-left-rail, .hd-right-stage, .hd-devices-list { max-height: none; overflow: visible; }
+}

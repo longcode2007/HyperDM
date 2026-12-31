@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>HyperDM — Trình Quản Lý Tải Xuống Siêu Tốc &amp; Chỉnh Sửa</title>
-  <link rel="stylesheet" href="/static/styles.css?v=191" />
+  <link rel="stylesheet" href="/static/styles.css?v=192" />
 </head>
 <body>
   <div class="app-shell">
@@ -128,6 +128,10 @@
         <button class="nav-item toolkit-nav-item" data-toolkit-tab="notes">
           <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg></span>
           <span>Giấy Note &amp; Lịch trình</span>
+        </button>
+        <button class="nav-item toolkit-nav-item" data-toolkit-tab="devices">
+          <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12.55a11 11 0 0114.08 0"/><path d="M1.42 9a16 16 0 0121.16 0"/><path d="M8.53 16.11a6 6 0 016.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg></span>
+          <span>Quản lý Thiết bị Nhà</span>
         </button>
       </nav>
 
@@ -272,6 +276,10 @@
               <button class="tk-seg-tab" data-tk-tab="notes">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
                 <span>Giấy Note</span>
+              </button>
+              <button class="tk-seg-tab" data-tk-tab="devices">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12.55a11 11 0 0114.08 0"/><path d="M8.53 16.11a6 6 0 016.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
+                <span>Thiết bị Nhà</span>
               </button>
             </div>
           </div>
@@ -2090,6 +2098,135 @@
             </div>
           </div>
         </div>
+
+        <!-- ================================================================
+             WORKSPACE 9: HYPERNET — HOME CONNECTED DEVICES & TWO-WAY PERMISSION HUB
+             ================================================================ -->
+        <div class="tk-ws-pane hidden" id="tk-pane-devices">
+          <div class="hd-page-shell">
+            <!-- Top Network Channel Overview + Scan Controls -->
+            <div class="tk-card" style="padding:11px 14px;flex-shrink:0">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+                <div style="display:flex;flex-direction:column;gap:4px">
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                    <span style="font-size:14.5px;font-weight:800;color:#38bdf8">📡 Quản lý Thiết bị Kết nối Trong Nhà (HyperNet)</span>
+                    <span class="tk-tag clean" id="hd-link-pill">Đang nhận diện đường truyền...</span>
+                  </div>
+                  <div id="hd-net-sub" style="font-size:11.8px;color:#94a3b8">IP máy tính: -- • Gateway: -- • Lần quét gần nhất: --</div>
+                </div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+                  <button class="btn btn-primary" id="hd-btn-scan-full">📡 Quét toàn bộ nhà (Wi-Fi/LAN + USB + BT)</button>
+                  <button class="btn" id="hd-btn-scan-quick">⚡ Quét nhanh</button>
+                  <a class="btn hidden" id="hd-btn-router" href="#" target="_blank" rel="noopener" style="text-decoration:none">🌐 Mở quản trị Router</a>
+                </div>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px" id="hd-stats-strip">
+                <span class="tk-tag clean" id="hd-st-online">🟢 Trực tuyến: 0</span>
+                <span class="tk-tag" id="hd-st-lan">📶 Wi-Fi/LAN: 0</span>
+                <span class="tk-tag" id="hd-st-usb">🔌 USB/Cáp: 0</span>
+                <span class="tk-tag" id="hd-st-bt">🔵 Bluetooth: 0</span>
+                <span class="tk-tag warn" id="hd-st-pending">⏳ Chờ duyệt quyền: 0</span>
+                <span class="tk-tag clean" id="hd-st-trusted">✅ Tin cậy: 0</span>
+              </div>
+            </div>
+
+            <!-- 2-Pane Smooth Independent-Scroll Studio -->
+            <div class="hd-layout">
+              <!-- LEFT RAIL: Two-Way Pairing Hub (QR + PIN) | Auto-Scan Policy | Event Log -->
+              <div class="hd-left-rail">
+                <div class="hn-left-tabs">
+                  <button type="button" class="hn-ltab active" data-hd-ltab="pair">🤝 Cấp quyền 2 chiều</button>
+                  <button type="button" class="hn-ltab" data-hd-ltab="log">📜 Nhật ký &amp; Cảnh báo</button>
+                </div>
+
+                <!-- Tab 1: Two-Way Consent Hub + Auto-Scan Config -->
+                <div id="hd-left-pair" style="display:flex;flex-direction:column;gap:10px">
+                  <div class="tk-card">
+                    <div class="tk-card-head">
+                      <span class="tk-card-title">🤝 Cấp quyền trên Máy tính &amp; trên Thiết bị</span>
+                      <span class="tk-tag" id="hd-hub-pill">Đang tắt</span>
+                    </div>
+                    <div class="tk-hint">Bật Cổng nội bộ để điện thoại / máy tính bảng trong nhà quét <strong>Mã QR</strong>, tự xác nhận <strong>đồng ý cấp quyền phía thiết bị</strong>, sau đó bạn bấm <strong>✅ Duyệt</strong> trên máy tính để ghép nối 2 chiều an toàn!</div>
+                    <button class="btn btn-primary" id="hd-btn-hub-toggle" style="justify-content:center;font-weight:700">🔗 Bật Cổng Cấp quyền Thiết bị trong Nhà</button>
+
+                    <div id="hd-hub-box" class="hidden" style="display:flex;flex-direction:column;gap:8px;padding:10px;border-radius:10px;background:rgba(7,11,20,0.72);border:1px solid rgba(56,189,248,0.35)">
+                      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+                        <span style="font-size:12px;color:#cbd5e1">Mã PIN ghép nối 6 số:</span>
+                        <div style="display:flex;align-items:center;gap:6px">
+                          <code id="hd-pin-code" style="font-size:18px;font-weight:800;letter-spacing:3px;color:#facc15">------</code>
+                          <button type="button" class="btn" id="hd-btn-rot-pin" style="padding:3px 7px;font-size:11px" title="Tạo mã PIN mới">🔄</button>
+                        </div>
+                      </div>
+                      <div style="display:flex;justify-content:center;background:#fff;padding:8px;border-radius:10px">
+                        <img id="hd-qr-img" alt="QR ghép nối thiết bị" style="width:170px;height:170px;display:block" />
+                      </div>
+                      <div style="font-size:11.2px;color:#7dd3fc;word-break:break-all;text-align:center" id="hd-pair-url"></div>
+                      <button type="button" class="btn" id="hd-btn-copy-url" style="justify-content:center;font-size:11.5px">📋 Sao chép link mở trên điện thoại / máy khác</button>
+                    </div>
+                  </div>
+
+                  <div class="tk-card">
+                    <div class="tk-card-title" style="margin:0">⚙️ Tự động quét &amp; Chính sách Thiết bị mới</div>
+                    <label class="checkbox-field" style="font-size:12px">
+                      <input type="checkbox" id="hd-cfg-auto" checked />
+                      <span>Tự động quét nền phát hiện thiết bị kết nối trong nhà</span>
+                    </label>
+                    <label class="checkbox-field" style="font-size:12px">
+                      <input type="checkbox" id="hd-cfg-alert" checked />
+                      <span>Cảnh báo ngay trong nhật ký khi có thiết bị mới xuất hiện</span>
+                    </label>
+                    <div class="grid-2">
+                      <label class="field">
+                        <span>Chu kỳ quét (giây)</span>
+                        <input type="number" id="hd-cfg-interval" min="20" max="600" value="60" />
+                      </label>
+                      <label class="field">
+                        <span>Quyền mặc định thiết bị mới</span>
+                        <select id="hd-cfg-policy">
+                          <option value="pending" selected>⏳ Chờ chủ nhà duyệt</option>
+                          <option value="restricted">🔒 Giới hạn quyền</option>
+                          <option value="trusted">✅ Tự động tin cậy</option>
+                        </select>
+                      </label>
+                    </div>
+                    <button class="btn btn-primary" id="hd-cfg-save" style="justify-content:center">💾 Lưu chính sách giám sát</button>
+                  </div>
+                </div>
+
+                <!-- Tab 2: Live Connection & Permission Audit Log -->
+                <div class="tk-card hidden" id="hd-left-log" style="flex:1">
+                  <div class="tk-card-head">
+                    <span class="tk-card-title">📜 Nhật ký phát hiện &amp; Cấp quyền</span>
+                    <button class="btn-link" id="hd-btn-clear-log">Xóa nhật ký</button>
+                  </div>
+                  <div id="hd-events-list" style="display:flex;flex-direction:column;gap:6px">
+                    <div class="tk-queue-empty">Chưa có sự kiện nào.</div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- RIGHT STAGE: Connected Devices List & Per-Device Permission Matrix -->
+              <div class="tk-card hd-right-stage">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;flex-shrink:0">
+                  <div class="cld-cat-tabs" id="hd-ch-filters">
+                    <button class="cld-pill active" data-hd-f="all">Tất cả</button>
+                    <button class="cld-pill" data-hd-f="wifi_lan">📶 Wi-Fi / LAN</button>
+                    <button class="cld-pill" data-hd-f="usb">🔌 USB / Cáp</button>
+                    <button class="cld-pill" data-hd-f="bluetooth">🔵 Bluetooth</button>
+                    <button class="cld-pill" data-hd-f="pending">⏳ Chờ duyệt</button>
+                    <button class="cld-pill" data-hd-f="trusted">✅ Tin cậy</button>
+                    <button class="cld-pill" data-hd-f="blocked">🚫 Đã chặn</button>
+                  </div>
+                  <input type="text" id="hd-search" placeholder="🔎 Tìm tên, IP, MAC, hãng sản xuất..." style="width:230px;padding:5px 9px;font-size:12px" />
+                </div>
+
+                <div id="hd-devices-list" class="hd-devices-list">
+                  <div class="tk-queue-empty">Đang quét các thiết bị đang kết nối trong nhà (Wi-Fi/LAN, USB, Bluetooth)...</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
       </section>
 
       <!-- Status Bar -->
@@ -2737,6 +2874,6 @@
 
   <div class="toast-container" id="toasts"></div>
   <script src="/static/app.js?v=310"></script>
-  <script src="/static/toolkit.js?v=310"></script>
+  <script src="/static/toolkit.js?v=311"></script>
 </body>
 </html>

@@ -31,6 +31,7 @@ from .editor import (
 from .github_updater import apply_github_update, check_github_update, request_server_restart
 from .manager import DownloadManager
 from .privacy_guard import INTRUDER_DIR, OWNER_VOICE_WAV_FILE, PrivacyGuardManager
+from .home_devices import HomeDevicesManager
 from .sticky_notes import StickyNotesManager
 from .sync_manager import SyncManager
 from .system_cleaner import SystemCleanerManager
@@ -110,6 +111,17 @@ sync_mgr = SyncManager()
 privacy_guard = PrivacyGuardManager()
 system_cleaner = SystemCleanerManager()
 sticky_notes = StickyNotesManager()
+
+
+def _handle_remote_device_download(url: str, source_device: str) -> None:
+    if _loop is not None:
+        asyncio.run_coroutine_threadsafe(
+            manager.add_download(AddDownloadRequest(url=url)),
+            _loop,
+        )
+
+
+home_devices = HomeDevicesManager(on_remote_download=_handle_remote_device_download)
 ws_clients: Set[WebSocket] = set()
 _loop: asyncio.AbstractEventLoop | None = None
 _watch_task: asyncio.Task | None = None
@@ -156,6 +168,7 @@ async def _on_startup() -> None:
     await privacy_guard.start_monitor()
     await system_cleaner.start_scheduler()
     await sticky_notes.start_monitor()
+    await home_devices.start_monitor()
 
 
 @app.on_event("shutdown")
@@ -167,6 +180,7 @@ async def _on_shutdown() -> None:
     await privacy_guard.stop_monitor()
     await system_cleaner.stop_scheduler()
     await sticky_notes.stop_monitor()
+    await home_devices.stop_monitor()
 
 
 @app.get("/api/health")
@@ -1078,6 +1092,99 @@ async def notes_export_report(fmt: str = Query(default="md")):
         media_type=media,
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+# --- HyperNet: Home Connected Devices Manager & Two-Way Access Permission Hub ---
+@app.get("/api/devices/state")
+async def devices_get_state():
+    return home_devices.get_state()
+
+
+@app.post("/api/devices/scan")
+async def devices_scan(payload: dict = Body(default_factory=dict)):
+    quick = bool(payload.get("quick", False))
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(None, home_devices.scan_all_sync, quick)
+
+
+@app.put("/api/devices/config")
+async def devices_update_config(payload: dict = Body(...)):
+    try:
+        return home_devices.update_config(payload)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.put("/api/devices/{device_id}")
+async def devices_update_one(device_id: str, payload: dict = Body(...)):
+    try:
+        return home_devices.update_device(device_id, payload)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.delete("/api/devices/{device_id}")
+async def devices_delete_one(device_id: str):
+    try:
+        return home_devices.delete_device(device_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/devices/{device_id}/ping")
+async def devices_ping_one(device_id: str):
+    loop = asyncio.get_running_loop()
+    try:
+        return await loop.run_in_executor(None, home_devices.ping_device_sync, device_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/devices/{device_id}/wake")
+async def devices_wake_one(device_id: str):
+    try:
+        return home_devices.wake_device(device_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/devices/hub/toggle")
+async def devices_hub_toggle(payload: dict = Body(default_factory=dict)):
+    try:
+        want = payload.get("enable")
+        if want is None:
+            want = not home_devices.is_hub_running()
+        return home_devices.start_pairing_hub() if bool(want) else home_devices.stop_pairing_hub()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/devices/hub/rotate-pin")
+async def devices_hub_rotate_pin():
+    return home_devices.rotate_pin()
+
+
+@app.get("/api/devices/hub/qr")
+async def devices_hub_qr():
+    url = home_devices.get_pairing_url()
+    loop = asyncio.get_running_loop()
+    try:
+        qr = await loop.run_in_executor(
+            None,
+            lambda: generate_qr_code(qr_type="url", fields={"url": url}, size=320, fg_color="#0f172a", bg_color="#ffffff"),
+        )
+        return {"ok": True, "url": url, "pin": home_devices.pairing_pin, "data_url": qr.get("png_data_url", "")}
+    except Exception as exc:
+        return {"ok": False, "url": url, "pin": home_devices.pairing_pin, "detail": str(exc)}
+
+
+@app.post("/api/devices/events/clear")
+async def devices_clear_events():
+    return home_devices.clear_events()
 
 
 # --- HyperDM URL Shortener Pro API (UTM + Custom Alias + Seeding Batch + QR + CSV) ---

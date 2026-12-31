@@ -205,7 +205,7 @@
     document.querySelectorAll(".toolkit-nav-item").forEach((b) => {
       b.classList.toggle("active", b.dataset.toolkitTab === tab);
     });
-    ["remove-ai", "qr", "compress", "guard", "translate", "shortener", "cleaner", "notes"].forEach((t) => {
+    ["remove-ai", "qr", "compress", "guard", "translate", "shortener", "cleaner", "notes", "devices"].forEach((t) => {
       $(`tk-pane-${t}`)?.classList.toggle("hidden", t !== tab);
     });
     if (tab === "qr") {
@@ -226,6 +226,9 @@
     }
     if (tab === "notes") {
       initNotesWorkspace();
+    }
+    if (tab === "devices") {
+      initDevicesWorkspace();
     }
   }
 
@@ -4266,6 +4269,393 @@
       }, 1500);
     }
     refreshNotesState(false);
+  }
+
+  // =========================================================================
+  // WORKSPACE 9: HYPERNET — HOME CONNECTED DEVICES & TWO-WAY PERMISSION HUB
+  // =========================================================================
+  let hdInitialized = false;
+  let hdState = null;
+  let hdFilter = "all";
+  let hdOpenPerms = new Set();
+  let hdPollId = null;
+
+  async function refreshDevicesQr() {
+    try {
+      const r = await fetch("/api/devices/hub/qr");
+      if (!r.ok) return;
+      const d = await r.json();
+      if ($("hd-pin-code")) $("hd-pin-code").textContent = d.pin || "------";
+      if ($("hd-pair-url")) $("hd-pair-url").textContent = d.url || "";
+      if ($("hd-qr-img") && d.data_url) $("hd-qr-img").src = d.data_url;
+    } catch {}
+  }
+
+  function renderDevicesState(data, isPoll = false) {
+    if (!data) return;
+    hdState = data;
+    const net = data.network || {};
+    const wifi = net.wifi || {};
+    const st = data.stats || {};
+    const cfg = data.config || {};
+
+    const linkParts = [];
+    if (wifi.ssid) {
+      linkParts.push(`📶 Wi-Fi: ${wifi.ssid}`);
+      if (wifi.band) linkParts.push(wifi.band);
+      if (wifi.signal) linkParts.push(`Sóng ${wifi.signal}`);
+      if (wifi.rx_mbps) linkParts.push(`${wifi.rx_mbps} Mbps`);
+    } else {
+      linkParts.push(`🔌 ${net.active_channel || "LAN / Ethernet"}`);
+    }
+    if ($("hd-link-pill")) $("hd-link-pill").textContent = linkParts.join(" • ");
+    if ($("hd-net-sub")) {
+      $("hd-net-sub").textContent = `PC: ${net.hostname || "--"} (${net.local_ip || "--"}) • Gateway Router: ${net.gateway_ip || "--"} • Mạng: ${net.cidr || "--"} • Quét lúc: ${data.last_scan_at || "Chưa quét"}`;
+    }
+    const rBtn = $("hd-btn-router");
+    if (rBtn) {
+      if (net.gateway_ip) {
+        rBtn.href = `http://${net.gateway_ip}`;
+        rBtn.classList.remove("hidden");
+      } else {
+        rBtn.classList.add("hidden");
+      }
+    }
+
+    if ($("hd-st-online")) $("hd-st-online").textContent = `🟢 Trực tuyến: ${st.online || 0}/${st.total || 0}`;
+    if ($("hd-st-lan")) $("hd-st-lan").textContent = `📶 Wi-Fi/LAN: ${st.wifi_lan || 0}`;
+    if ($("hd-st-usb")) $("hd-st-usb").textContent = `🔌 USB/Cáp: ${st.usb || 0}`;
+    if ($("hd-st-bt")) $("hd-st-bt").textContent = `🔵 Bluetooth: ${st.bluetooth || 0}`;
+    if ($("hd-st-pending")) $("hd-st-pending").textContent = `⏳ Chờ duyệt quyền: ${st.pending || 0}`;
+    if ($("hd-st-trusted")) $("hd-st-trusted").textContent = `✅ Tin cậy: ${st.trusted || 0}`;
+
+    // Pairing Hub state
+    const hubOn = !!data.pairing_hub_running;
+    if ($("hd-hub-pill")) {
+      $("hd-hub-pill").textContent = hubOn ? "🟢 Đang mở" : "Đang tắt";
+      $("hd-hub-pill").className = hubOn ? "tk-tag clean" : "tk-tag";
+    }
+    if ($("hd-btn-hub-toggle")) {
+      $("hd-btn-hub-toggle").textContent = hubOn ? "🔒 Tắt Cổng Cấp quyền Nội bộ" : "🔗 Bật Cổng Cấp quyền Thiết bị trong Nhà";
+      $("hd-btn-hub-toggle").className = hubOn ? "btn" : "btn btn-primary";
+    }
+    $("hd-hub-box")?.classList.toggle("hidden", !hubOn);
+    if (hubOn) {
+      if ($("hd-pin-code")) $("hd-pin-code").textContent = data.pairing_pin || "------";
+      if ($("hd-pair-url")) $("hd-pair-url").textContent = data.pairing_url || "";
+      if ($("hd-qr-img") && !$("hd-qr-img").src.startsWith("data:")) refreshDevicesQr();
+    }
+
+    if (!isPoll) {
+      if ($("hd-cfg-auto")) $("hd-cfg-auto").checked = cfg.auto_scan_enabled !== false;
+      if ($("hd-cfg-alert")) $("hd-cfg-alert").checked = cfg.alert_on_new_device !== false;
+      if ($("hd-cfg-interval")) $("hd-cfg-interval").value = cfg.auto_scan_interval_sec ?? 60;
+      if ($("hd-cfg-policy")) $("hd-cfg-policy").value = cfg.default_new_device_policy || "pending";
+    }
+
+    // Event log
+    const evBox = $("hd-events-list");
+    if (evBox) {
+      const evs = data.events || [];
+      evBox.innerHTML = evs.length
+        ? evs
+            .map(
+              (ev) => `
+            <div class="hd-ev-item">
+              <div style="display:flex;justify-content:space-between;gap:6px">
+                <strong style="color:#e2e8f0">${esc(ev.title)}</strong>
+                <span style="color:#64748b;font-size:10.5px;flex-shrink:0">${esc(ev.time)}</span>
+              </div>
+              <div style="color:#94a3b8;margin-top:2px">${esc(ev.detail)}</div>
+            </div>`
+            )
+            .join("")
+        : `<div class="tk-queue-empty">Chưa có sự kiện nào.</div>`;
+    }
+
+    const ae = document.activeElement;
+    if (isPoll && ae && ae.closest("#hd-devices-list") && (ae.tagName === "INPUT" || ae.tagName === "SELECT")) return;
+    renderDevicesList();
+  }
+
+  function renderDevicesList() {
+    const box = $("hd-devices-list");
+    if (!box || !hdState) return;
+    const q = ($("hd-search")?.value || "").trim().toLowerCase();
+    const devs = (hdState.devices || []).filter((d) => {
+      if (hdFilter === "wifi_lan" && d.channel !== "wifi_lan" && d.channel !== "paired_mobile") return false;
+      if (hdFilter === "usb" && d.channel !== "usb") return false;
+      if (hdFilter === "bluetooth" && d.channel !== "bluetooth") return false;
+      if (hdFilter === "pending" && d.trust !== "pending") return false;
+      if (hdFilter === "trusted" && d.trust !== "trusted") return false;
+      if (hdFilter === "blocked" && d.trust !== "blocked") return false;
+      if (q) {
+        const hay = `${d.custom_name} ${d.hostname} ${d.ip} ${d.mac} ${d.vendor} ${d.channel_label}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    if (!devs.length) {
+      box.innerHTML = `<div class="tk-queue-empty">Không có thiết bị nào khớp bộ lọc — bấm <strong>📡 Quét toàn bộ nhà</strong> ở trên để phát hiện tất cả thiết bị!</div>`;
+      return;
+    }
+
+    const icons = { router: "🌐", phone: "📱", tablet: "📟", pc: "💻", tv: "📺", iot: "🏠", bluetooth: "🔵", usb: "🔌", unknown: "📡" };
+    const trustMeta = {
+      trusted: { cls: "clean", lbl: "✅ Tin cậy" },
+      pending: { cls: "warn", lbl: "⏳ Chờ duyệt quyền" },
+      restricted: { cls: "", lbl: "🔒 Giới hạn" },
+      blocked: { cls: "ai", lbl: "🚫 Đã chặn PC" },
+    };
+
+    box.innerHTML = devs
+      .map((d) => {
+        const tm = trustMeta[d.trust] || trustMeta.pending;
+        const p = d.permissions || {};
+        const open = hdOpenPerms.has(d.id);
+        const icon = icons[d.device_type] || "📡";
+        return `
+          <div class="hd-dev-card trust-${esc(d.trust || "pending")}">
+            <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;flex-wrap:wrap">
+              <div style="display:flex;align-items:flex-start;gap:9px;min-width:0;flex:1">
+                <span style="font-size:20px;line-height:1.1">${icon}</span>
+                <div style="min-width:0;flex:1">
+                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                    <strong style="font-size:13.2px;color:#f8fafc">${esc(d.custom_name || d.hostname || d.ip)}</strong>
+                    <span style="font-size:11px;color:${d.online ? "#34d399" : "#94a3b8"}">${d.online ? "● Trực tuyến" : "○ Ngoại tuyến"}${d.latency_ms != null ? ` (${d.latency_ms}ms)` : ""}</span>
+                    ${d.device_consented ? `<span class="tk-tag clean" style="font-size:10px">🤝 Đã xác nhận phía thiết bị</span>` : ""}
+                  </div>
+                  <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:4px;font-size:11px;color:#94a3b8">
+                    <span class="tk-tag" style="font-size:10px;padding:1px 6px">${esc(d.channel_label || d.channel)}</span>
+                    ${d.ip ? `<span class="tk-tag" style="font-size:10px;padding:1px 6px">IP: ${esc(d.ip)}</span>` : ""}
+                    ${d.mac ? `<span class="tk-tag" style="font-size:10px;padding:1px 6px">MAC: ${esc(d.mac)}</span>` : ""}
+                    ${d.vendor ? `<span class="tk-tag" style="font-size:10px;padding:1px 6px">${esc(d.vendor)}</span>` : ""}
+                  </div>
+                </div>
+              </div>
+              <span class="tk-tag ${tm.cls}">${tm.lbl}</span>
+            </div>
+
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
+              <div style="display:flex;gap:5px;flex-wrap:wrap">
+                ${!d.is_self ? `
+                  <button class="btn ${d.trust === "trusted" ? "btn-primary" : ""}" data-hd-trust="${esc(d.id)}|trusted" style="padding:3px 9px;font-size:11px">✅ Cấp quyền Tin cậy</button>
+                  <button class="btn" data-hd-trust="${esc(d.id)}|restricted" style="padding:3px 8px;font-size:11px">🔒 Giới hạn</button>
+                  <button class="btn" data-hd-trust="${esc(d.id)}|blocked" style="padding:3px 8px;font-size:11px;color:#f87171">🚫 Chặn PC</button>
+                ` : `<span style="font-size:11px;color:#34d399;font-weight:600">💻 Máy chủ quản lý hiện tại</span>`}
+                <button class="btn" data-hd-ptoggle="${esc(d.id)}" style="padding:3px 9px;font-size:11px">⚙️ Quyền &amp; Đường truyền</button>
+                ${d.ip && !d.is_self ? `<button class="btn" data-hd-ping="${esc(d.id)}" style="padding:3px 8px;font-size:11px">📡 Ping</button>` : ""}
+                ${d.mac && !d.is_self && !d.is_gateway ? `<button class="btn" data-hd-wol="${esc(d.id)}" style="padding:3px 8px;font-size:11px" title="Gửi gói Wake-on-LAN bật máy">⚡ Bật máy</button>` : ""}
+              </div>
+              <span style="font-size:10.5px;color:#64748b">Thấy gần nhất: ${esc(d.last_seen || "--")}</span>
+            </div>
+
+            ${open ? `
+              <div class="hd-dev-perm-panel">
+                <div class="grid-2">
+                  <label class="field">
+                    <span>Đặt tên gợi nhớ cho thiết bị</span>
+                    <input type="text" data-hd-pname="${esc(d.id)}" value="${esc(d.custom_name || "")}" />
+                  </label>
+                  <label class="field">
+                    <span>Mức ưu tiên đường truyền</span>
+                    <select data-hd-pband="${esc(d.id)}">
+                      <option value="high" ${p.bandwidth_tier === "high" ? "selected" : ""}>🚀 Ưu tiên cao (5GHz / LAN)</option>
+                      <option value="standard" ${(!p.bandwidth_tier || p.bandwidth_tier === "standard") ? "selected" : ""}>⚖️ Tiêu chuẩn gia đình</option>
+                      <option value="eco" ${p.bandwidth_tier === "eco" ? "selected" : ""}>🐢 Tiết kiệm (IoT / 2.4GHz)</option>
+                    </select>
+                  </label>
+                </div>
+                <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:12px">
+                  <label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" data-hd-ppc="${esc(d.id)}" ${p.allow_pc_access ? "checked" : ""} /> Cho phép kết nối tới PC này</label>
+                  <label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" data-hd-pdl="${esc(d.id)}" ${p.allow_download_send ? "checked" : ""} /> Cho phép gửi link tải sang HyperDM</label>
+                  <label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" data-hd-pnote="${esc(d.id)}" ${p.allow_notes_view ? "checked" : ""} /> Cho phép đồng bộ Giấy Note</label>
+                </div>
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
+                  <button class="btn btn-primary" data-hd-psave="${esc(d.id)}" style="padding:5px 12px;font-size:11.5px">💾 Lưu quyền thiết bị</button>
+                  ${!d.is_self ? `<button class="btn" data-hd-del="${esc(d.id)}" style="padding:4px 9px;font-size:11px;color:#f87171">🗑️ Xóa khỏi danh sách</button>` : ""}
+                </div>
+              </div>` : ""}
+          </div>`;
+      })
+      .join("");
+
+    box.querySelectorAll("[data-hd-trust]").forEach((b) => {
+      b.addEventListener("click", async () => {
+        const [did, trust] = b.dataset.hdTrust.split("|");
+        const r = await fetch(`/api/devices/${encodeURIComponent(did)}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ trust }),
+        });
+        if (r.ok) {
+          const d = await r.json();
+          if (d.state) renderDevicesState(d.state, false);
+          tkToast("✅ Đã cập nhật quyền truy cập thiết bị!", "success");
+        }
+      });
+    });
+    box.querySelectorAll("[data-hd-ptoggle]").forEach((b) => {
+      b.addEventListener("click", () => {
+        const did = b.dataset.hdPtoggle;
+        if (hdOpenPerms.has(did)) hdOpenPerms.delete(did);
+        else hdOpenPerms.add(did);
+        renderDevicesList();
+      });
+    });
+    box.querySelectorAll("[data-hd-psave]").forEach((b) => {
+      b.addEventListener("click", async () => {
+        const did = b.dataset.hdPsave;
+        const payload = {
+          custom_name: box.querySelector(`[data-hd-pname="${did}"]`)?.value || "",
+          permissions: {
+            bandwidth_tier: box.querySelector(`[data-hd-pband="${did}"]`)?.value || "standard",
+            allow_pc_access: !!box.querySelector(`[data-hd-ppc="${did}"]`)?.checked,
+            allow_download_send: !!box.querySelector(`[data-hd-pdl="${did}"]`)?.checked,
+            allow_notes_view: !!box.querySelector(`[data-hd-pnote="${did}"]`)?.checked,
+          },
+        };
+        const r = await fetch(`/api/devices/${encodeURIComponent(did)}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (r.ok) {
+          const d = await r.json();
+          if (d.state) renderDevicesState(d.state, false);
+          tkToast("💾 Đã lưu cấu hình quyền & đường truyền cho thiết bị!", "success");
+        }
+      });
+    });
+    box.querySelectorAll("[data-hd-ping]").forEach((b) => {
+      b.addEventListener("click", async () => {
+        b.disabled = true;
+        const r = await fetch(`/api/devices/${encodeURIComponent(b.dataset.hdPing)}/ping`, { method: "POST" });
+        const d = await r.json();
+        b.disabled = false;
+        if (d.state) renderDevicesState(d.state, false);
+        tkToast(d.message || "Đã kiểm tra đường truyền!", d.online ? "success" : "info");
+      });
+    });
+    box.querySelectorAll("[data-hd-wol]").forEach((b) => {
+      b.addEventListener("click", async () => {
+        const r = await fetch(`/api/devices/${encodeURIComponent(b.dataset.hdWol)}/wake`, { method: "POST" });
+        const d = await r.json();
+        if (r.ok) {
+          if (d.state) renderDevicesState(d.state, false);
+          tkToast(d.message || "⚡ Đã gửi tín hiệu bật máy!", "success");
+        } else tkToast(d.detail || "Lỗi Wake-on-LAN", "error");
+      });
+    });
+    box.querySelectorAll("[data-hd-del]").forEach((b) => {
+      b.addEventListener("click", async () => {
+        const r = await fetch(`/api/devices/${encodeURIComponent(b.dataset.hdDel)}`, { method: "DELETE" });
+        if (r.ok) {
+          const d = await r.json();
+          if (d.state) renderDevicesState(d.state, false);
+          tkToast("Đã xóa thiết bị khỏi danh sách.", "info");
+        }
+      });
+    });
+  }
+
+  async function refreshDevicesState(isPoll = false) {
+    try {
+      const r = await fetch("/api/devices/state");
+      if (r.ok) renderDevicesState(await r.json(), isPoll);
+    } catch {}
+  }
+
+  function initDevicesWorkspace() {
+    if (!hdInitialized) {
+      hdInitialized = true;
+      document.querySelectorAll("#tk-pane-devices [data-hd-ltab]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const m = btn.dataset.hdLtab || "pair";
+          document.querySelectorAll("#tk-pane-devices [data-hd-ltab]").forEach((x) => x.classList.toggle("active", x === btn));
+          $("hd-left-pair")?.classList.toggle("hidden", m !== "pair");
+          $("hd-left-log")?.classList.toggle("hidden", m !== "log");
+        });
+      });
+      document.querySelectorAll("#hd-ch-filters [data-hd-f]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          hdFilter = btn.dataset.hdF || "all";
+          document.querySelectorAll("#hd-ch-filters [data-hd-f]").forEach((x) => x.classList.toggle("active", x === btn));
+          renderDevicesList();
+        });
+      });
+      $("hd-search")?.addEventListener("input", renderDevicesList);
+
+      const triggerScan = async (quick) => {
+        const b1 = $("hd-btn-scan-full");
+        const b2 = $("hd-btn-scan-quick");
+        if (b1) b1.disabled = true;
+        if (b2) b2.disabled = true;
+        tkToast(quick ? "⚡ Đang quét nhanh thiết bị kết nối..." : "📡 Đang quét toàn bộ mạng trong nhà (Wi-Fi/LAN + USB + Bluetooth)...", "info");
+        try {
+          const r = await fetch("/api/devices/scan", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ quick }),
+          });
+          if (r.ok) {
+            const d = await r.json();
+            renderDevicesState(d, false);
+            tkToast(`✅ Quét hoàn tất: phát hiện ${d.stats?.online || 0} thiết bị trực tuyến!`, "success");
+          }
+        } finally {
+          if (b1) b1.disabled = false;
+          if (b2) b2.disabled = false;
+        }
+      };
+      $("hd-btn-scan-full")?.addEventListener("click", () => triggerScan(false));
+      $("hd-btn-scan-quick")?.addEventListener("click", () => triggerScan(true));
+
+      $("hd-btn-hub-toggle")?.addEventListener("click", async () => {
+        const r = await fetch("/api/devices/hub/toggle", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+        const d = await r.json();
+        if (r.ok) {
+          renderDevicesState(d, false);
+          if (d.pairing_hub_running) await refreshDevicesQr();
+          tkToast(d.pairing_hub_running ? "🔗 Đã bật Cổng Cấp quyền 2 chiều — quét QR bằng điện thoại!" : "🔒 Đã tắt Cổng Cấp quyền nội bộ.", "success");
+        } else tkToast(d.detail || "Không bật được cổng ghép nối", "error");
+      });
+      $("hd-btn-rot-pin")?.addEventListener("click", async () => {
+        const r = await fetch("/api/devices/hub/rotate-pin", { method: "POST" });
+        if (r.ok) {
+          renderDevicesState(await r.json(), false);
+          await refreshDevicesQr();
+          tkToast("🔄 Đã tạo mã PIN & QR mới!", "info");
+        }
+      });
+      $("hd-btn-copy-url")?.addEventListener("click", async () => {
+        const u = $("hd-pair-url")?.textContent || "";
+        if (!u) return;
+        try { await navigator.clipboard.writeText(u); tkToast("📋 Đã sao chép đường dẫn ghép nối!", "success"); } catch {}
+      });
+      $("hd-cfg-save")?.addEventListener("click", async () => {
+        const r = await fetch("/api/devices/config", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            auto_scan_enabled: !!$("hd-cfg-auto")?.checked,
+            alert_on_new_device: !!$("hd-cfg-alert")?.checked,
+            auto_scan_interval_sec: Number($("hd-cfg-interval")?.value || 60),
+            default_new_device_policy: $("hd-cfg-policy")?.value || "pending",
+          }),
+        });
+        if (r.ok) { renderDevicesState(await r.json(), false); tkToast("💾 Đã lưu chính sách giám sát thiết bị!", "success"); }
+      });
+      $("hd-btn-clear-log")?.addEventListener("click", async () => {
+        const r = await fetch("/api/devices/events/clear", { method: "POST" });
+        if (r.ok) renderDevicesState(await r.json(), false);
+      });
+      hdPollId = setInterval(() => {
+        if (tk.open && tk.activeTab === "devices") refreshDevicesState(true);
+      }, 4000);
+    }
+    refreshDevicesState(false);
   }
 
   // Init default QR fields
