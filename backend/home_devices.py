@@ -556,13 +556,22 @@ PAIR_PAGE_HTML = """<!DOCTYPE html>
       <button class="btn btn-p" id="btn-send-dl">⬇️ Gửi sang HyperDM trên PC</button>
       <div id="dl-msg" style="margin-top:7px;font-size:12px;color:#34d399"></div>
     </div>
+    <div id="notes-box" class="box hidden">
+      <div style="font-size:12.5px;font-weight:700;color:#facc15;margin-bottom:6px">📝 Giấy Note đồng bộ từ Máy tính</div>
+      <div id="notes-list" style="font-size:12.5px;line-height:1.5;color:#e2e8f0"></div>
+    </div>
     <button class="btn btn-s" id="btn-refresh">🔄 Cập nhật trạng thái cấp quyền</button>
     <button class="btn btn-d" id="btn-revoke">🔌 Thu hồi quyền &amp; Ngắt kết nối từ thiết bị này</button>
   </div>
 </div>
 <script>
 const params = new URLSearchParams(location.search);
-if (params.get("pin")) document.getElementById("dev-pin").value = params.get("pin");
+const urlPin = (params.get("pin") || "").trim();
+if (urlPin) {
+  document.getElementById("dev-pin").value = urlPin;
+  document.getElementById("msg").textContent = "✅ Đã tự điền mã PIN từ mã QR — bấm nút xanh bên dưới để gửi yêu cầu cấp quyền!";
+  document.getElementById("msg").style.color = "#34d399";
+}
 const ua = navigator.userAgent || "";
 document.getElementById("dev-name").value = /iPhone/i.test(ua) ? "iPhone" : /iPad/i.test(ua) ? "iPad" : /Android/i.test(ua) ? "Điện thoại Android" : "Thiết bị trong nhà";
 
@@ -573,6 +582,20 @@ async function fetchInfo() {
     const r = await fetch("/pair-api/info");
     const d = await r.json();
     if (d.pc_name) document.getElementById("pc-name").textContent = d.pc_name;
+  } catch {}
+}
+
+async function fetchNotes() {
+  if (!token) return;
+  try {
+    const r = await fetch("/pair-api/notes?token=" + encodeURIComponent(token));
+    const d = await r.json();
+    if (!d.ok) return;
+    const list = document.getElementById("notes-list");
+    const tasks = d.tasks || [];
+    list.innerHTML = tasks.length
+      ? tasks.slice(0, 12).map(t => `<div style="padding:4px 0;border-bottom:1px dashed #1e2d45">${t.status === "done" ? "✅" : "⬜"} <strong>${t.title}</strong> ${t.start_time ? `(${t.start_time}→${t.end_time||"--"})` : ""}</div>`).join("")
+      : "<span style='color:#94a3b8'>Chưa có nhiệm vụ nào trên Giấy Note.</span>";
   } catch {}
 }
 
@@ -595,7 +618,7 @@ async function checkStatus() {
     if (tr === "trusted") { pill.className = "pill ok"; pill.textContent = "✅ Đã được Máy tính cấp quyền Tin cậy!"; }
     else if (tr === "blocked") { pill.className = "pill blk"; pill.textContent = "🚫 Máy tính đã chặn kết nối thiết bị này"; }
     else if (tr === "restricted") { pill.className = "pill wait"; pill.textContent = "🔒 Đang ở chế độ Giới hạn quyền"; }
-    else { pill.className = "pill wait"; pill.textContent = "⏳ Đang chờ chủ Máy tính bấm Duyệt..."; }
+    else { pill.className = "pill wait"; pill.textContent = "⏳ Đang chờ chủ Máy tính bấm ✅ Duyệt trên màn hình PC..."; }
 
     const p = d.device.permissions || {};
     document.getElementById("perm-summary").innerHTML =
@@ -604,29 +627,39 @@ async function checkStatus() {
       "<strong>Gửi link tải sang PC:</strong> " + (p.allow_download_send ? "✅ Được phép" : "🔒 Khóa") + "<br/>" +
       "<strong>Đồng bộ Giấy Note:</strong> " + (p.allow_notes_view ? "✅ Được phép" : "🔒 Khóa");
     document.getElementById("send-dl-box").classList.toggle("hidden", !(tr === "trusted" && p.allow_download_send));
+    const canNotes = tr === "trusted" && p.allow_notes_view;
+    document.getElementById("notes-box").classList.toggle("hidden", !canNotes);
+    if (canNotes) fetchNotes();
   } catch {}
 }
 
 document.getElementById("btn-req").onclick = async () => {
-  const r = await fetch("/pair-api/request", {
-    method: "POST",
-    headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({
-      name: document.getElementById("dev-name").value.trim(),
-      device_type: document.getElementById("dev-type").value,
-      pin: document.getElementById("dev-pin").value.trim(),
-      device_consent: {
-        allow_download_send: document.getElementById("c-dl").checked,
-        allow_notes_view: document.getElementById("c-note").checked,
-        allow_pc_access: document.getElementById("c-ping").checked
-      }
-    })
-  });
-  const d = await r.json();
-  if (!r.ok || !d.ok) { document.getElementById("msg").textContent = "⚠️ " + (d.detail || "Không thể gửi yêu cầu"); return; }
-  token = d.token;
-  localStorage.setItem("hypernet_pair_token", token);
-  checkStatus();
+  const msg = document.getElementById("msg");
+  msg.style.color = "#fbbf24";
+  msg.textContent = "⏳ Đang gửi yêu cầu cấp quyền tới Máy tính...";
+  try {
+    const r = await fetch("/pair-api/request", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        name: document.getElementById("dev-name").value.trim(),
+        device_type: document.getElementById("dev-type").value,
+        pin: document.getElementById("dev-pin").value.trim(),
+        device_consent: {
+          allow_download_send: document.getElementById("c-dl").checked,
+          allow_notes_view: document.getElementById("c-note").checked,
+          allow_pc_access: document.getElementById("c-ping").checked
+        }
+      })
+    });
+    const d = await r.json();
+    if (!r.ok || !d.ok) { msg.textContent = "⚠️ " + (d.detail || "Không thể gửi yêu cầu"); return; }
+    token = d.token;
+    localStorage.setItem("hypernet_pair_token", token);
+    checkStatus();
+  } catch (e) {
+    msg.textContent = "⚠️ Không kết nối được tới máy tính (kiểm tra Wi-Fi chung mạng hoặc Firewall cổng 8768).";
+  }
 };
 
 document.getElementById("btn-refresh").onclick = checkStatus;
@@ -662,9 +695,14 @@ setInterval(checkStatus, 3000);
 
 
 class HomeDevicesManager:
-    def __init__(self, on_remote_download: Optional[Callable[[str, str], None]] = None) -> None:
+    def __init__(
+        self,
+        on_remote_download: Optional[Callable[[str, str], None]] = None,
+        get_notes_tasks: Optional[Callable[[], list[dict[str, Any]]]] = None,
+    ) -> None:
         self._lock = threading.RLock()
         self.on_remote_download = on_remote_download
+        self.get_notes_tasks = get_notes_tasks
         self.config: dict[str, Any] = dict(DEFAULT_NET_CONFIG)
         self.devices: dict[str, dict[str, Any]] = {}
         self.events: list[dict[str, Any]] = []
@@ -676,6 +714,35 @@ class HomeDevicesManager:
         self._hub_thread: Optional[threading.Thread] = None
         self._monitor_task: Optional[asyncio.Task] = None
         self._load()
+        self._dedup_by_ip()
+
+    def _dedup_by_ip(self) -> None:
+        """Merge duplicate lan_* + mob_* records sharing the exact same LAN IP so paired devices never duplicate."""
+        by_ip: dict[str, list[str]] = {}
+        for did, d in list(self.devices.items()):
+            ip = (d.get("ip") or "").strip()
+            if ip and not d.get("is_self"):
+                by_ip.setdefault(ip, []).append(did)
+        changed = False
+        for ip, ids in by_ip.items():
+            if len(ids) <= 1:
+                continue
+            # Prefer paired/consented record as primary
+            ids.sort(key=lambda x: (0 if self.devices[x].get("device_consented") else 1, 0 if self.devices[x].get("pair_token") else 1, 0 if self.devices[x].get("trust") == "trusted" else 1))
+            primary = self.devices[ids[0]]
+            for extra_id in ids[1:]:
+                extra = self.devices.pop(extra_id, None)
+                if not extra:
+                    continue
+                if extra.get("mac") and not primary.get("mac"):
+                    primary["mac"] = extra["mac"]
+                if extra.get("vendor") and primary.get("vendor") in ("", "Thiết bị ghép nối 2 chiều", "Thiết bị mạng"):
+                    primary["vendor"] = extra["vendor"]
+                if extra.get("online"):
+                    primary["online"] = True
+                changed = True
+        if changed:
+            self._save()
 
     def _load(self) -> None:
         if NET_DB_FILE.is_file():
@@ -759,8 +826,17 @@ class HomeDevicesManager:
 
                 for item in discovered:
                     did = item["id"]
-                    seen_ids.add(did)
                     prev = self.devices.get(did)
+                    # If this LAN IP already has a paired mob_* record, merge into it instead of duplicating!
+                    if prev is None and item.get("ip") and not item.get("is_self"):
+                        existing_same_ip = next(
+                            (k for k, v in self.devices.items() if v.get("ip") == item["ip"] and not v.get("is_self")),
+                            None,
+                        )
+                        if existing_same_ip is not None:
+                            did = existing_same_ip
+                            prev = self.devices[did]
+                    seen_ids.add(did)
                     if prev is None:
                         is_trusted_auto = bool(item.get("is_self") or item.get("is_gateway"))
                         trust = "trusted" if is_trusted_auto else str(self.config.get("default_new_device_policy") or "pending")
@@ -900,6 +976,16 @@ class HomeDevicesManager:
                             self._send_json(404, {"ok": False, "detail": "Chưa ghép nối hoặc đã thu hồi quyền."})
                             return
                         self._send_json(200, {"ok": True, "device": dev})
+                        return
+                    if parsed.path == "/pair-api/notes":
+                        qs = urllib.parse.parse_qs(parsed.query)
+                        tok = (qs.get("token") or [""])[0]
+                        dev = mgr._find_by_token(tok)
+                        if not dev or dev.get("trust") != "trusted" or not (dev.get("permissions") or {}).get("allow_notes_view"):
+                            self._send_json(403, {"ok": False, "detail": "Chưa được cấp quyền xem Giấy Note."})
+                            return
+                        tasks = mgr.get_notes_tasks() if mgr.get_notes_tasks else []
+                        self._send_json(200, {"ok": True, "tasks": tasks[:20]})
                         return
                     self._send_json(404, {"ok": False, "detail": "Not found"})
 
@@ -1171,6 +1257,8 @@ class HomeDevicesManager:
             devs = sorted(
                 self.devices.values(),
                 key=lambda d: (
+                    0 if (d.get("device_consented") and d.get("trust") == "pending") else 1,
+                    0 if d.get("device_consented") else 1,
                     0 if d.get("is_self") else 1,
                     0 if d.get("is_gateway") else 1,
                     0 if d.get("trust") == "pending" else 1,
@@ -1179,12 +1267,14 @@ class HomeDevicesManager:
                     d.get("custom_name") or "",
                 ),
             )
+            pending_pair_requests = [d for d in devs if d.get("device_consented") and d.get("trust") == "pending"]
             return {
                 "ok": True,
                 "config": dict(self.config),
                 "network": self.network_info,
                 "stats": self._compute_stats(),
                 "devices": devs,
+                "pending_pair_requests": pending_pair_requests,
                 "events": self.events[:40],
                 "bandwidth_tiers": BANDWIDTH_TIERS,
                 "last_scan_at": self.last_scan_at,

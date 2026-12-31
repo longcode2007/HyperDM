@@ -4279,6 +4279,7 @@
   let hdFilter = "all";
   let hdOpenPerms = new Set();
   let hdPollId = null;
+  let hdLastQrUrl = "";
 
   async function refreshDevicesQr() {
     try {
@@ -4287,7 +4288,10 @@
       const d = await r.json();
       if ($("hd-pin-code")) $("hd-pin-code").textContent = d.pin || "------";
       if ($("hd-pair-url")) $("hd-pair-url").textContent = d.url || "";
-      if ($("hd-qr-img") && d.data_url) $("hd-qr-img").src = d.data_url;
+      if ($("hd-qr-img") && d.data_url) {
+        $("hd-qr-img").src = d.data_url;
+        hdLastQrUrl = d.url || "";
+      }
     } catch {}
   }
 
@@ -4343,7 +4347,50 @@
     if (hubOn) {
       if ($("hd-pin-code")) $("hd-pin-code").textContent = data.pairing_pin || "------";
       if ($("hd-pair-url")) $("hd-pair-url").textContent = data.pairing_url || "";
-      if ($("hd-qr-img") && !$("hd-qr-img").src.startsWith("data:")) refreshDevicesQr();
+      if ($("hd-qr-img") && (hdLastQrUrl !== (data.pairing_url || "") || !$("hd-qr-img").src.startsWith("data:"))) {
+        refreshDevicesQr();
+      }
+    }
+
+    // Prominent Top Banner for incoming Two-Way QR Pairing Requests!
+    const pBanner = $("hd-pending-banner");
+    const pendReqs = data.pending_pair_requests || [];
+    if (pBanner) {
+      if (pendReqs.length) {
+        pBanner.classList.remove("hidden");
+        pBanner.innerHTML = pendReqs
+          .map(
+            (d) => `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:9px 12px;border-radius:10px;background:rgba(245,158,11,0.16);border:1.5px solid rgba(251,191,36,0.72)">
+            <div style="font-size:12.5px;color:#fef08a">
+              <strong>🤝 Yêu cầu cấp quyền 2 chiều từ "${esc(d.custom_name)}"</strong> (${esc(d.ip)}) — Thiết bị đã xác nhận đồng ý, chờ bạn duyệt!
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button class="btn btn-primary" data-hd-quick-app="${esc(d.id)}|trusted" style="padding:5px 11px;font-size:11.8px;font-weight:700">✅ Duyệt &amp; Cấp quyền ngay</button>
+              <button class="btn" data-hd-quick-app="${esc(d.id)}|blocked" style="padding:5px 9px;font-size:11.8px;color:#f87171">🚫 Từ chối</button>
+            </div>
+          </div>`
+          )
+          .join("");
+        pBanner.querySelectorAll("[data-hd-quick-app]").forEach((b) => {
+          b.addEventListener("click", async () => {
+            const [did, trust] = b.dataset.hdQuickApp.split("|");
+            const r = await fetch(`/api/devices/${encodeURIComponent(did)}`, {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ trust }),
+            });
+            if (r.ok) {
+              const res = await r.json();
+              if (res.state) renderDevicesState(res.state, false);
+              tkToast(trust === "trusted" ? "✅ Đã duyệt & cấp quyền 2 chiều thành công!" : "🚫 Đã từ chối yêu cầu kết nối.", trust === "trusted" ? "success" : "info");
+            }
+          });
+        });
+      } else {
+        pBanner.classList.add("hidden");
+        pBanner.innerHTML = "";
+      }
     }
 
     if (!isPoll) {

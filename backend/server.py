@@ -121,7 +121,10 @@ def _handle_remote_device_download(url: str, source_device: str) -> None:
         )
 
 
-home_devices = HomeDevicesManager(on_remote_download=_handle_remote_device_download)
+home_devices = HomeDevicesManager(
+    on_remote_download=_handle_remote_device_download,
+    get_notes_tasks=lambda: sticky_notes.get_state().get("tasks", []),
+)
 ws_clients: Set[WebSocket] = set()
 _loop: asyncio.AbstractEventLoop | None = None
 _watch_task: asyncio.Task | None = None
