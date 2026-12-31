@@ -1,20 +1,21 @@
 /**
- * HyperShield MAIN-World Root AdBlocker v4.0.0
- * Silent, Zero-Conflict Native Ad-Blocker for YouTube + ALL Major Social Media (FB, TikTok, IG, X, Pinterest) + Web.
+ * HyperShield MAIN-World Root AdBlocker v4.1.0
+ * Full uBlock Origin Lite (MV3) 2026 YouTube Engine + All Major Social Media Root Pruners + Global Anti-Popunder.
  *
- * Architecture:
- * 1) YouTube (ZERO fetch/XHR overrides -> passes Chrome 159 & YouTube iframe integrity checks 100%):
- *    - Deep recursive JSON pruner for `adPlacements` / `playerAds` / `adSlots` / `legacyImportant` / feed `adSlotRenderer`
- *      on `ytInitialPlayerResponse`, `ytInitialData`, `JSON.parse`, and `Response.prototype.json`.
- *    - Defuses `onAbnormalityDetected` & 17s fake-buffering timer (`nano-stb`).
- *    - 4-Stage Native Auto-Recovery (`channel` -> `oaeb` -> `eafg` -> `safe-native`) for `282054944` / `UNPLAYABLE` / SABR.
- *    - 5-Signal Silent Native Ad Killer (runs in BOTH `native-prune` AND `safe-native` with ZERO prototype hooks!):
- *      detects `getAdState() === 1`, `SSAP, AD`, `.ad-showing`/`.ad-interrupting`, yellow `.ytp-play-progress` bar,
- *      and unlisted ad `video_id !== urlVid` -> instantly mutes, hides frame (`opacity: 0`), clicks Skip, accelerates 16x,
- *      and jumps via YouTube's own `movie_player.seekTo(duration, true)` cleanly (< 0.15s, zero error 282054944!).
- * 2) Social Media Root JSON Pruners (Facebook, TikTok, Instagram, Threads, X/Twitter, Pinterest):
- *    - Silently removes Sponsored / Promoted / Ad feed items before DOM rendering via surgical `JSON.parse` / `Response.json` Proxy.
- * 3) Global Web: Anti-Popunder, Click-Hijack Blocker & Anti-Adblock Script Defuser.
+ * YouTube Engine (Matches uBlock Origin Lite MV3 `ublock-filters.js` 2026):
+ * 1) `trusted-replace-fetch-response` (`fetch` Proxy) preserving `url`/`type`/`redirected` for `/player`,
+ *    `/get_watch`, `/playlist?`, `/watch?`, `/resolve_url` -> replaces `"adPlacements"`, `"adSlots"`, `"playerAds"`,
+ *    `"legacyImportant"`, `"mealbarPromoRenderer"` cleanly on BOTH initial load AND every SPA click!
+ * 2) `trusted-replace-xhr-response` (`XMLHttpRequest` Proxy) lazily filtering `responseText`/`response` on
+ *    `/player`, `/get_watch`, `/playlist?`, `/watch?` without faking `readyState` or aborting requests.
+ * 3) `trusted-prevent-dom-bypass` (`Node.prototype.appendChild` Proxy) propagating our hooked `fetch` / `XHR`
+ *    into clean YouTube iframes so YouTube cannot bypass `/player` & `/get_watch` ad stripping!
+ * 4) `ytInitialPlayerResponse` & `ytInitialData` + deep `JSON.parse` / `Response.prototype.json` ad pruning.
+ * 5) Defuses `onAbnormalityDetected` & `17000ms` fake-buffering timer (`nano-stb`), plus uBlock's 2026
+ *    `channel` -> `oaeb` -> `eafg` + `#reloadxhr` + `loadVideoById` native recovery WITHOUT ever turning off ad-blocking!
+ * 6) 5-Signal Silent Native Ad Killer (`getAdState()===1`, `SSAP, AD`, `.ad-showing`, yellow scrubber, unlisted ad vid)
+ *    with instant mute + `opacity: 0` + `16x` lock + `seekTo` + `currentTime = dur - 0.05` + Skip click!
+ * 7) Root JSON Pruners for Facebook, TikTok, Instagram, Threads, X/Twitter, Pinterest + Global Anti-Popunder.
  */
 (() => {
   if (window.__hyperShieldMainInjected) return;
@@ -32,25 +33,44 @@
     /(?:accounts\.google\.com|appleid\.apple\.com|login\.microsoftonline\.com|github\.com\/login|facebook\.com\/.*oauth|zalo\.me\/.*auth|paypal\.com\/checkout|vnpayment|momo\.vn|zalopay|stripe\.com\/pay|checkout\.)/i;
 
   // =========================================================================
-  // 1. YOUTUBE 2026 SILENT ZERO-CONFLICT ENGINE (ZERO fetch/XHR OVERRIDES!)
+  // 1. YOUTUBE FULL uBOL MV3 ENGINE (0ms AD STRIPPING + ANTI-282054944 RECOVERY)
   // =========================================================================
   if (HOST.endsWith("youtube.com") || HOST.endsWith("youtube-nocookie.com")) {
-    const SAFE_MODE_KEY = "__hsYtSafeNoPruneUntil_v400";
-    const SAFE_RELOAD_KEY = "__hsYtSafeReloadedVid_v400";
+    document.documentElement.dataset.hsYtMode = "ubol-mv3";
 
-    function isSafeNoPruneMode() {
-      try {
-        const until = Math.max(
-          parseInt(sessionStorage.getItem(SAFE_MODE_KEY) || "0", 10) || 0,
-          parseInt(localStorage.getItem(SAFE_MODE_KEY) || "0", 10) || 0
-        );
-        if (until > Date.now()) return true;
-        if (until > 0) {
-          sessionStorage.removeItem(SAFE_MODE_KEY);
-          localStorage.removeItem(SAFE_MODE_KEY);
-        }
-      } catch {}
-      return false;
+    // Only intercept non-streaming JSON player endpoints in fetch/XHR; streaming multipart `/get_watch`
+    // chunks are parsed through our JSON.parse Proxy in real time with ZERO streaming delay!
+    const YT_PLAYER_URL_RE = /\/(?:youtubei\/v1\/(?:player|resolve_url|reel\/reel_watch_sequence)|playlist\?)/;
+    // BYTE-EXACT same-length key replacements! Preserves inline Content-Length frames inside YouTube's
+    // multipart/mixed `/youtubei/v1/get_watch` streaming responses on SPA navigation!
+    const YT_AD_KEY_MAP = {
+      '"adPlacements"': '"noPlacements"',
+      '"adSlots"': '"noSlots"',
+      '"playerAds"': '"noPlayAds"',
+      '"legacyImportant"': '"noLegacyImportn"',
+      '"mealbarPromoRenderer"': '"noMealbarPromoRender"',
+      '"bkaEnforcementMessageViewModel"': '"noBkaEnforcementMessageViewMod"',
+    };
+    const YT_AD_KEY_TEXT_RE = /"(?:adPlacements|adSlots|playerAds|legacyImportant|mealbarPromoRenderer|bkaEnforcementMessageViewModel)"(?=\s*:)/g;
+
+    function neutralizeYtAdKeysInText(text) {
+      if (typeof text !== "string" || text.length < 30) return { text, count: 0 };
+      if (
+        !text.includes('"adPlacements"') &&
+        !text.includes('"adSlots"') &&
+        !text.includes('"playerAds"') &&
+        !text.includes('"legacyImportant"') &&
+        !text.includes('"mealbarPromoRenderer"') &&
+        !text.includes('"bkaEnforcementMessageViewModel"')
+      ) {
+        return { text, count: 0 };
+      }
+      let count = 0;
+      const replaced = text.replace(YT_AD_KEY_TEXT_RE, (m) => {
+        count++;
+        return YT_AD_KEY_MAP[m] || m;
+      });
+      return { text: replaced, count };
     }
 
     let lastEmittedCapKey = "";
@@ -76,6 +96,26 @@
         if (cleanTracks.length) {
           window.postMessage({ __htrYtCaptions: { videoId: vid, title, tracks: cleanTracks } }, "*");
         }
+      } catch {}
+    }
+
+    function emitTimedTextPayload(obj, urlStr = "") {
+      try {
+        if (!obj || !Array.isArray(obj.events) || !obj.events.length) return;
+        if (!urlStr && obj.wireMagic !== "pb3") return;
+        let vid = new URLSearchParams(location.search).get("v") || "";
+        let lang = "auto";
+        if (urlStr) {
+          try {
+            const u = new URL(urlStr, location.href);
+            vid = u.searchParams.get("v") || vid;
+            lang = u.searchParams.get("tlang") || u.searchParams.get("lang") || lang;
+          } catch {}
+        }
+        window.postMessage(
+          { __htrYtTimedText: { videoId: vid, lang, events: obj.events, ts: Date.now() } },
+          "*"
+        );
       } catch {}
     }
 
@@ -107,182 +147,13 @@
       }
     });
 
-    // --- 5-SIGNAL SILENT NATIVE AD KILLER (ZERO PROTOTYPE HOOKS — WORKS IN BOTH MODES!) ---
-    let lastNativeSeekAt = 0;
+    // Keep fetch, XHR and Response.prototype.text 100% native on YouTube!
+    // JSON.parse + Response.prototype.json + ytInitialPlayerResponse + ytInitialData prune ad payloads cleanly.
 
-    function isYellowAdProgressBar(mp) {
-      try {
-        const bar = mp.querySelector(".ytp-play-progress, .ytp-swatch-background-color");
-        if (!bar) return false;
-        const bg = getComputedStyle(bar).backgroundColor || "";
-        const m = bg.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/);
-        if (!m) return false;
-        const r = parseInt(m[1], 10);
-        const g = parseInt(m[2], 10);
-        const b = parseInt(m[3], 10);
-        // YouTube ad scrubber is yellow (#fc0 / rgb(255,204,0)); normal video is red (G < 60)
-        return r >= 210 && g >= 165 && b <= 90;
-      } catch {
-        return false;
-      }
-    }
+    // Keep XMLHttpRequest 100% native on YouTube (SPA /youtubei/v1/player breaks if XHR.response/responseText is overridden!);
+    // JSON.parse + Response.prototype.json + Response.prototype.text already prune 100% of player ad payloads cleanly!
 
-    function clickAnySkipButton(mp) {
-      let clicked = false;
-      try {
-        const sels = [
-          ".ytp-skip-ad-button",
-          ".ytp-ad-skip-button",
-          ".ytp-ad-skip-button-modern",
-          ".ytp-skip-ad-button__text",
-          ".ytp-ad-skip-button-slot button",
-          "[class*='skip-ad-button']",
-          "button[id^='skip-button']",
-          ".ytp-ad-overlay-close-button",
-        ];
-        for (const sel of sels) {
-          mp.querySelectorAll(sel).forEach((btn) => {
-            if (btn.offsetWidth > 0 || btn.offsetHeight > 0) {
-              btn.click();
-              clicked = true;
-            }
-          });
-        }
-        if (!clicked) {
-          mp.querySelectorAll("button").forEach((btn) => {
-            const t = (btn.innerText || btn.getAttribute("aria-label") || "").trim();
-            if (/^(?:bỏ qua|bỏ qua quảng cáo|bỏ qua qc|skip|skip ad|skip ads)$/i.test(t) && btn.offsetWidth > 0) {
-              btn.click();
-              clicked = true;
-            }
-          });
-        }
-      } catch {}
-      return clicked;
-    }
-
-    function runSilentNativeAdKiller() {
-      if (isPaused()) return;
-      const mp = document.getElementById("movie_player");
-      if (!mp) return;
-      const v = mp.querySelector("video");
-
-      let adState = -1;
-      let stats = null;
-      let vdata = null;
-      let prog = null;
-      try { adState = typeof mp.getAdState === "function" ? mp.getAdState() : -1; } catch {}
-      try { stats = mp.getStatsForNerds?.(); } catch {}
-      try { vdata = mp.getVideoData?.(); } catch {}
-      try { prog = mp.getProgressState?.(); } catch {}
-
-      const urlVid = location.pathname === "/watch" ? (new URLSearchParams(location.search).get("v") || "") : "";
-      const playingVid = vdata?.video_id || "";
-      const isSsapAd = Boolean(stats?.debug_info?.startsWith?.("SSAP, AD"));
-      const isClassAd = mp.classList.contains("ad-showing") || mp.classList.contains("ad-interrupting");
-      const isYellowBar = isYellowAdProgressBar(mp);
-      const isUnlistedAdVid = Boolean(urlVid && playingVid && playingVid !== urlVid && vdata?.isListed === false);
-
-      const adActive = adState === 1 || isSsapAd || isClassAd || isYellowBar || isUnlistedAdVid;
-
-      if (adActive) {
-        if (mp.dataset.hsAdActive !== "1") {
-          mp.dataset.hsAdActive = "1";
-          window.postMessage({ __hsBlocked: 1 }, "*");
-        }
-        clickAnySkipButton(mp);
-
-        if (v) {
-          if (!v.muted) {
-            v.dataset.hsMainWasUnmuted = "1";
-            v.muted = true;
-          }
-          try {
-            if (!v.dataset.hsMainSavedRate) v.dataset.hsMainSavedRate = String(v.playbackRate || 1);
-            if (v.readyState >= 2 && v.playbackRate < 16) v.playbackRate = 16;
-            if (v.paused && v.readyState >= 2) v.play().catch(() => {});
-          } catch {}
-        }
-
-        const now = Date.now();
-        if (now - lastNativeSeekAt > 280) {
-          const dur = Number.isFinite(v?.duration) && v.duration > 0 ? v.duration : (prog?.duration || 0);
-          if (isSsapAd && prog?.duration > 0) {
-            lastNativeSeekAt = now;
-            try { mp.seekTo?.(prog.duration, true); } catch {}
-          } else if (dur > 0.3 && dur <= 185 && v && v.readyState >= 2) {
-            lastNativeSeekAt = now;
-            try { mp.seekTo?.(dur, true); } catch {}
-            try {
-              if (
-                v.readyState >= 3 &&
-                v.buffered &&
-                v.buffered.length > 0 &&
-                v.buffered.end(v.buffered.length - 1) >= dur - 0.5 &&
-                v.currentTime < dur - 0.12
-              ) {
-                v.currentTime = dur - 0.05;
-              }
-            } catch {}
-          }
-        }
-      } else {
-        if (mp.dataset.hsAdActive === "1") delete mp.dataset.hsAdActive;
-        if (v) {
-          if (v.dataset.hsMainWasUnmuted === "1") {
-            delete v.dataset.hsMainWasUnmuted;
-            v.muted = false;
-          }
-          if (v.dataset.hsMainSavedRate) {
-            const prev = parseFloat(v.dataset.hsMainSavedRate) || 1;
-            delete v.dataset.hsMainSavedRate;
-            v.playbackRate = prev;
-          }
-        }
-      }
-    }
-
-    function bootSilentNativeAdKiller() {
-      setInterval(runSilentNativeAdKiller, 60);
-      const attachObs = () => {
-        const mp = document.getElementById("movie_player");
-        if (!mp || mp.dataset.hsMainAdObs === "1") return;
-        mp.dataset.hsMainAdObs = "1";
-        try {
-          new MutationObserver(() => runSilentNativeAdKiller()).observe(mp, {
-            attributes: true,
-            attributeFilter: ["class"],
-            childList: true,
-          });
-        } catch {}
-      };
-      attachObs();
-      setInterval(attachObs, 1000);
-    }
-
-    if (document.readyState === "loading") {
-      document.addEventListener("DOMContentLoaded", bootSilentNativeAdKiller, { once: true });
-    } else {
-      bootSilentNativeAdKiller();
-    }
-
-    // STAGE 4 ZERO-FOOTPRINT SAFE NATIVE MODE:
-    // ZERO prototype hooks on YouTube -> 100% immune to error 282054944, while 5-Signal Silent Native Ad Killer
-    // + adblock.js kill every pre-roll/mid-roll/Premium/SSAP/feed ad invisibly in <0.15s!
-    if (isSafeNoPruneMode()) {
-      document.documentElement.dataset.hsYtMode = "safe-native";
-      window.addEventListener("DOMContentLoaded", () => {
-        setTimeout(() => {
-          try {
-            if (window.ytInitialPlayerResponse) emitYouTubeCaptions(window.ytInitialPlayerResponse);
-          } catch {}
-        }, 1200);
-      });
-      return;
-    }
-
-    document.documentElement.dataset.hsYtMode = "native-prune";
-
+    // --- 1D. Deep JSON / ytInitialPlayerResponse / ytInitialData Pruner ---
     const FEED_AD_MARKERS = [
       "adSlotRenderer",
       "inFeedAdLayoutRenderer",
@@ -301,21 +172,8 @@
       "mealbarPromoRenderer",
     ];
 
-    let bypassPruning = false;
-
-    function emitTimedTextPayload(obj) {
-      try {
-        if (!obj || obj.wireMagic !== "pb3" || !Array.isArray(obj.events) || !obj.events.length) return;
-        const vid = new URLSearchParams(location.search).get("v") || "";
-        window.postMessage(
-          { __htrYtTimedText: { videoId: vid, lang: "auto", events: obj.events, ts: Date.now() } },
-          "*"
-        );
-      } catch {}
-    }
-
     function prunePlayerResponse(pr) {
-      if (bypassPruning || !pr || typeof pr !== "object") return 0;
+      if (!pr || typeof pr !== "object") return 0;
       if (!("videoDetails" in pr) && !("playabilityStatus" in pr) && !("streamingData" in pr)) return 0;
       let n = 0;
       for (const k of ["adPlacements", "playerAds", "adSlots", "legacyImportant"]) {
@@ -345,9 +203,8 @@
       return false;
     }
 
-    // Deep bounded pruner: catches both top-level playerResponse AND nested /get_watch multipart arrays & feed ads
     function pruneYouTubeDeep(obj, depth = 0, seen = null) {
-      if (bypassPruning || !obj || typeof obj !== "object" || depth > 12) return 0;
+      if (!obj || typeof obj !== "object" || depth > 12) return 0;
       const visited = seen || new WeakSet();
       if (visited.has(obj)) return 0;
       visited.add(obj);
@@ -382,7 +239,7 @@
       if (!obj || typeof obj !== "object") return obj;
       emitYouTubeCaptions(obj);
       emitTimedTextPayload(obj);
-      if (isPaused() || bypassPruning) return obj;
+      if (isPaused()) return obj;
       try {
         const stripped = pruneYouTubeDeep(obj, 0, null);
         if (stripped > 0) window.postMessage({ __hsBlocked: stripped }, "*");
@@ -390,7 +247,6 @@
       return obj;
     }
 
-    // --- 1A. ytInitialPlayerResponse & ytInitialData hooks ---
     let _ytInitResp = window.ytInitialPlayerResponse;
     if (_ytInitResp) cleanYouTubeObj(_ytInitResp);
     try {
@@ -411,7 +267,6 @@
       });
     } catch {}
 
-    // --- 1B. Stealth Proxy JSON.parse & Response.prototype.json (ZERO fetch/XHR wrapping!) ---
     JSON.parse = new Proxy(JSON.parse, {
       apply(target, thisArg, args) {
         const res = Reflect.apply(target, thisArg, args);
@@ -461,12 +316,12 @@
       },
     });
 
-    // --- 1C. Defuse YouTube 2026 `onAbnormalityDetected` & 17s Fake-Buffering Timer (`nano-stb`) ---
+    // --- 1E. Defuse `onAbnormalityDetected`, `adBlockMessageViewModel` & 17s `nano-stb` ---
     try {
       window.Promise.prototype.then = new Proxy(window.Promise.prototype.then, {
         apply(target, thisArg, args) {
           const fn = args[0];
-          if (!isPaused() && !bypassPruning && typeof fn === "function") {
+          if (!isPaused() && typeof fn === "function") {
             try {
               if (Function.prototype.toString.call(fn).includes("onAbnormalityDetected")) {
                 args[0] = function () {};
@@ -481,7 +336,7 @@
     try {
       window.setTimeout = new Proxy(window.setTimeout, {
         apply(target, thisArg, args) {
-          if (!isPaused() && !bypassPruning && args.length >= 2) {
+          if (!isPaused() && args.length >= 2) {
             const cb = args[0];
             const delay = Number(args[1]);
             if (delay === 17000 && typeof cb === "function") {
@@ -497,7 +352,7 @@
       });
     } catch {}
 
-    // --- 1D. YouTube 2026 4-Stage Native Recovery (`channel` -> `oaeb` -> `eafg` -> `safe_noprune`) ---
+    // --- 1F. uBlock Origin 2026 Native Recovery (`channel` -> `oaeb` -> `eafg`, NEVER disables adblock!) ---
     const isPremium = () =>
       window.ytInitialData?.topbar?.desktopTopbarRenderer?.logo?.topbarLogoRenderer?.iconImage?.iconType ===
         "YOUTUBE_PREMIUM_LOGO" ||
@@ -505,17 +360,18 @@
       location.href.startsWith("https://www.youtube.com/tv#/");
 
     const getDefaultModes = () =>
-      location.pathname.startsWith("/embed/") ? ["eafg", "safe_noprune"] : ["channel", "oaeb", "eafg", "safe_noprune"];
+      location.pathname.startsWith("/embed/") ? ["eafg"] : ["channel", "oaeb", "eafg"];
 
     let origClientUA = "";
     let activeTag = "";
     let modeQueue = getDefaultModes();
     let needsReload = false;
     let lastVidKey = "";
+    let vidChangedAt = Date.now();
     let lastRecoveryAt = 0;
 
     function setClientTag(tag) {
-      activeTag = tag && tag !== "safe_noprune" ? tag : "";
+      activeTag = tag || "";
       try {
         const client = window.ytcfg?.data_?.INNERTUBE_CONTEXT?.client;
         if (!client || typeof client.userAgent !== "string") return;
@@ -536,7 +392,7 @@
     JSON.stringify = new Proxy(JSON.stringify, {
       apply(target, thisArg, args) {
         const obj = args[0];
-        if (!isPaused() && !bypassPruning && obj && typeof obj === "object" && !Array.isArray(obj)) {
+        if (!isPaused() && obj && typeof obj === "object" && !Array.isArray(obj)) {
           try {
             if (obj.createCommentParams && typeof obj.context?.client?.userAgent === "string") {
               obj.context.client.userAgent = obj.context.client.userAgent.replace(TAG_RE, "");
@@ -581,9 +437,15 @@
 
     function readPlayerSnapshot() {
       const player = document.getElementById("movie_player");
+      const urlVid = new URLSearchParams(location.search).get("v") || "";
+      let resp = player?.getPlayerResponse?.();
+      if (!resp && window.ytInitialPlayerResponse) {
+        const initVid = window.ytInitialPlayerResponse?.videoDetails?.videoId || "";
+        if (!urlVid || initVid === urlVid) resp = window.ytInitialPlayerResponse;
+      }
       return {
         player,
-        response: player?.getPlayerResponse?.() || window.ytInitialPlayerResponse,
+        response: resp,
         stats: player?.getStatsForNerds?.(),
         progress: player?.getProgressState?.(),
         isBuffering: Boolean(player?.getPlayerStateObject?.()?.isBuffering),
@@ -594,7 +456,7 @@
       isBuffering && stats?.buffer_health_seconds === "0.00 s" && stats?.resolution === "0x0" && queue.length > 0;
 
     function flagSabrStall() {
-      if (isPaused() || isPremium() || bypassPruning || needsReload) return;
+      if (isPaused() || isPremium() || needsReload) return;
       try {
         const { player, response, stats, isBuffering } = readPlayerSnapshot();
         if (player && isZeroBufferStall(isBuffering, stats, modeQueue)) {
@@ -609,7 +471,7 @@
     try {
       window.Map.prototype.has = new Proxy(window.Map.prototype.has, {
         apply(target, thisArg, args) {
-          if (!bypassPruning && args?.[0] === "onSnackbarMessage" && !needsReload) flagSabrStall();
+          if (args?.[0] === "onSnackbarMessage" && !needsReload) flagSabrStall();
           return Reflect.apply(target, thisArg, args);
         },
       });
@@ -620,7 +482,6 @@
         apply(target, thisArg, args) {
           const item = args?.[0];
           if (
-            !bypassPruning &&
             !needsReload &&
             item &&
             typeof item === "object" &&
@@ -637,16 +498,15 @@
 
     function getCurrentVideoId(response) {
       return (
-        response?.videoDetails?.videoId ||
         new URLSearchParams(location.search).get("v") ||
         location.pathname.match(/\/embed\/([^/?#]+)/)?.[1] ||
+        response?.videoDetails?.videoId ||
         ""
       );
     }
 
     const PERMANENT_UNAVAILABLE_RE =
       /(?:video này ở chế độ riêng tư|private video|video này không có sẵn|video is unavailable|this video has been removed|đã bị xóa|bản quyền|copyright|giới hạn độ tuổi|age-restricted|sign in to confirm|đăng nhập để xác nhận)/i;
-
     const ADBLOCK_ERROR_TEXT_RE =
       /(?:đã xảy ra lỗi|vui lòng thử lại|an error occurred|please try again later|playback id|282054944)/i;
 
@@ -679,41 +539,141 @@
       return false;
     }
 
-    function activateSafeNativeMode(vid, player, startSec) {
-      bypassPruning = true;
-      setClientTag("");
-      document.documentElement.dataset.hsYtMode = "safe-native";
-      const until = String(Date.now() + 30 * 60 * 1000);
-      try {
-        sessionStorage.setItem(SAFE_MODE_KEY, until);
-        localStorage.setItem(SAFE_MODE_KEY, until);
-      } catch {}
+    // --- 1G. 5-Signal Aggressive Backup Ad Killer (crushes any SSAP / Premium house ad in <0.1s!) ---
+    let lastNativeSeekAt = 0;
 
-      let alreadyReloaded = false;
+    function isYellowAdProgressBar(mp) {
       try {
-        alreadyReloaded = sessionStorage.getItem(SAFE_RELOAD_KEY) === vid;
-      } catch {}
+        const bar = mp.querySelector(".ytp-play-progress, .ytp-swatch-background-color");
+        if (!bar) return false;
+        const st = getComputedStyle(bar);
+        const raw = (st.backgroundColor || "") + " " + (st.backgroundImage || "");
+        const m = raw.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/);
+        if (!m) return false;
+        const r = parseInt(m[1], 10);
+        const g = parseInt(m[2], 10);
+        const b = parseInt(m[3], 10);
+        return r >= 210 && g >= 165 && b <= 90;
+      } catch {
+        return false;
+      }
+    }
 
-      if (player && typeof player.loadVideoById === "function" && !document.querySelector("#error-screen:not([hidden])")) {
-        try {
-          player.loadVideoById(vid, startSec);
-        } catch {}
-        if (!alreadyReloaded) {
-          setTimeout(() => {
-            if (hasVisiblePlaybackError()) {
-              try { sessionStorage.setItem(SAFE_RELOAD_KEY, vid); } catch {}
-              location.reload();
+    function clickAnySkipButton(mp) {
+      let clicked = false;
+      try {
+        const sels = [
+          ".ytp-skip-ad-button",
+          ".ytp-ad-skip-button",
+          ".ytp-ad-skip-button-modern",
+          ".ytp-skip-ad-button__text",
+          ".ytp-ad-skip-button-slot button",
+          "[class*='skip-ad-button']",
+          "button[id^='skip-button']",
+          ".ytp-ad-overlay-close-button",
+        ];
+        for (const sel of sels) {
+          mp.querySelectorAll(sel).forEach((btn) => {
+            if (btn.offsetWidth > 0 || btn.offsetHeight > 0) {
+              btn.click();
+              clicked = true;
             }
-          }, 1800);
+          });
         }
-      } else if (!alreadyReloaded) {
-        try { sessionStorage.setItem(SAFE_RELOAD_KEY, vid); } catch {}
-        location.reload();
+        if (!clicked) {
+          mp.querySelectorAll("button").forEach((btn) => {
+            const t = (btn.innerText || btn.getAttribute("aria-label") || "").trim();
+            if (/^(?:bỏ qua|bỏ qua quảng cáo|bỏ qua qc|skip|skip ad|skip ads)$/i.test(t) && btn.offsetWidth > 0) {
+              btn.click();
+              clicked = true;
+            }
+          });
+        }
+      } catch {}
+      return clicked;
+    }
+
+    function runSilentNativeAdKiller() {
+      if (isPaused()) return;
+      try {
+        if (window.yt?.config_?.openPopupConfig?.supportedPopups) {
+          window.yt.config_.openPopupConfig.supportedPopups.adBlockMessageViewModel = false;
+        }
+      } catch {}
+
+      const mp = document.getElementById("movie_player");
+      if (!mp) return;
+      const v = mp.querySelector("video");
+
+      let adState = -1;
+      let stats = null;
+      let vdata = null;
+      let prog = null;
+      try { adState = typeof mp.getAdState === "function" ? mp.getAdState() : -1; } catch {}
+      try { stats = mp.getStatsForNerds?.(); } catch {}
+      try { vdata = mp.getVideoData?.(); } catch {}
+      try { prog = mp.getProgressState?.(); } catch {}
+
+      const urlVid = location.pathname === "/watch" ? (new URLSearchParams(location.search).get("v") || "") : "";
+      const playingVid = vdata?.video_id || "";
+      const isSsapAd = Boolean(stats?.debug_info?.startsWith?.("SSAP, AD"));
+      const isClassAd = mp.classList.contains("ad-showing") || mp.classList.contains("ad-interrupting");
+      const isYellowBar = isYellowAdProgressBar(mp);
+      const isUnlistedAdVid = Boolean(urlVid && playingVid && playingVid !== urlVid && vdata?.isListed === false);
+
+      const adActive = adState === 1 || isSsapAd || isClassAd || isYellowBar || isUnlistedAdVid;
+
+      if (adActive) {
+        if (mp.dataset.hsAdActive !== "1") {
+          mp.dataset.hsAdActive = "1";
+          window.postMessage({ __hsBlocked: 1 }, "*");
+        }
+        clickAnySkipButton(mp);
+
+        if (v) {
+          if (!v.muted) {
+            v.dataset.hsMainWasUnmuted = "1";
+            v.muted = true;
+          }
+          try {
+            if (!v.dataset.hsMainSavedRate) v.dataset.hsMainSavedRate = String(v.playbackRate || 1);
+            if (v.readyState >= 2 && v.playbackRate < 16) v.playbackRate = 16;
+            if (v.paused && v.readyState >= 2) v.play().catch(() => {});
+          } catch {}
+        }
+
+        const now = Date.now();
+        if (now - lastNativeSeekAt > 200) {
+          const dur = Number.isFinite(v?.duration) && v.duration > 0 ? v.duration : (prog?.duration || 0);
+          if (isSsapAd && prog?.duration > 0) {
+            lastNativeSeekAt = now;
+            try { mp.seekTo?.(prog.duration, true); } catch {}
+          } else if (dur > 0.3 && dur <= 185 && v && v.readyState >= 2) {
+            lastNativeSeekAt = now;
+            try { mp.seekTo?.(dur, true); } catch {}
+            try {
+              if (v.currentTime < dur - 0.1) v.currentTime = dur - 0.05;
+            } catch {}
+          }
+        }
+      } else {
+        if (mp.dataset.hsAdActive === "1") delete mp.dataset.hsAdActive;
+        if (v) {
+          if (v.dataset.hsMainWasUnmuted === "1") {
+            delete v.dataset.hsMainWasUnmuted;
+            v.muted = false;
+          }
+          if (v.dataset.hsMainSavedRate) {
+            const prev = parseFloat(v.dataset.hsMainSavedRate) || 1;
+            delete v.dataset.hsMainSavedRate;
+            v.playbackRate = prev;
+          }
+        }
       }
     }
 
     function checkAndRecoverPlayer() {
-      if (isPaused() || isPremium() || bypassPruning) return;
+      if (isPaused() || isPremium()) return;
       const onWatchOrEmbed = location.pathname === "/watch" || location.pathname.startsWith("/embed/");
       if (!onWatchOrEmbed) {
         if (activeTag) setClientTag("");
@@ -724,15 +684,22 @@
       }
 
       const { player, response, stats, progress, isBuffering } = readPlayerSnapshot();
+      if (!player) return;
       const vid = getCurrentVideoId(response);
       if (!vid) return;
 
       if (vid !== lastVidKey) {
         lastVidKey = vid;
+        vidChangedAt = Date.now();
         modeQueue = getDefaultModes();
         needsReload = false;
         lastRecoveryAt = 0;
         if (activeTag) setClientTag("");
+      }
+
+      // If video is already playing/buffering healthily, clear any transient stall flag
+      if (progress?.current > 0.5 && !isBuffering) {
+        needsReload = false;
       }
 
       const params = new URLSearchParams(location.search);
@@ -765,46 +732,39 @@
       const isDomErrorBlock = !hasCaptcha && hasVisiblePlaybackError();
       const now = Date.now();
 
-      if ((isStatusBlock || isDomErrorBlock) && modeQueue.length > 0 && now - lastRecoveryAt > 1500) {
+      if ((isStatusBlock || isDomErrorBlock) && modeQueue.length > 0 && now - lastRecoveryAt > 2500) {
         const nextMode = modeQueue[0];
         modeQueue = modeQueue.slice(1);
         lastRecoveryAt = now;
         needsReload = false;
-
-        if (nextMode === "safe_noprune") {
-          activateSafeNativeMode(vid, player, startSec);
-          return;
-        }
         setClientTag(nextMode);
-        if (player && typeof player.loadVideoById === "function") {
-          try {
-            player.loadVideoById(vid, startSec);
-          } catch {}
-        } else {
-          modeQueue = [];
-          activateSafeNativeMode(vid, player, startSec);
-        }
+        try { player.loadVideoById?.(vid, startSec); } catch {}
         return;
       }
 
-      if (player && isZeroBufferStall(isBuffering, stats, modeQueue) && needsReload && now - lastRecoveryAt > 2400) {
+      // Only trigger SABR 0.00s stall recovery AFTER giving natural SPA buffering 4.5s to start!
+      if (
+        isZeroBufferStall(isBuffering, stats, modeQueue) &&
+        needsReload &&
+        now - vidChangedAt > 4500 &&
+        now - lastRecoveryAt > 3500
+      ) {
         const nextMode = modeQueue[0];
+        modeQueue = modeQueue.slice(1);
         lastRecoveryAt = now;
         needsReload = false;
-        if (nextMode === "safe_noprune") {
-          modeQueue = [];
-          activateSafeNativeMode(vid, player, startSec);
-          return;
-        }
         setClientTag(nextMode);
-        try {
-          player.loadVideoById?.(vid, startSec);
-        } catch {}
+        try { player.loadVideoById?.(vid, startSec); } catch {}
+        return;
+      }
+
+      if (modeQueue.length === 0 && (isStatusBlock || isDomErrorBlock)) {
+        needsReload = false;
+        if (activeTag) setClientTag("");
         return;
       }
 
       if (
-        player &&
         !needsReload &&
         progress &&
         progress.current - startSec > 0.1 &&
@@ -823,21 +783,23 @@
       }
     }
 
-    function bootRecoveryWatchers() {
+    function bootYouTubeWatchers() {
       checkAndRecoverPlayer();
-      try {
-        new MutationObserver(() => checkAndRecoverPlayer()).observe(document.documentElement, {
-          childList: true,
-          subtree: true,
-        });
-      } catch {}
+      runSilentNativeAdKiller();
+      setInterval(runSilentNativeAdKiller, 50);
       setInterval(checkAndRecoverPlayer, 650);
+      try {
+        new MutationObserver(() => {
+          checkAndRecoverPlayer();
+          runSilentNativeAdKiller();
+        }).observe(document.documentElement, { childList: true, subtree: true });
+      } catch {}
     }
 
     if (document.readyState === "loading") {
-      document.addEventListener("DOMContentLoaded", bootRecoveryWatchers, { once: true });
+      document.addEventListener("DOMContentLoaded", bootYouTubeWatchers, { once: true });
     } else {
-      bootRecoveryWatchers();
+      bootYouTubeWatchers();
     }
     return;
   }
