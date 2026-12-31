@@ -413,7 +413,8 @@
     }
     if (clickedSkip) reportBlocked(1);
 
-    // 2. STRICTLY detect real in-stream ad (NEVER seek on lingering overlay alone — prevents skipping user's real video!)
+    // 2. STRICTLY detect real in-stream ad & ONLY seek once MSE video is ready (readyState >= 2)
+    //    (Never seek at readyState < 2 and never call undocumented finishAd() — prevents YouTube Error 282054944!)
     const strictAdActive =
       player.classList.contains("ad-showing") ||
       player.classList.contains("ad-interrupting");
@@ -426,18 +427,18 @@
           v.muted = true;
         }
         try {
-          // Only jump to end if duration is finite & short ad (<=240s) so livestreams/real videos are NEVER skipped!
-          if (Number.isFinite(v.duration) && v.duration > 0.3 && v.duration <= 240) {
-            v.currentTime = Math.max(v.currentTime, v.duration - 0.02);
+          if (v.readyState >= 2) {
+            if (Number.isFinite(v.duration) && v.duration > 0.5 && v.duration <= 180 && v.currentTime < v.duration - 0.15) {
+              v.currentTime = v.duration - 0.1;
+            }
+            if (v.playbackRate < 16) v.playbackRate = 16;
+            if (v.paused) v.play().catch(() => {});
           }
-          v.playbackRate = 16;
-          if (v.paused) v.play().catch(() => {});
         } catch {}
       }
       player.querySelectorAll(".ytp-ad-action-interstitial, .ytp-ad-action-interstitial-background-container, .ytp-ad-player-overlay-layout").forEach((n) => {
         n.style.setProperty("display", "none", "important");
       });
-      window.postMessage({ __hsRecoverYtPlayback: 1, inAd: true }, "*");
     } else if (v && (v.dataset.hsWasUnmuted === "1" || v.playbackRate > 4)) {
       delete v.dataset.hsWasUnmuted;
       v.muted = false;
@@ -465,8 +466,7 @@
       document.querySelectorAll("tp-yt-iron-overlay-backdrop").forEach((b) => b.remove());
       document.body?.style?.removeProperty("overflow");
       document.documentElement?.style?.removeProperty("overflow");
-      if (v && v.paused) v.play().catch(() => {});
-      window.postMessage({ __hsRecoverYtPlayback: 1, inAd: false }, "*");
+      if (v && v.paused && v.readyState >= 2) v.play().catch(() => {});
       reportBlocked(1);
     }
   }

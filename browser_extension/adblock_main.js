@@ -1,15 +1,14 @@
 /**
- * HyperShield MAIN-World Root AdBlocker v3.9.0 (Zero-Breakage Stealth Pruner + Anti-Adblock Defuser + Caption Bridge)
+ * HyperShield MAIN-World Root AdBlocker v3.9.1 (uBlock-Safe YouTube Pruner + Anti-Adblock Defuser + Caption Bridge)
  * Runs at document_start in MAIN world BEFORE site scripts execute:
- * 1) Zero-Breakage YouTube Pruner:
- *    - Preserves Response.url & Response.type (fixes "Có lỗi xảy ra / playback error") and prevents double-pruning!
- *    - Stealth HTTP 200 JSON responses for ad_break / pagead / stats/ads (zero ERR_BLOCKED_BY_CLIENT anti-adblock trigger).
- *    - Deep-prunes adPlacements / playerAds / adSlots / Shorts ads / enforcement popups across
- *      ytInitialPlayerResponse, ytInitialData, ytplayer.config, JSON.parse, fetch, Response.json/text & XHR
- *      while keeping streamingData, videoDetails, playbackTracking & captions 100% untouched.
+ * 1) Zero-Error YouTube Ad Pruner (fixes "Đã xảy ra lỗi. Vui lòng thử lại sau." / Playback Error 282054944!):
+ *    - NEVER replaces fetch() Response objects, NEVER fakes XHR readyState/status, NEVER hooks Response.prototype.text!
+ *    - Uses pure uBlock-Origin-style in-place JSON pruning ONLY on verified playerResponse/browse objects
+ *      (`adPlacements`, `playerAds`, `adSlots` + feed/sidebar `adSlotRenderer` cards), leaving
+ *      `streamingData`, `adBreakParams`, `playbackTracking`, `videoDetails` & `captions` 100% intact!
  * 2) Global Anti-Adblock Script Defuser (Funding Choices, Admiral, BlockAdBlock, FuckAdBlock, canRunAds).
  * 3) Anti-Popunder & Click-Hijack Blocker with Auth/Payment/Checkout safety allowlist.
- * 4) Instant YouTube CaptionTracks & /api/timedtext Bridge for HyperTranslate.
+ * 4) Passive YouTube CaptionTracks & /api/timedtext Bridge for HyperTranslate.
  */
 (() => {
   if (window.__hyperShieldMainInjected) return;
@@ -98,7 +97,7 @@
     } catch {}
   }
 
-  // 2. Global Anti-Adblock Script Defuser (Prevents "Please disable AdBlock" popups without breaking sites!)
+  // 2. Global Anti-Adblock Script Defuser (Only on non-Google/non-YouTube sites)
   if (!HOST.endsWith("google.com") && !HOST.endsWith("youtube.com")) {
     try {
       const noop = () => {};
@@ -126,40 +125,9 @@
     } catch {}
   }
 
-  // 3. YouTube Zero-Breakage Stealth Root Pruner (v3.9.0) + Instant CaptionTracks Bridge
+  // 3. YouTube Ultra-Safe In-Place Pruner (Zero fetch/XHR/Response tampering -> Zero Error 282054944!)
   if (HOST.endsWith("youtube.com")) {
-    const YT_AD_ARRAY_KEYS = new Set([
-      "adPlacements",
-      "playerAds",
-      "adSlots",
-    ]);
-    const YT_AD_DELETE_KEYS = new Set([
-      "adBreakParams",
-      "adBreakHeartbeatParams",
-      "adThrottlingParameters",
-      "adBreakService",
-      "instreamAdPlayerOverlayRenderer",
-      "actionCompanionAdRenderer",
-      "adInfoRenderer",
-      "linearAdSequenceRenderer",
-      "adSlotRenderer",
-      "inFeedAdLayoutRenderer",
-      "promotedSparklesWebRenderer",
-      "promotedSparklesTextSearchRenderer",
-      "brandVideoSingletonRenderer",
-      "brandVideoShelfRenderer",
-      "playerLegacyDesktopWatchAdsRenderer",
-      "bannerPromoRenderer",
-      "statementBannerRenderer",
-      "reelAdRenderer",
-      "shortsAdRenderer",
-      "searchPyvRenderer",
-      "bkaEnforcementMessageViewModel",
-      "enforcementMessageViewModel",
-      "adBlockerMessaging",
-      "mealbarPromoRenderer",
-    ]);
-    const YT_AD_ITEM_MARKERS = [
+    const FEED_AD_MARKERS = [
       "adSlotRenderer",
       "inFeedAdLayoutRenderer",
       "promotedSparklesWebRenderer",
@@ -175,8 +143,7 @@
       "promotedVideoRenderer",
       "searchPyvRenderer",
     ];
-    const YT_SAFE_WALK_KEYS = new Set([
-      "playerResponse",
+    const FEED_WALK_KEYS = new Set([
       "contents",
       "onResponseReceivedEndpoints",
       "onResponseReceivedActions",
@@ -193,17 +160,9 @@
       "appendContinuationItemsAction",
       "reloadContinuationItemsCommand",
       "continuationItems",
-      "auxiliaryUi",
-      "messageRenderers",
-      "overlay",
       "entries",
-      "reelWatchEndpoint",
-      "engagementPanels",
     ]);
-    const YT_SOFT_BLOCK_URL_RE =
-      /(?:\/youtubei\/v1\/player\/ad_break|\/get_midroll_info|\/pagead\/|\/api\/stats\/ads|\/pcs\/activeview|doubleclick\.net\/pagead|googlesyndication\.com\/pagead|googleadservices\.com\/pagead)/i;
 
-    const prunedResponses = new WeakSet();
     let lastEmittedCapKey = "";
 
     function emitYouTubeCaptions(obj) {
@@ -230,118 +189,94 @@
       } catch {}
     }
 
-    function isAdItem(it) {
+    function prunePlayerResponseInPlace(pr) {
+      if (!pr || typeof pr !== "object") return 0;
+      // Only prune genuine YouTube playerResponse objects (must have videoDetails / playabilityStatus / streamingData)
+      if (!("videoDetails" in pr) && !("playabilityStatus" in pr) && !("streamingData" in pr)) return 0;
+      let n = 0;
+      if (Array.isArray(pr.adPlacements) && pr.adPlacements.length > 0) {
+        n += pr.adPlacements.length;
+        pr.adPlacements = [];
+      }
+      if (Array.isArray(pr.playerAds) && pr.playerAds.length > 0) {
+        n += pr.playerAds.length;
+        pr.playerAds = [];
+      }
+      if (Array.isArray(pr.adSlots) && pr.adSlots.length > 0) {
+        n += pr.adSlots.length;
+        pr.adSlots = [];
+      }
+      if (pr.auxiliaryUi?.messageRenderers?.bkaEnforcementMessageViewModel) {
+        delete pr.auxiliaryUi.messageRenderers.bkaEnforcementMessageViewModel;
+        n++;
+      }
+      return n;
+    }
+
+    function isFeedAdItem(it) {
       if (!it || typeof it !== "object") return false;
-      for (const mk of YT_AD_ITEM_MARKERS) {
+      for (const mk of FEED_AD_MARKERS) {
         if (mk in it) return true;
       }
-      if (it.richItemRenderer?.content) {
-        const c = it.richItemRenderer.content;
-        for (const mk of YT_AD_ITEM_MARKERS) {
-          if (mk in c) return true;
+      const rc = it.richItemRenderer?.content;
+      if (rc && typeof rc === "object") {
+        for (const mk of FEED_AD_MARKERS) {
+          if (mk in rc) return true;
         }
-      }
-      if (it.itemSectionRenderer?.contents?.length === 1) {
-        const c0 = it.itemSectionRenderer.contents[0];
-        if (c0 && (c0.adSlotRenderer || c0.promotedSparklesWebRenderer || c0.inFeedAdLayoutRenderer)) return true;
       }
       return false;
     }
 
-    function stripYouTubeAds(obj, depth = 0, seen = null) {
-      if (!obj || typeof obj !== "object" || depth > 12) return obj;
-      if (depth === 0) emitYouTubeCaptions(obj);
-      if (isPaused()) return obj;
+    function pruneFeedAdsInPlace(obj, depth = 0, seen = null) {
+      if (!obj || typeof obj !== "object" || depth > 10) return 0;
       const visited = seen || new WeakSet();
-      if (visited.has(obj)) return obj;
+      if (visited.has(obj)) return 0;
       visited.add(obj);
 
+      let n = 0;
+      if (Array.isArray(obj)) {
+        for (let i = obj.length - 1; i >= 0; i--) {
+          const it = obj[i];
+          if (isFeedAdItem(it)) {
+            obj.splice(i, 1);
+            n++;
+          } else if (it && typeof it === "object") {
+            n += pruneFeedAdsInPlace(it, depth + 1, visited);
+          }
+        }
+        return n;
+      }
+
+      if (obj.playerResponse && typeof obj.playerResponse === "object") {
+        n += prunePlayerResponseInPlace(obj.playerResponse);
+      }
+      for (const k of Object.keys(obj)) {
+        if (FEED_WALK_KEYS.has(k) && obj[k] && typeof obj[k] === "object") {
+          n += pruneFeedAdsInPlace(obj[k], depth + 1, visited);
+        }
+      }
+      return n;
+    }
+
+    function safeCleanYouTubeObject(obj) {
+      if (!obj || typeof obj !== "object") return obj;
+      emitYouTubeCaptions(obj);
+      if (isPaused()) return obj;
       try {
         let stripped = 0;
-        if (Array.isArray(obj)) {
-          for (let i = obj.length - 1; i >= 0; i--) {
-            const it = obj[i];
-            if (isAdItem(it)) {
-              obj.splice(i, 1);
-              stripped++;
-            } else if (it && typeof it === "object") {
-              stripYouTubeAds(it, depth + 1, visited);
-            }
-          }
-          if (stripped > 0) window.postMessage({ __hsBlocked: stripped }, "*");
-          return obj;
+        stripped += prunePlayerResponseInPlace(obj);
+        if (obj.playerResponse && typeof obj.playerResponse === "object") {
+          stripped += prunePlayerResponseInPlace(obj.playerResponse);
         }
-
-        for (const k of Object.keys(obj)) {
-          if (YT_AD_ARRAY_KEYS.has(k)) {
-            if (Array.isArray(obj[k]) && obj[k].length > 0) stripped += obj[k].length;
-            else if (obj[k]) stripped += 1;
-            obj[k] = [];
-            continue;
-          }
-          if (YT_AD_DELETE_KEYS.has(k)) {
-            delete obj[k];
-            stripped++;
-            continue;
-          }
-          const val = obj[k];
-          if (val && typeof val === "object" && YT_SAFE_WALK_KEYS.has(k)) {
-            stripYouTubeAds(val, depth + 1, visited);
-          }
-        }
-        if (obj.playabilityStatus?.errorScreen?.enforcementMessageViewModel) {
-          delete obj.playabilityStatus.errorScreen.enforcementMessageViewModel;
-          stripped++;
+        if ("contents" in obj || "onResponseReceivedEndpoints" in obj || "onResponseReceivedActions" in obj) {
+          stripped += pruneFeedAdsInPlace(obj, 0, null);
         }
         if (stripped > 0) window.postMessage({ __hsBlocked: stripped }, "*");
       } catch {}
       return obj;
     }
 
-    function hasAdKeywords(txt) {
-      return (
-        txt.includes("adPlacements") ||
-        txt.includes("playerAds") ||
-        txt.includes("adSlots") ||
-        txt.includes("adSlotRenderer") ||
-        txt.includes("bkaEnforcementMessageViewModel") ||
-        txt.includes("enforcementMessageViewModel") ||
-        txt.includes("inFeedAdLayoutRenderer") ||
-        txt.includes("promotedSparkles") ||
-        txt.includes("reelAdRenderer") ||
-        txt.includes("mealbarPromoRenderer")
-      );
-    }
-
-    function maybePruneJsonText(txt) {
-      if (isPaused() || typeof txt !== "string" || txt.length < 24 || txt.charCodeAt(0) !== 123) return txt;
-      if (!hasAdKeywords(txt)) return txt;
-      try {
-        const parsed = origParse(txt);
-        stripYouTubeAds(parsed);
-        return JSON.stringify(parsed);
-      } catch {
-        return txt;
-      }
-    }
-
-    function makePreservedResponse(bodyText, origRes) {
-      const headers = new Headers(origRes.headers);
-      headers.delete("content-length");
-      headers.delete("content-encoding");
-      const patched = new Response(bodyText, {
-        status: origRes.status,
-        statusText: origRes.statusText,
-        headers,
-      });
-      try {
-        Object.defineProperty(patched, "url", { configurable: true, value: origRes.url });
-      } catch {}
-      prunedResponses.add(patched);
-      return patched;
-    }
-
-    // Bridge messages from adblock.js & translator.js
+    // Caption bridge messages for HyperTranslate (100% read-only on player)
     window.addEventListener("message", (ev) => {
       if (ev.source !== window || !ev.data) return;
       if (ev.data.__htrRequestYtCaptions) {
@@ -368,15 +303,6 @@
           if (ccBtn) ccBtn.click();
         } catch {}
       }
-      if (ev.data.__hsRecoverYtPlayback && !isPaused()) {
-        try {
-          const mp = document.getElementById("movie_player");
-          if (mp) {
-            if (ev.data.inAd && typeof mp.finishAd === "function") mp.finishAd();
-            if (typeof mp.playVideo === "function") mp.playVideo();
-          }
-        } catch {}
-      }
     });
 
     function emitInterceptedTimedText(urlStr, jsonData) {
@@ -392,93 +318,80 @@
       } catch {}
     }
 
-    // Hook ytInitialPlayerResponse, ytInitialData & ytplayer.config
+    // Hook ytInitialPlayerResponse & ytInitialData in-place
     let _ytInitResp = window.ytInitialPlayerResponse;
-    if (_ytInitResp) stripYouTubeAds(_ytInitResp);
+    if (_ytInitResp) safeCleanYouTubeObject(_ytInitResp);
     try {
       Object.defineProperty(window, "ytInitialPlayerResponse", {
         configurable: true,
         get() { return _ytInitResp; },
-        set(val) { _ytInitResp = stripYouTubeAds(val); },
+        set(val) { _ytInitResp = safeCleanYouTubeObject(val); },
       });
     } catch {}
 
     let _ytInitData = window.ytInitialData;
-    if (_ytInitData) stripYouTubeAds(_ytInitData);
+    if (_ytInitData) safeCleanYouTubeObject(_ytInitData);
     try {
       Object.defineProperty(window, "ytInitialData", {
         configurable: true,
         get() { return _ytInitData; },
-        set(val) { _ytInitData = stripYouTubeAds(val); },
+        set(val) { _ytInitData = safeCleanYouTubeObject(val); },
       });
     } catch {}
 
-    // Hook JSON.parse cleanly with fast pre-check
+    // Safe in-place pruning on JSON.parse (strictly checks for playerResponse/feed markers)
     const origParse = JSON.parse;
     JSON.parse = function (text) {
       const res = origParse.apply(this, arguments);
-      if (res && typeof res === "object" && typeof text === "string" && (hasAdKeywords(text) || text.includes("captionTracks"))) {
-        return stripYouTubeAds(res);
+      if (
+        res &&
+        typeof res === "object" &&
+        typeof text === "string" &&
+        (text.includes('"adPlacements"') ||
+          text.includes('"playerAds"') ||
+          text.includes('"adSlots"') ||
+          text.includes('"adSlotRenderer"') ||
+          text.includes('"inFeedAdLayoutRenderer"') ||
+          text.includes('"captionTracks"'))
+      ) {
+        return safeCleanYouTubeObject(res);
       }
       return res;
     };
 
-    // Hook Response.prototype.json & Response.prototype.text (skip already-pruned Responses!)
+    // Safe in-place pruning on Response.prototype.json (NEVER modifies Response object itself!)
     const origRespJson = Response.prototype.json;
     Response.prototype.json = async function () {
       const data = await origRespJson.apply(this, arguments);
-      if (!prunedResponses.has(this) && data && typeof data === "object" && ("adPlacements" in data || "playerAds" in data || "adSlots" in data || "captions" in data || "playerResponse" in data || "contents" in data || "onResponseReceivedEndpoints" in data)) {
-        return stripYouTubeAds(data);
+      if (
+        data &&
+        typeof data === "object" &&
+        ("adPlacements" in data ||
+          "playerAds" in data ||
+          "adSlots" in data ||
+          "playerResponse" in data ||
+          "captions" in data ||
+          "contents" in data ||
+          "onResponseReceivedEndpoints" in data)
+      ) {
+        return safeCleanYouTubeObject(data);
       }
       return data;
     };
 
-    const origRespText = Response.prototype.text;
-    Response.prototype.text = async function () {
-      const txt = await origRespText.apply(this, arguments);
-      if (prunedResponses.has(this)) return txt;
-      return maybePruneJsonText(txt);
-    };
-
-    // Hook fetch: stealth HTTP 200 empty JSON for ad endpoints + URL-preserving pruned Response for player/next/browse
+    // 100% PASSIVE fetch & XHR listeners strictly for /api/timedtext subtitles (NEVER alters or blocks YouTube requests!)
     const origFetch = window.fetch;
-    window.fetch = async function (input) {
-      const u = typeof input === "string" ? input : input?.url || "";
-      if (!isPaused() && YT_SOFT_BLOCK_URL_RE.test(u)) {
-        window.postMessage({ __hsBlocked: 1 }, "*");
-        const body = u.includes("/youtubei/v1/player/ad_break")
-          ? '{"adPlacements":[],"playerAds":[],"adSlots":[]}'
-          : "{}";
-        const fake = new Response(body, { status: 200, headers: { "Content-Type": "application/json" } });
-        try { Object.defineProperty(fake, "url", { configurable: true, value: u }); } catch {}
-        prunedResponses.add(fake);
-        return fake;
-      }
-      const res = await origFetch.apply(this, arguments);
+    window.fetch = function (input) {
+      const p = origFetch.apply(this, arguments);
       try {
+        const u = typeof input === "string" ? input : input?.url || "";
         if (u.includes("/api/timedtext")) {
-          res.clone().json().then((j) => emitInterceptedTimedText(u, j)).catch(() => {});
-        } else if (
-          res.ok &&
-          (u.includes("/youtubei/v1/player") ||
-            u.includes("/youtubei/v1/next") ||
-            u.includes("/youtubei/v1/browse") ||
-            u.includes("/youtubei/v1/reel/"))
-        ) {
-          const ct = res.headers.get("content-type") || "";
-          if (ct.includes("json")) {
-            const txt = await res.clone().text();
-            const cleaned = maybePruneJsonText(txt);
-            if (cleaned !== txt) {
-              return makePreservedResponse(cleaned, res);
-            }
-          }
+          p.then((res) => res?.clone?.().json().then((j) => emitInterceptedTimedText(u, j)).catch(() => {})).catch(() => {});
         }
       } catch {}
-      return res;
+      return p;
     };
 
-    // Hook XMLHttpRequest cleanly (stealth 200 JSON response for ad endpoints)
     const origXhrOpen = XMLHttpRequest.prototype.open;
     const origXhrSend = XMLHttpRequest.prototype.send;
     XMLHttpRequest.prototype.open = function (method, url) {
@@ -486,24 +399,6 @@
       return origXhrOpen.apply(this, arguments);
     };
     XMLHttpRequest.prototype.send = function () {
-      if (!isPaused() && this.__hsUrl && YT_SOFT_BLOCK_URL_RE.test(this.__hsUrl)) {
-        window.postMessage({ __hsBlocked: 1 }, "*");
-        const body = this.__hsUrl.includes("/youtubei/v1/player/ad_break")
-          ? '{"adPlacements":[],"playerAds":[],"adSlots":[]}'
-          : "{}";
-        try {
-          Object.defineProperty(this, "readyState", { configurable: true, value: 4 });
-          Object.defineProperty(this, "status", { configurable: true, value: 200 });
-          Object.defineProperty(this, "responseText", { configurable: true, value: body });
-          Object.defineProperty(this, "response", { configurable: true, value: body });
-          setTimeout(() => {
-            try { this.onreadystatechange?.(); } catch {}
-            try { this.onload?.(); } catch {}
-            try { this.dispatchEvent(new Event("load")); } catch {}
-          }, 1);
-        } catch {}
-        return;
-      }
       if (this.__hsUrl && this.__hsUrl.includes("/api/timedtext")) {
         const capUrl = this.__hsUrl;
         this.addEventListener("load", () => {
