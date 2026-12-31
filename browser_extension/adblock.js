@@ -74,6 +74,7 @@
     .catfish-ad, .catfish-banner, #catfish, .ad-catfish, .balloon-ad, .popup-ad, .ads-float,
     .banner-qc, .qc-float, .qc-bottom, [id*="catfish"], [class*="catfish"],
     [data-ad-slot], [data-google-query-id] > iframe[title*="Advertisement"],
+    .fc-ab-root, .fc-dialog-overlay, .fc-consent-root:has(.fc-ab-dialog),
     ytd-enforcement-message-view-model, tp-yt-paper-dialog:has(ytd-enforcement-message-view-model),
     [data-hypershield-hidden="1"] {
       display: none !important;
@@ -147,10 +148,16 @@
     ytd-promoted-sparkles-web-renderer,
     ytd-promoted-sparkles-text-search-renderer,
     ytd-promoted-video-renderer,
+    ytd-compact-promoted-video-renderer,
     ytd-display-ad-renderer,
     ytd-companion-slot-renderer,
     ytd-player-legacy-desktop-watch-ads-renderer,
+    ytd-brand-video-shelf-renderer,
+    ytd-brand-video-singleton-renderer,
     ytd-merch-shelf-renderer,
+    ytd-rich-item-renderer:has(ytd-ad-slot-renderer),
+    ytd-rich-section-renderer:has(ytd-statement-banner-renderer),
+    ytd-reel-video-renderer:has(ytd-ad-slot-renderer),
     #player-ads,
     #masthead-ad,
     .ytp-ad-overlay-container,
@@ -166,13 +173,18 @@
     .ytp-ad-image-overlay,
     .ytp-ad-progress-list,
     .ytp-ad-preview-container,
+    .ytp-pause-overlay,
     .ytp-suggested-action,
-    .video-ads.ytp-ad-module,
     ytd-engagement-panel-section-list-renderer[target-id="engagement-panel-ads"] {
       display: none !important;
       visibility: hidden !important;
       opacity: 0 !important;
       pointer-events: none !important;
+    }
+    /* Keep skip button container clickable in DOM so instant auto-skip always fires */
+    .ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern {
+      opacity: 0.01 !important;
+      pointer-events: auto !important;
     }
   `;
 
@@ -225,7 +237,7 @@
   const SPAM_AD_HREF_RE = /(?:popads|popcash|propellerads|adsterra|effectivegatecpm|monetag|exoclick|clickadu|admaven|kubet|hi88|jun88|new88|f8bet|789bet|shbet|go88|sunwin|rikvip|188bet|w88|fun88|fb88|mb66|okvip|ae888|sv388|bet365|s\.shopee\.vn|go\.isclix)/i;
 
   function getVisibleOnlyText(el) {
-    // Reconstructs Facebook's obfuscated "Sponsored" / "Được tài trợ" split across hidden decoy <span>s!
+    // Reconstructs Facebook 2025/2026 obfuscated "Sponsored" / "Được tài trợ" (hidden decoy spans + CSS flex order!)
     let out = "";
     const walk = (node) => {
       if (node.nodeType === 3) {
@@ -239,26 +251,47 @@
         st.visibility === "hidden" ||
         parseFloat(st.opacity) < 0.05 ||
         parseFloat(st.fontSize) < 2 ||
-        st.position === "absolute" && (parseInt(st.top, 10) > 500 || parseInt(st.left, 10) < -200)
+        (st.position === "absolute" && (parseInt(st.top, 10) > 500 || parseInt(st.left, 10) < -200))
       ) {
         return;
       }
-      for (const ch of node.childNodes) walk(ch);
+      const children = Array.from(node.childNodes);
+      // Sort flex-ordered children by CSS `order` so scrambled letters decode accurately!
+      if ((st.display === "flex" || st.display === "inline-flex") && children.length > 1 && children.length <= 40) {
+        const ordered = children.map((ch, idx) => ({
+          ch,
+          idx,
+          ord: ch.nodeType === 1 ? (parseInt(getComputedStyle(ch).order, 10) || 0) : 0,
+        }));
+        ordered.sort((a, b) => a.ord - b.ord || a.idx - b.idx);
+        for (const item of ordered) walk(item.ch);
+        return;
+      }
+      for (const ch of children) walk(ch);
     };
     walk(el);
     return out.replace(/\s+/g, " ").trim();
   }
 
-  function hasSponsoredLabel(container, maxCheck = 65) {
+  function hasSponsoredLabel(container, maxCheck = 75) {
+    // Fast direct markers used by Facebook 2025/2026 & modern social feeds
+    if (HOST.endsWith("facebook.com")) {
+      if (container.querySelector('a[href*="/ads/about"], a[href*="ad_id="], a[href*="ads/library"]')) return true;
+    }
     const nodes = container.querySelectorAll("span, a, div[role='button'], p");
     const lim = Math.min(nodes.length, maxCheck);
     for (let i = 0; i < lim; i++) {
       const n = nodes[i];
       const aria = (n.getAttribute("aria-label") || "").trim();
       if (aria && (SPONSORED_EXACT_RE.test(aria) || SPONSORED_PREFIX_RE.test(aria))) return true;
+      const labelledBy = n.getAttribute("aria-labelledby");
+      if (labelledBy) {
+        const refEl = document.getElementById(labelledBy);
+        const refTxt = (refEl?.textContent || "").trim();
+        if (refTxt && (SPONSORED_EXACT_RE.test(refTxt) || SPONSORED_PREFIX_RE.test(refTxt))) return true;
+      }
       if (n.children.length > 2) {
-        // Check Facebook obfuscated multi-span Sponsored label (<a href="/ads/..."> or multi-char spans)
-        if (HOST.endsWith("facebook.com") && n.tagName === "A" && n.children.length >= 4 && n.children.length <= 36) {
+        if (HOST.endsWith("facebook.com") && (n.tagName === "A" || n.tagName === "SPAN") && n.children.length >= 3 && n.children.length <= 42) {
           const vis = getVisibleOnlyText(n);
           if (vis && (SPONSORED_EXACT_RE.test(vis) || SPONSORED_PREFIX_RE.test(vis))) return true;
         }
@@ -372,30 +405,45 @@
           v.muted = true;
         }
         try {
-          if (Number.isFinite(v.duration) && v.duration > 0 && v.duration < 300) {
-            v.currentTime = Math.max(v.currentTime, v.duration - 0.05);
+          if (Number.isFinite(v.duration) && v.duration > 0 && v.duration < 600) {
+            v.currentTime = Math.max(v.currentTime, v.duration - 0.02);
           }
           v.playbackRate = 16;
           if (v.paused) v.play().catch(() => {});
         } catch {}
       }
-      // Remove interstitial backdrop nodes if stuck after ad ends
-      player.querySelectorAll(".ytp-ad-action-interstitial, .ytp-ad-action-interstitial-background-container").forEach((n) => {
+      player.querySelectorAll(".ytp-ad-action-interstitial, .ytp-ad-action-interstitial-background-container, .ytp-ad-player-overlay-layout").forEach((n) => {
         n.style.setProperty("display", "none", "important");
       });
+      window.postMessage({ __hsRecoverYtPlayback: 1 }, "*");
     } else if (v && v.dataset.hsWasUnmuted === "1") {
       delete v.dataset.hsWasUnmuted;
       v.muted = false;
       if (v.playbackRate > 4) v.playbackRate = 1;
     }
 
-    // 3. Auto-dismiss YouTube anti-adblock enforcement popup if it ever appears
-    const enf = document.querySelector("ytd-enforcement-message-view-model");
+    // 3. Auto-skip YouTube Shorts sponsored ads
+    if (location.pathname.startsWith("/shorts/")) {
+      const activeShort = document.querySelector("ytd-reel-video-renderer[is-active]");
+      if (activeShort && (activeShort.querySelector("ytd-ad-slot-renderer") || hasSponsoredLabel(activeShort, 30))) {
+        const nextBtn = document.querySelector("#navigation-button-down button, button[aria-label*='Next'], button[aria-label*='Tiếp theo']");
+        if (nextBtn) {
+          forceClickElement(nextBtn);
+          reportBlocked(1);
+        }
+      }
+    }
+
+    // 4. Auto-dismiss YouTube anti-adblock enforcement popup & restore playback immediately
+    const enf = document.querySelector("ytd-enforcement-message-view-model, tp-yt-paper-dialog:has(ytd-enforcement-message-view-model)");
     if (enf) {
       const dlg = enf.closest("tp-yt-paper-dialog") || enf;
       dlg.remove();
       document.querySelectorAll("tp-yt-iron-overlay-backdrop").forEach((b) => b.remove());
+      document.body?.style?.removeProperty("overflow");
+      document.documentElement?.style?.removeProperty("overflow");
       if (v && v.paused) v.play().catch(() => {});
+      window.postMessage({ __hsRecoverYtPlayback: 1 }, "*");
       reportBlocked(1);
     }
   }
@@ -463,7 +511,12 @@
         hideNode(el);
       });
     }
-    // 7. Sweep floating spam banners, catfish gambling GIFs & invisible click-hijack traps
+    // 7. Sweep floating spam banners, Google Funding Choices walls & invisible click-hijack traps
+    document.querySelectorAll(".fc-ab-root, .fc-dialog-overlay").forEach((w) => {
+      hideNode(w);
+      document.body?.style?.removeProperty("overflow");
+      document.documentElement?.style?.removeProperty("overflow");
+    });
     sweepFloatingSpamOverlays();
   }
 
