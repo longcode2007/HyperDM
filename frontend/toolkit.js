@@ -3738,8 +3738,11 @@
   let hnState = null;
   let hnFilter = "all";
   let hnSelectedColor = "yellow";
+  let hnSelectedSticker = "📌";
   let hnOpenReports = new Set();
   let hnPollId = null;
+  let hnLastSoundsSig = "";
+  let hnLastThemesSig = "";
 
   function fmtNoteTimer(sec) {
     const s = Math.max(0, Number(sec) || 0);
@@ -3748,12 +3751,127 @@
     return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
   }
 
+  function applyBoardThemeClass(themeId) {
+    const stage = $("hn-board-stage");
+    if (!stage) return;
+    Array.from(stage.classList).forEach((c) => {
+      if (c.startsWith("hn-board-theme-")) stage.classList.remove(c);
+    });
+    stage.classList.add(`hn-board-theme-${themeId || "dark_note"}`);
+  }
+
+  function renderNotesThemes(themes, activeTheme) {
+    const box = $("hn-theme-picker");
+    if (!box || !Array.isArray(themes)) return;
+    const sig = JSON.stringify([themes, activeTheme]);
+    if (sig === hnLastThemesSig) return;
+    hnLastThemesSig = sig;
+    box.innerHTML =
+      `<span style="font-size:11.5px;font-weight:700;opacity:0.88">🎨 Mẫu Note:</span>` +
+      themes
+        .map(
+          (th) => `
+        <button type="button" class="hn-theme-chip ${th.id === activeTheme ? "active" : ""}" data-hn-theme="${esc(th.id)}">
+          <span class="hn-theme-swatch" style="background:${esc(th.preview)};border-color:${esc(th.accent)}"></span>
+          <span>${esc(th.name)}</span>
+        </button>`
+        )
+        .join("");
+    box.querySelectorAll("[data-hn-theme]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const tid = btn.dataset.hnTheme || "dark_note";
+        applyBoardThemeClass(tid);
+        const r = await fetch("/api/notes/config", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ widget_theme: tid }),
+        });
+        if (r.ok) {
+          renderNotesState(await r.json(), false);
+          tkToast(`🎨 Đã đổi mẫu Giấy Note (đồng bộ cả Desktop)!`, "success");
+        }
+      });
+    });
+  }
+
+  function renderNotesSounds(sounds, activeSound) {
+    const sel = $("hn-cfg-sound");
+    const listBox = $("hn-custom-sounds-list");
+    if (!sel || !sounds) return;
+    const sig = JSON.stringify([sounds, activeSound]);
+    if (sig === hnLastSoundsSig) return;
+    hnLastSoundsSig = sig;
+
+    const custom = sounds.custom || [];
+    const builtin = sounds.builtin || [];
+    const opts = [];
+    if (custom.length) {
+      opts.push(
+        `<optgroup label="🎶 Âm thanh riêng của bạn">${custom
+          .map((s) => `<option value="${esc(s.id)}">${esc(s.name)}</option>`)
+          .join("")}</optgroup>`
+      );
+    }
+    opts.push(
+      `<optgroup label="🔔 Âm thanh có sẵn">${builtin
+        .map((s) => `<option value="${esc(s.id)}">${esc(s.name)}</option>`)
+        .join("")}</optgroup>`
+    );
+    sel.innerHTML = opts.join("");
+    sel.value = activeSound || "chime";
+
+    if (listBox) {
+      if (!custom.length) {
+        listBox.innerHTML = "";
+      } else {
+        listBox.innerHTML = custom
+          .map(
+            (s) => `
+          <div class="hn-snd-row">
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.name)}</span>
+            <div style="display:flex;gap:4px;flex-shrink:0">
+              <button type="button" class="btn" data-hn-splay="${esc(s.id)}" style="padding:2px 6px;font-size:10.5px" title="Nghe thử">🔊</button>
+              <button type="button" class="btn" data-hn-sdel="${esc(s.id)}" style="padding:2px 6px;font-size:10.5px;color:#f87171" title="Xóa âm thanh">🗑️</button>
+            </div>
+          </div>`
+          )
+          .join("");
+        listBox.querySelectorAll("[data-hn-splay]").forEach((b) => {
+          b.addEventListener("click", async () => {
+            await fetch("/api/notes/timer", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "test_bell", sound_id: b.dataset.hnSplay }),
+            });
+          });
+        });
+        listBox.querySelectorAll("[data-hn-sdel]").forEach((b) => {
+          b.addEventListener("click", async () => {
+            const r = await fetch(`/api/notes/sounds/${encodeURIComponent(b.dataset.hnSdel)}`, { method: "DELETE" });
+            if (r.ok) {
+              const d = await r.json();
+              hnLastSoundsSig = "";
+              if (d.state) renderNotesState(d.state, false);
+              tkToast("Đã xóa âm thanh tùy chỉnh.", "info");
+            }
+          });
+        });
+      }
+    }
+  }
+
   function renderNotesState(data, isPoll = false) {
     if (!data) return;
     hnState = data;
     const cfg = data.config || {};
     const tm = data.timer || {};
     const st = data.stats || {};
+
+    applyBoardThemeClass(cfg.widget_theme || "dark_note");
+    renderNotesThemes(data.themes || [], cfg.widget_theme || "dark_note");
+    if (document.activeElement !== $("hn-cfg-sound")) {
+      renderNotesSounds(data.sounds, cfg.bell_sound || "chime");
+    }
 
     if (!isPoll) {
       if ($("hn-cfg-work")) $("hn-cfg-work").value = cfg.work_minutes ?? 45;
@@ -3841,7 +3959,7 @@
             <div class="hn-note-head">
               <input type="checkbox" class="hn-tchk" data-hn-tid="${esc(t.id)}" ${done ? "checked" : ""} style="width:16px;height:16px;margin-top:2px;cursor:pointer" />
               <div style="flex:1;min-width:0">
-                <div class="hn-note-title">${esc(t.title)}</div>
+                <div class="hn-note-title">${esc(t.sticker || "📌")} ${esc(t.title)}</div>
                 <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:4px;font-size:10.8px;color:#cbd5e1">
                   ${t.date ? `<span class="tk-tag" style="font-size:10px;padding:1px 6px">📅 ${esc(t.date)}</span>` : ""}
                   ${timeStr ? `<span class="tk-tag" style="font-size:10px;padding:1px 6px">${esc(timeStr)}</span>` : ""}
@@ -3973,6 +4091,35 @@
           document.querySelectorAll("#hn-color-picker .hn-cdot").forEach((x) => x.classList.toggle("active", x === dot));
         });
       });
+      document.querySelectorAll("#hn-sticker-picker .hn-sticker-btn").forEach((b) => {
+        b.addEventListener("click", () => {
+          hnSelectedSticker = b.dataset.st || "📌";
+          document.querySelectorAll("#hn-sticker-picker .hn-sticker-btn").forEach((x) => x.classList.toggle("active", x === b));
+        });
+      });
+      document.querySelectorAll("#hn-quick-slots [data-hn-slot]").forEach((b) => {
+        b.addEventListener("click", () => {
+          const v = b.dataset.hnSlot;
+          const pad2 = (n) => String(n).padStart(2, "0");
+          const now = new Date();
+          if (v === "morning") {
+            if ($("hn-start")) $("hn-start").value = "08:00";
+            if ($("hn-end")) $("hn-end").value = "11:30";
+          } else if (v === "afternoon") {
+            if ($("hn-start")) $("hn-start").value = "13:30";
+            if ($("hn-end")) $("hn-end").value = "17:30";
+          } else if (v === "evening") {
+            if ($("hn-start")) $("hn-start").value = "19:30";
+            if ($("hn-end")) $("hn-end").value = "22:00";
+          } else {
+            const mins = Number(v) || 60;
+            const end = new Date(now.getTime() + mins * 60000);
+            if ($("hn-start")) $("hn-start").value = `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
+            if ($("hn-end")) $("hn-end").value = `${pad2(end.getHours())}:${pad2(end.getMinutes())}`;
+          }
+          if ($("hn-date") && !$("hn-date").value) $("hn-date").value = now.toISOString().slice(0, 10);
+        });
+      });
       $("hn-ac-type")?.addEventListener("change", () => {
         const v = $("hn-ac-type").value;
         $("hn-ac-extra")?.classList.toggle("hidden", v !== "file_exists" && v !== "process_used");
@@ -3998,6 +4145,7 @@
             category: $("hn-cat")?.value || "Công việc",
             priority: $("hn-prio")?.value || "medium",
             color: hnSelectedColor,
+            sticker: hnSelectedSticker,
             pinned_desktop: !!$("hn-pin-desktop")?.checked,
             auto_check_type: $("hn-ac-type")?.value || "none",
             auto_check_target: $("hn-ac-target")?.value || "",
@@ -4023,7 +4171,47 @@
       $("hn-tm-break")?.addEventListener("click", () => sendTimer("start_break"));
       $("hn-tm-pause")?.addEventListener("click", () => sendTimer(hnState?.timer?.running ? "pause" : "resume"));
       $("hn-tm-reset")?.addEventListener("click", () => sendTimer("reset"));
-      $("hn-tm-bell")?.addEventListener("click", () => { sendTimer("test_bell"); tkToast("🔔 Đang phát chuông thử nghiệm!", "info"); });
+      $("hn-tm-bell")?.addEventListener("click", () => {
+        const sid = $("hn-cfg-sound")?.value || "";
+        fetch("/api/notes/timer", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "test_bell", sound_id: sid }),
+        }).then((r) => r.ok ? r.json() : null).then((d) => { if (d) renderNotesState(d, false); });
+        tkToast("🔔 Đang phát chuông thử nghiệm!", "info");
+      });
+      $("hn-snd-preview")?.addEventListener("click", () => {
+        const sid = $("hn-cfg-sound")?.value || "chime";
+        fetch("/api/notes/timer", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "test_bell", sound_id: sid }),
+        });
+        tkToast("🔊 Đang phát thử âm thanh đã chọn!", "info");
+      });
+      $("hn-snd-upload-btn")?.addEventListener("click", () => $("hn-sound-file")?.click());
+      $("hn-sound-file")?.addEventListener("change", async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        try {
+          tkToast(`⏳ Đang xử lý âm thanh "${file.name}"...`, "info");
+          const dataUrl = await readFileAsDataUrl(file);
+          const r = await fetch("/api/notes/sounds/upload", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ filename: file.name, name: file.name.replace(/\.[^.]+$/, ""), data_url: dataUrl, activate: true }),
+          });
+          const d = await r.json();
+          if (!r.ok) return tkToast(d.detail || "Không thêm được âm thanh!", "error");
+          hnLastSoundsSig = "";
+          if (d.state) renderNotesState(d.state, false);
+          tkToast(`🎶 Đã thêm & kích hoạt âm thanh "${d.sound?.name || file.name}"!`, "success");
+        } catch (err) {
+          tkToast(`Lỗi tải âm thanh: ${err.message}`, "error");
+        } finally {
+          e.target.value = "";
+        }
+      });
 
       $("hn-btn-widget")?.addEventListener("click", async () => {
         const r = await fetch("/api/notes/widget/toggle", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });

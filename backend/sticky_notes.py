@@ -6,43 +6,170 @@ and Automatic PC Task Verification (file existence / app usage duration / schedu
 from __future__ import annotations
 
 import asyncio
+import base64
 import csv
 import datetime
 import io
 import json
+import math
 import os
+import re
+import shutil
+import struct
 import subprocess
 import sys
 import threading
 import time
 import uuid
+import wave
 from pathlib import Path
 from typing import Any, Optional
 
-from .config import BASE_DIR, DATA_DIR
+from .config import BASE_DIR, DATA_DIR, get_ffmpeg_path
 
 NOTES_DIR = DATA_DIR / "sticky_notes"
 NOTES_DIR.mkdir(parents=True, exist_ok=True)
+SOUNDS_DIR = NOTES_DIR / "sounds"
+SOUNDS_DIR.mkdir(parents=True, exist_ok=True)
 NOTES_DB_FILE = NOTES_DIR / "notes_data.json"
+CUSTOM_SOUNDS_FILE = NOTES_DIR / "custom_sounds.json"
 WIDGET_STATE_FILE = NOTES_DIR / "widget_state.json"
 WIDGET_ACTION_FILE = NOTES_DIR / "widget_action.json"
+
+BUILTIN_SOUNDS: list[dict[str, str]] = [
+    {"id": "chime", "name": "🎵 Chuông gió êm dịu", "desc": "Hợp âm chuông gió trong trẻo"},
+    {"id": "bell", "name": "🔔 Chuông đồng hồ rõ", "desc": "Tiếng chuông vang gọn gàng"},
+    {"id": "gentle", "name": "🍃 Tiếng gõ nhẹ nhàng", "desc": "Âm gỗ dịu nhẹ không giật mình"},
+    {"id": "piano", "name": "🎹 Hợp âm Piano học tập", "desc": "Nốt đàn piano ấm áp thư giãn"},
+    {"id": "arcade", "name": "🕹️ Retro 8-bit vui nhộn", "desc": "Giai điệu game cổ điển năng động"},
+    {"id": "zen", "name": "🧘 Chuông thiền Zen", "desc": "Tiếng chuông đồng ngân sâu thư thái"},
+    {"id": "alarm", "name": "🚨 Chuông báo thức mạnh", "desc": "3 nhịp báo rõ ràng chống quên giờ"},
+]
+
+NOTE_THEMES: list[dict[str, str]] = [
+    {"id": "dark_note", "name": "🌙 Midnight Gold", "preview": "#0f172a", "accent": "#facc15"},
+    {"id": "warm_paper", "name": "📜 Giấy Post-it Vàng", "preview": "#fef3c7", "accent": "#d97706"},
+    {"id": "sakura", "name": "🌸 Sakura Pastel", "preview": "#fff1f2", "accent": "#f43f5e"},
+    {"id": "matcha", "name": "🍵 Matcha Zen", "preview": "#ecfdf5", "accent": "#10b981"},
+    {"id": "cyber_neon", "name": "⚡ Cyber Neon", "preview": "#120726", "accent": "#22d3ee"},
+    {"id": "ocean_glass", "name": "🌊 Ocean Glass", "preview": "#082032", "accent": "#38bdf8"},
+    {"id": "cork_board", "name": "📌 Bảng Ghim Gỗ", "preview": "#3b2314", "accent": "#fbbf24"},
+    {"id": "retro_pixel", "name": "🕹️ Retro Terminal", "preview": "#041208", "accent": "#4ade80"},
+]
+
+STICKER_PRESETS: list[str] = ["📌", "🔥", "📚", "💼", "🎯", "💡", "🎵", "☕", "🚀", "⭐"]
 
 DEFAULT_NOTE_CONFIG: dict[str, Any] = {
     "work_minutes": 45,
     "break_minutes": 10,
     "bell_enabled": True,
-    "bell_sound": "chime",  # chime | bell | gentle
+    "bell_sound": "chime",  # builtin id or custom_<id>
     "auto_start_break": True,
     "auto_check_pc": True,
     "widget_always_on_top": True,
     "widget_opacity": 0.94,
-    "widget_theme": "dark_note",  # dark_note | warm_paper
+    "widget_theme": "dark_note",  # one of NOTE_THEMES ids
     "widget_auto_open": False,
 }
 
+_SYNTH_CACHE: dict[tuple[str, str], bytes] = {}
 
-def play_bell_melody_sync(kind: str = "work_start", style: str = "chime") -> None:
-    """Play pleasant multi-tone notification bells on Windows via winsound (zero external deps)."""
+
+def _synthesize_wav_chime(kind: str, style: str) -> bytes:
+    """Pure-Python musical PCM WAV synthesizer (zero deps) for pleasant Windows notification chimes."""
+    cache_key = (kind, style)
+    if cache_key in _SYNTH_CACHE:
+        return _SYNTH_CACHE[cache_key]
+
+    sr = 22050
+    # Sequences of (freq_hz, start_sec, dur_sec, amp, wave_type)
+    # wave_type: 'bell' (warm harmonic decay), 'piano', 'sine', 'square', 'zen'
+    if style == "piano":
+        seq = (
+            [(523.25, 0.0, 0.45, 0.36, "piano"), (659.25, 0.14, 0.45, 0.36, "piano"), (783.99, 0.28, 0.55, 0.40, "piano"), (1046.5, 0.44, 0.75, 0.42, "piano")]
+            if kind != "break_start"
+            else [(783.99, 0.0, 0.50, 0.36, "piano"), (659.25, 0.18, 0.55, 0.36, "piano"), (523.25, 0.36, 0.85, 0.40, "piano")]
+        )
+    elif style == "arcade":
+        seq = (
+            [(587.33, 0.0, 0.10, 0.26, "square"), (783.99, 0.10, 0.10, 0.26, "square"), (987.77, 0.20, 0.10, 0.26, "square"), (1174.66, 0.30, 0.26, 0.28, "square")]
+            if kind != "break_start"
+            else [(987.77, 0.0, 0.12, 0.25, "square"), (783.99, 0.13, 0.12, 0.25, "square"), (523.25, 0.26, 0.28, 0.26, "square")]
+        )
+    elif style == "zen":
+        base = 432.0 if kind == "break_start" else 528.0
+        seq = [(base, 0.0, 1.45, 0.42, "zen"), (base * 1.5, 0.04, 1.15, 0.22, "zen")]
+    elif style == "alarm":
+        seq = [
+            (980.0, 0.00, 0.14, 0.48, "bell"), (1320.0, 0.16, 0.14, 0.48, "bell"),
+            (980.0, 0.38, 0.14, 0.48, "bell"), (1320.0, 0.54, 0.14, 0.48, "bell"),
+            (980.0, 0.76, 0.14, 0.48, "bell"), (1320.0, 0.92, 0.28, 0.50, "bell"),
+        ]
+    elif style == "gentle":
+        seq = (
+            [(523.25, 0.0, 0.32, 0.26, "sine"), (659.25, 0.18, 0.42, 0.28, "sine")]
+            if kind != "break_start"
+            else [(659.25, 0.0, 0.35, 0.25, "sine"), (493.88, 0.20, 0.48, 0.27, "sine")]
+        )
+    elif style == "bell":
+        seq = (
+            [(1046.5, 0.0, 0.55, 0.42, "bell"), (1318.5, 0.22, 0.65, 0.40, "bell")]
+            if kind != "break_start"
+            else [(880.0, 0.0, 0.55, 0.40, "bell"), (659.25, 0.24, 0.70, 0.38, "bell")]
+        )
+    else:  # chime (default)
+        seq = (
+            [(659.25, 0.0, 0.50, 0.34, "bell"), (880.0, 0.14, 0.55, 0.36, "bell"), (1174.66, 0.28, 0.75, 0.38, "bell")]
+            if kind != "break_start"
+            else [(987.77, 0.0, 0.50, 0.34, "bell"), (783.99, 0.16, 0.55, 0.34, "bell"), (659.25, 0.32, 0.80, 0.36, "bell")]
+        )
+
+    total_sec = max(s + d for _, s, d, _, _ in seq) + 0.08
+    n_samples = int(sr * total_sec)
+    mix = [0.0] * n_samples
+
+    for freq, start_s, dur_s, amp, wtype in seq:
+        i0 = int(start_s * sr)
+        n = int(dur_s * sr)
+        attack = max(1, int(0.008 * sr))
+        for k in range(n):
+            idx = i0 + k
+            if idx >= n_samples:
+                break
+            t = k / sr
+            env = (k / attack) if k < attack else math.exp(-4.2 * (t / max(0.05, dur_s)))
+            if wtype == "square":
+                s_val = 1.0 if math.sin(2.0 * math.pi * freq * t) >= 0 else -1.0
+                env = min(1.0, k / max(1, int(0.004 * sr))) * max(0.0, 1.0 - (t / dur_s) ** 2)
+            elif wtype == "zen":
+                env = (k / max(1, int(0.02 * sr))) if k < int(0.02 * sr) else math.exp(-2.4 * (t / max(0.1, dur_s)))
+                s_val = 0.72 * math.sin(2.0 * math.pi * freq * t) + 0.22 * math.sin(2.0 * math.pi * (freq * 2.01) * t) + 0.06 * math.sin(2.0 * math.pi * (freq * 3.0) * t)
+            elif wtype == "piano":
+                s_val = 0.70 * math.sin(2.0 * math.pi * freq * t) + 0.22 * math.sin(4.0 * math.pi * freq * t) + 0.08 * math.sin(6.0 * math.pi * freq * t)
+            elif wtype == "bell":
+                s_val = 0.65 * math.sin(2.0 * math.pi * freq * t) + 0.25 * math.sin(2.0 * math.pi * (freq * 2.0) * t) + 0.10 * math.sin(2.0 * math.pi * (freq * 2.756) * t)
+            else:
+                s_val = math.sin(2.0 * math.pi * freq * t)
+            mix[idx] += amp * env * s_val
+
+    pcm = bytearray()
+    for v in mix:
+        clamped = max(-0.95, min(0.95, v))
+        pcm.extend(struct.pack("<h", int(clamped * 32767)))
+
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(bytes(pcm))
+    wav_bytes = buf.getvalue()
+    _SYNTH_CACHE[cache_key] = wav_bytes
+    return wav_bytes
+
+
+def play_bell_melody_sync(kind: str = "work_start", style: str = "chime", custom_wav_path: Optional[Path] = None) -> None:
+    """Play pleasant synthesized chime OR user's custom WAV/MP3 sound on Windows via winsound."""
     if sys.platform != "win32":
         return
     try:
@@ -50,26 +177,20 @@ def play_bell_melody_sync(kind: str = "work_start", style: str = "chime") -> Non
     except Exception:
         return
 
-    patterns: dict[str, list[tuple[int, int]]] = {
-        "work_start": [(659, 140), (880, 140), (1175, 260)],
-        "break_start": [(988, 160), (784, 160), (659, 300)],
-        "task_done": [(523, 110), (659, 110), (784, 110), (1047, 260)],
-        "schedule_due": [(880, 160), (1047, 160), (880, 160), (1319, 280)],
-        "test": [(784, 140), (988, 140), (1175, 240)],
-    }
-    notes = patterns.get(kind, patterns["test"])
-    if style == "gentle":
-        notes = [(int(f * 0.8), int(d * 0.85)) for f, d in notes]
-    elif style == "bell":
-        notes = [(1047, 180), (1047, 260)] if kind != "break_start" else [(784, 220), (659, 280)]
-
     def _play() -> None:
-        for freq, dur in notes:
+        try:
+            if custom_wav_path and custom_wav_path.is_file():
+                winsound.PlaySound(str(custom_wav_path), winsound.SND_FILENAME | winsound.SND_ASYNC)
+                return
+            wav_bytes = _synthesize_wav_chime(kind=kind, style=style)
+            winsound.PlaySound(wav_bytes, winsound.SND_MEMORY | winsound.SND_ASYNC)
+        except Exception:
             try:
-                winsound.Beep(max(37, min(15000, freq)), max(50, dur))
-                time.sleep(0.04)
+                winsound.Beep(880, 180)
+                time.sleep(0.05)
+                winsound.Beep(1175, 220)
             except Exception:
-                break
+                pass
 
     threading.Thread(target=_play, daemon=True).start()
 
@@ -120,8 +241,129 @@ class StickyNotesManager:
         self._widget_proc: Optional[subprocess.Popen] = None
         self._monitor_task: Optional[asyncio.Task] = None
         self._last_pc_check_ts: float = 0.0
+        self.custom_sounds: list[dict[str, Any]] = []
         self._load()
+        self._load_custom_sounds()
         self._sync_widget_state()
+
+    def _load_custom_sounds(self) -> None:
+        if CUSTOM_SOUNDS_FILE.is_file():
+            try:
+                raw = json.loads(CUSTOM_SOUNDS_FILE.read_text(encoding="utf-8"))
+                self.custom_sounds = [
+                    s for s in (raw or [])
+                    if isinstance(s, dict) and (SOUNDS_DIR / str(s.get("filename") or "")).is_file()
+                ]
+            except Exception:
+                self.custom_sounds = []
+
+    def _save_custom_sounds(self) -> None:
+        try:
+            tmp = CUSTOM_SOUNDS_FILE.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.custom_sounds, ensure_ascii=False, indent=2), encoding="utf-8")
+            tmp.replace(CUSTOM_SOUNDS_FILE)
+        except Exception:
+            pass
+
+    def _resolve_custom_wav(self, sound_id: str) -> Optional[Path]:
+        for s in self.custom_sounds:
+            if s.get("id") == sound_id:
+                p = SOUNDS_DIR / str(s.get("filename") or "")
+                if p.is_file():
+                    return p
+        return None
+
+    def list_sounds(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "ok": True,
+                "builtin": list(BUILTIN_SOUNDS),
+                "custom": list(self.custom_sounds),
+                "themes": list(NOTE_THEMES),
+                "stickers": list(STICKER_PRESETS),
+                "active_sound": self.config.get("bell_sound", "chime"),
+                "active_theme": self.config.get("widget_theme", "dark_note"),
+            }
+
+    def _convert_to_pcm_wav(self, src_path: Path, dst_wav: Path) -> None:
+        ffmpeg = get_ffmpeg_path()
+        if ffmpeg:
+            flags = 0x08000000 if sys.platform == "win32" else 0
+            cmd = [
+                ffmpeg, "-y", "-i", str(src_path),
+                "-t", "15",
+                "-ac", "1", "-ar", "44100",
+                "-c:a", "pcm_s16le",
+                str(dst_wav),
+            ]
+            r = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, creationflags=flags, timeout=25)
+            if r.returncode == 0 and dst_wav.is_file() and dst_wav.stat().st_size > 100:
+                return
+        if src_path.suffix.lower() == ".wav":
+            shutil.copy2(src_path, dst_wav)
+            return
+        raise RuntimeError("Cần FFmpeg để chuyển định dạng âm thanh (MP3/OGG/M4A → WAV). Bạn có thể dùng tệp .WAV trực tiếp!")
+
+    def add_custom_sound_bytes(self, filename: str, raw_bytes: bytes, label: str = "", activate: bool = True) -> dict[str, Any]:
+        if not raw_bytes:
+            raise ValueError("Tệp âm thanh rỗng.")
+        if len(raw_bytes) > 15 * 1024 * 1024:
+            raise ValueError("Tệp âm thanh tối đa 15 MB.")
+        ext = Path(filename or "sound.wav").suffix.lower()
+        if ext not in (".wav", ".mp3", ".ogg", ".m4a", ".aac", ".flac", ".wma", ".webm"):
+            raise ValueError("Chỉ hỗ trợ định dạng âm thanh (.wav, .mp3, .ogg, .m4a, .flac, .aac).")
+        sid = f"custom_{uuid.uuid4().hex[:8]}"
+        tmp_in = SOUNDS_DIR / f"_tmp_{sid}{ext}"
+        dst_wav = SOUNDS_DIR / f"{sid}.wav"
+        try:
+            tmp_in.write_bytes(raw_bytes)
+            self._convert_to_pcm_wav(tmp_in, dst_wav)
+        finally:
+            tmp_in.unlink(missing_ok=True)
+
+        clean_label = (label or Path(filename or "Âm thanh").stem).strip()
+        clean_label = re.sub(r"\s+", " ", clean_label)[:42] or "Âm thanh tùy chỉnh"
+        entry = {
+            "id": sid,
+            "name": f"🎶 {clean_label}",
+            "filename": dst_wav.name,
+            "orig_name": Path(filename or "").name[:80],
+            "added_at": datetime.datetime.now().strftime("%H:%M %d/%m/%Y"),
+        }
+        with self._lock:
+            self.custom_sounds.insert(0, entry)
+            self._save_custom_sounds()
+            if activate:
+                self.config["bell_sound"] = sid
+                self._save()
+            else:
+                self._sync_widget_state()
+            play_bell_melody_sync(kind="test", style=sid, custom_wav_path=dst_wav)
+            return {"ok": True, "sound": entry, "state": self.get_state()}
+
+    def import_custom_sound_file(self, filepath: str, label: str = "", activate: bool = True) -> dict[str, Any]:
+        p = Path(os.path.expandvars(os.path.expanduser((filepath or "").strip().strip('"'))))
+        if not p.is_file():
+            raise FileNotFoundError(f"Không tìm thấy tệp âm thanh: {filepath}")
+        return self.add_custom_sound_bytes(p.name, p.read_bytes(), label=label or p.stem, activate=activate)
+
+    def delete_custom_sound(self, sound_id: str) -> dict[str, Any]:
+        with self._lock:
+            target = next((s for s in self.custom_sounds if s.get("id") == sound_id), None)
+            if not target:
+                raise KeyError("Không tìm thấy âm thanh tùy chỉnh.")
+            self.custom_sounds = [s for s in self.custom_sounds if s.get("id") != sound_id]
+            try:
+                (SOUNDS_DIR / str(target.get("filename") or "")).unlink(missing_ok=True)
+            except Exception:
+                pass
+            self._save_custom_sounds()
+            if self.config.get("bell_sound") == sound_id:
+                self.config["bell_sound"] = "chime"
+                self._save()
+            else:
+                self._sync_widget_state()
+            return {"ok": True, "state": self.get_state()}
 
     def _load(self) -> None:
         if NOTES_DB_FILE.is_file():
@@ -151,7 +393,7 @@ class StickyNotesManager:
             pass
         self._sync_widget_state()
 
-    def _push_alert(self, kind: str, title: str, message: str, ring_bell: bool = True) -> dict[str, Any]:
+    def _push_alert(self, kind: str, title: str, message: str, ring_bell: bool = True, sound_override: str = "") -> dict[str, Any]:
         ev = {
             "id": f"al_{uuid.uuid4().hex[:8]}",
             "kind": kind,
@@ -162,8 +404,9 @@ class StickyNotesManager:
         }
         self.alerts.insert(0, ev)
         self.alerts = self.alerts[:40]
-        if ring_bell and self.config.get("bell_enabled", True):
-            play_bell_melody_sync(kind=kind, style=str(self.config.get("bell_sound") or "chime"))
+        if ring_bell and (self.config.get("bell_enabled", True) or sound_override):
+            snd = sound_override or str(self.config.get("bell_sound") or "chime")
+            play_bell_melody_sync(kind=kind, style=snd, custom_wav_path=self._resolve_custom_wav(snd))
         return ev
 
     def _compute_stats(self) -> dict[str, Any]:
@@ -210,6 +453,9 @@ class StickyNotesManager:
                 "stats": self._compute_stats(),
                 "tasks": sorted_tasks[:60],
                 "latest_alert": latest_alert,
+                "sounds": {"builtin": BUILTIN_SOUNDS, "custom": self.custom_sounds},
+                "themes": NOTE_THEMES,
+                "stickers": STICKER_PRESETS,
                 "ts": time.time(),
             }
             tmp = WIDGET_STATE_FILE.with_suffix(".tmp")
@@ -227,6 +473,9 @@ class StickyNotesManager:
                 "stats": self._compute_stats(),
                 "tasks": list(self.tasks),
                 "alerts": self.alerts[:15],
+                "sounds": {"builtin": list(BUILTIN_SOUNDS), "custom": list(self.custom_sounds)},
+                "themes": list(NOTE_THEMES),
+                "stickers": list(STICKER_PRESETS),
                 "widget_running": self.is_widget_running(),
                 "today": datetime.date.today().isoformat(),
             }
@@ -271,6 +520,7 @@ class StickyNotesManager:
             "end_time": str(payload.get("end_time") or "").strip()[:5],
             "priority": str(payload.get("priority") or "medium").lower(),
             "color": str(payload.get("color") or "yellow").lower(),
+            "sticker": str(payload.get("sticker") or "📌").strip()[:8],
             "category": str(payload.get("category") or "Công việc").strip()[:40],
             "status": "pending",  # pending | in_progress | done
             "progress_pct": 0,
@@ -300,7 +550,7 @@ class StickyNotesManager:
             if not t:
                 raise KeyError("Không tìm thấy nhiệm vụ.")
             prev_status = t.get("status")
-            for k in ("title", "notes", "date", "start_time", "end_time", "priority", "color", "category"):
+            for k in ("title", "notes", "date", "start_time", "end_time", "priority", "color", "sticker", "category"):
                 if k in payload and payload[k] is not None:
                     t[k] = str(payload[k]).strip()
             if "pinned_desktop" in payload:
@@ -456,14 +706,19 @@ class StickyNotesManager:
             self._save()
             return {"ok": True, "completed": completed, "note": note, "task": t, "state": self.get_state()}
 
-    def control_timer(self, action: str, task_id: str = "") -> dict[str, Any]:
+    def control_timer(self, action: str, task_id: str = "", sound_id: str = "") -> dict[str, Any]:
         with self._lock:
             act = (action or "").strip().lower()
             work_sec = int(self.config.get("work_minutes", 45)) * 60
             break_sec = int(self.config.get("break_minutes", 10)) * 60
 
             if act == "test_bell":
-                self._push_alert("test", "🔔 Chuông thử nghiệm HyperNote", "Chuông nhắc lịch làm việc & nghỉ giữa quãng hoạt động tốt!")
+                self._push_alert(
+                    "test",
+                    "🔔 Chuông thử nghiệm HyperNote",
+                    "Chuông nhắc lịch làm việc & nghỉ giữa quãng hoạt động tốt!",
+                    sound_override=sound_id or str(self.config.get("bell_sound") or "chime"),
+                )
                 self._save()
                 return self.get_state()
 
@@ -630,15 +885,35 @@ class StickyNotesManager:
                 if t:
                     new_st = "pending" if t.get("status") == "done" else "done"
                     self.update_task(tid, {"status": new_st})
+            elif kind == "delete_task":
+                tid = str(act.get("task_id") or "")
+                if tid:
+                    self.delete_task(tid)
             elif kind == "quick_add":
                 self.create_task({
                     "title": act.get("title") or "",
+                    "date": act.get("date") or "",
                     "start_time": act.get("start_time") or "",
                     "end_time": act.get("end_time") or "",
+                    "priority": act.get("priority") or "medium",
                     "color": act.get("color") or "yellow",
+                    "sticker": act.get("sticker") or "📌",
+                    "category": act.get("category") or "Công việc",
+                    "notes": act.get("notes") or "",
+                    "pinned_desktop": True,
                 })
             elif kind == "timer":
-                self.control_timer(str(act.get("cmd") or ""))
+                self.control_timer(str(act.get("cmd") or ""), sound_id=str(act.get("sound_id") or ""))
+            elif kind == "update_config":
+                self.update_config(dict(act.get("config") or {}))
+            elif kind == "import_sound":
+                fp = str(act.get("path") or "").strip()
+                if fp:
+                    self.import_custom_sound_file(fp, label=str(act.get("label") or ""), activate=True)
+            elif kind == "delete_sound":
+                sid = str(act.get("sound_id") or "").strip()
+                if sid:
+                    self.delete_custom_sound(sid)
             elif kind == "toggle_top":
                 self.update_config({"widget_always_on_top": not bool(self.config.get("widget_always_on_top", True))})
         except Exception:
@@ -761,7 +1036,7 @@ class StickyNotesManager:
     async def _monitor_loop(self) -> None:
         loop = asyncio.get_running_loop()
         while True:
-            await asyncio.sleep(1.0)
+            await asyncio.sleep(0.5)
             try:
                 await loop.run_in_executor(None, self._tick_background_sync)
             except asyncio.CancelledError:

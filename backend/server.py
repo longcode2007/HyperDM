@@ -1004,9 +1004,61 @@ async def notes_control_timer(payload: dict = Body(...)):
         return sticky_notes.control_timer(
             action=str(payload.get("action") or ""),
             task_id=str(payload.get("task_id") or ""),
+            sound_id=str(payload.get("sound_id") or ""),
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/notes/sounds")
+async def notes_list_sounds():
+    return sticky_notes.list_sounds()
+
+
+@app.post("/api/notes/sounds/upload")
+async def notes_upload_sound(payload: dict = Body(...)):
+    import base64 as _b64
+    loop = asyncio.get_running_loop()
+    try:
+        filename = str(payload.get("filename") or "custom_sound.wav")
+        label = str(payload.get("name") or "")
+        activate = bool(payload.get("activate", True))
+        raw_b64 = str(payload.get("data_url") or payload.get("base64_data") or "")
+        if "," in raw_b64 and raw_b64.startswith("data:"):
+            raw_b64 = raw_b64.split(",", 1)[1]
+        raw_bytes = _b64.b64decode(raw_b64)
+        return await loop.run_in_executor(
+            None,
+            lambda: sticky_notes.add_custom_sound_bytes(filename, raw_bytes, label=label, activate=activate),
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/notes/sounds/import-local")
+async def notes_import_local_sound(payload: dict = Body(...)):
+    loop = asyncio.get_running_loop()
+    try:
+        return await loop.run_in_executor(
+            None,
+            lambda: sticky_notes.import_custom_sound_file(
+                str(payload.get("path") or ""),
+                label=str(payload.get("name") or ""),
+                activate=bool(payload.get("activate", True)),
+            ),
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.delete("/api/notes/sounds/{sound_id}")
+async def notes_delete_sound(sound_id: str):
+    try:
+        return sticky_notes.delete_custom_sound(sound_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
 
 
 @app.post("/api/notes/widget/toggle")
