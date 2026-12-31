@@ -470,7 +470,8 @@
     const wrap = document.createElement("div");
     wrap.id = "hs-clean-yt-wrap";
     const startParam = startSec > 0 ? `&start=${startSec}` : "";
-    const embedUrl = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(vid)}?autoplay=1&rel=0&modestbranding=1${startParam}`;
+    const originParam = `&origin=${encodeURIComponent(location.origin)}`;
+    const embedUrl = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(vid)}?autoplay=1&rel=0&modestbranding=1&enablejsapi=1${originParam}${startParam}`;
 
     wrap.innerHTML = `
       <div id="hs-clean-yt-bar">
@@ -479,7 +480,7 @@
         </span>
         <button type="button" class="hs-yt-pill-btn" id="hs-clean-yt-back">↩️ Trình phát gốc</button>
       </div>
-      <iframe src="${embedUrl}" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>
+      <iframe src="${embedUrl}" referrerpolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen" allowfullscreen></iframe>
     `;
     wrap.querySelector("#hs-clean-yt-back")?.addEventListener("click", () => {
       removeCleanYouTubePlayer();
